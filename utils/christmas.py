@@ -1,16 +1,13 @@
-"""界面和无界面通知共用的本地日历规则。"""
-from datetime import date
-from pathlib import Path
+"""圣诞外观使用设备本地的 12 月 24 至 27 日。"""
+from utils.holiday_types import HolidayDefinition
 
 
-def is_christmas_day(day: date) -> bool:
-    return day.month == 12 and 24 <= day.day < 28
+ORNAMENT_LABEL = "摇一摇圣诞挂饰"
 
 
-def notification_logo(root: Path = Path(".")) -> Path:
-    """发送时选图，保留系统注册图标和用户配置的远程图标。"""
-    if is_christmas_day(date.today()):
-        festive = root / "assets/app/images/christmas/notification.png"
-        if festive.is_file():
-            return festive
-    return root / "assets/screenshot/March7th.png"
+CHRISTMAS = HolidayDefinition(
+    id="christmas", priority=20, active=lambda day: day.month == 12 and 24 <= day.day < 28,
+    ornament_label=ORNAMENT_LABEL,
+    tints={"light": "#d4edf5", "dark": "#133951", "evernight": "#531f39"},
+    sidebar="flake", title="crown", gear="pom",
+)

@@ -1,4 +1,4 @@
-"""总览和关于页共用的圣诞挂饰。灯串留在静态星轨中，吊线和挂饰一起摆动。"""
+"""总览和关于页共用的节日挂饰。横幅留在静态星轨中，吊线和挂饰一起摆动。"""
 import math
 from functools import lru_cache
 
@@ -6,14 +6,16 @@ from PySide6.QtCore import QRect, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QImage, QPainter, QRegion, QTransform
 from PySide6.QtWidgets import QAbstractButton
 
+from app.common.holiday import holiday_image
 from module.localization import tr
+from utils.holiday import HolidayKey
 
 from . import star_track, style
 
 
 @lru_cache(maxsize=3)
-def _ornament(mode):
-    return QImage(f"./assets/app/images/christmas/{mode}-ornament.webp")
+def _ornament(holiday: HolidayKey, mode):
+    return holiday_image(holiday, "ornament", mode, QImage)
 
 
 def _smoothstep(t):
@@ -29,11 +31,12 @@ def _highlighted(art, strength):
     return image
 
 
-class ChristmasOrnament(QAbstractButton):
+class HolidayOrnament(QAbstractButton):
     def __init__(self, parent):
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self._appearance = None
         self._art = None
         self._flash = QTimer(self, singleShot=True, interval=300)
         self._flash.timeout.connect(self.update)
@@ -53,20 +56,25 @@ class ChristmasOrnament(QAbstractButton):
         self.clicked.connect(self._swing)
         self.hide()
 
-    def place(self, mode, fade_from):
-        if mode is None or star_track._christmas_art(mode).isNull() or _ornament(mode).isNull():
+    def place(self, holiday: HolidayKey | None, mode, fade_from):
+        if holiday is None or star_track.holiday_banner(holiday, mode).isNull():
             self.hide()
             return
-        art = _ornament(mode)
-        if self._art is not art:
+        art = _ornament(holiday, mode)
+        if art.isNull():
+            self.hide()
+            return
+        if self._appearance != (holiday, mode) or self._art is not art:
             self._reset()
+            self._appearance = (holiday, mode)
             self._art = art
             self._lit = _highlighted(art, 1.)
-        self.setAccessibleName(tr("摇一摇圣诞挂饰"))
+        self.setAccessibleName(tr(holiday.definition.ornament_label))
         width = self.parentWidget().width()
-        scale = star_track.christmas_width(width, fade_from) / 404
-        # 404 宽的原画中，灯线在 (129.28, 32.55) 处接住挂饰。两侧留出摆动空间。
-        x, y = width - (404 - 129.28) * scale, 32.55 * scale
+        scale = star_track.banner_width(width, fade_from) / star_track.BANNER_WIDTH
+        # 挂点跟随横幅右上角，两侧留出摆动空间。
+        px, py = holiday.definition.pivot
+        x, y = width - (star_track.BANNER_WIDTH - px) * scale, py * scale
         bounds = QRectF(x - 46 * scale, y - 2 * scale, 92 * scale, 80 * scale).toAlignedRect()
         self.setGeometry(bounds)
         self._anchor = QTransform.fromTranslate(x - bounds.x(), y - bounds.y()).scale(scale, scale)
@@ -122,6 +130,7 @@ class ChristmasOrnament(QAbstractButton):
         self.update()
 
     def _reset(self):
+        self.setDown(False)
         self._held = False
         self._flash.stop()
         self._relight.stop()

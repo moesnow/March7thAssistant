@@ -1,3 +1,5 @@
+from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -13,6 +15,8 @@ from app.common.mascot import Mascot, load_mascot
 from app.common.theme_assets import application_icon_path
 from app.content import PageHost
 from app.content.settings import about
+from module.localization import tr
+from utils.holiday import HOLIDAYS
 
 
 @pytest.mark.parametrize("night", [False, True])
@@ -25,6 +29,7 @@ def test_ornament_click_reaches_the_bell_at_minimum_width(qtbot, monkeypatch, ch
     qtbot.addWidget(header)
     header.show()
     button = header.ornament
+    assert button.accessibleName() == tr("摇一摇圣诞挂饰")
     for width in (736, 1):
         header.resize(width, header.height())
         center = button.geometry().center()
@@ -37,6 +42,27 @@ def test_ornament_click_reaches_the_bell_at_minimum_width(qtbot, monkeypatch, ch
     christmas_day(28)
     assert button.isHidden() and button.animation.state() == button.animation.State.Stopped
     assert header.childAt(center) is not button
+
+
+def test_about_header_drops_the_previous_ornament_when_next_holiday_lacks_art(qtbot, monkeypatch, holiday_day):
+    from app.pages import about as ui
+
+    next_day = date(2026, 12, 28)
+    event = replace(HOLIDAYS["christmas"], id="without_banner", priority=99, active=lambda day: day == next_day)
+    monkeypatch.setitem(HOLIDAYS, event.id, event)
+    holiday_day(date(2026, 12, 27))
+    header = ui.AboutHeader("v2026.12.27")
+    qtbot.addWidget(header)
+    header.show()
+    button = header.ornament
+    center = button.geometry().center()
+    button.click()
+    button.animation.setCurrentTime(100)
+    assert button._angle != 0
+    holiday_day(next_day)
+    assert header.mascot.pose() == Mascot.GIFT
+    assert button.isHidden() and header.childAt(center) is not button
+    assert button.animation.state() == button.animation.State.Stopped and button._angle == 0
 
 
 @pytest.mark.parametrize("night", [False, True])

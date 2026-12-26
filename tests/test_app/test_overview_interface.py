@@ -12,12 +12,13 @@ from shiboken6 import isValid
 
 from app import overview_interface as ui
 from app.common.design_tokens import DARK, EVERNIGHT_LAVENDER, EVERNIGHT_RED, LIGHT
-from app.overview import greeting
+from app.overview import greeting, ornament
 from app.overview.style import PLAN_TONES, tone, with_alpha
 from module.localization import tr
 from module.overview.samples import sample_snapshot
 from module.overview.types import Button, DailyTraining, WeeklyItem
 from module.config import cfg
+from utils.holiday import HOLIDAYS
 from utils.tasks import supported_tasks
 
 
@@ -506,6 +507,36 @@ def test_christmas_ornament_swings_independently_and_returns_to_rest(page, qtbot
     assert card.grab(button.geometry()).toImage() == before
     clicked.assert_not_called()
     page.model.refresh.assert_not_called()
+
+
+def test_ornament_reused_by_another_variant_resets_only_when_appearance_changes(page, qtbot, christmas_day, monkeypatch):
+    definition = replace(HOLIDAYS["christmas"], variant=lambda day: "alternate" if day.day == 25 else None)
+    monkeypatch.setitem(HOLIDAYS, definition.id, definition)
+    christmas_day(24)
+    page.render(sample_snapshot("ready"))
+    card = page.greeting
+    button = card.ornament
+    # 两个变体可以共用同一张图，换装仍需清除上一次点击和未松开的按压。
+    art = button._art
+    monkeypatch.setattr(ornament, "_ornament", lambda *_: art)
+    button.click()
+    button.animation.setCurrentTime(450)
+    qtbot.mousePress(button, Qt.LeftButton)
+    assert button.isDown() and button._relight.state() == button._relight.State.Running
+    card._placeOrnament()
+    assert button.isDown() and button.animation.state() == button.animation.State.Running
+    christmas_day(25)
+    assert not button.isHidden() and not button.isDown() and not button._held
+    assert button._relight.state() == button._relight.State.Stopped
+    assert button._currentArt() is art
+    qtbot.mouseRelease(button, Qt.LeftButton)
+    assert button.animation.state() == button.animation.State.Stopped
+    button.click()
+    button.animation.setCurrentTime(100)
+    assert button._angle != 0
+    card.setEvernightMode(not card._evernight)
+    assert button._angle == 0 and button.animation.state() == button.animation.State.Stopped
+    assert button._currentArt() is art
 
 
 def test_christmas_ornament_repeated_taps_keep_the_highlight(page, qtbot, christmas_day, monkeypatch):

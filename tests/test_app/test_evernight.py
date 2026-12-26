@@ -548,11 +548,20 @@ def test_evey_artwork_positions_preserve_controls(window, qtbot, monkeypatch, tm
     artwork = (title_art, card_art, nav_art)
     before = [(art.geometry(), art.grab().toImage()) for art in artwork]
     christmas_day(24)
-    for art, (rect, original) in zip(artwork, before):
+    for art, pose, (rect, original) in zip(artwork, ('folded', 'wide', 'upright'), before):
         assert art.isVisible() and art.geometry() == rect and art.grab().toImage() != original
+        assert art._holiday.toImage() == QPixmap(f'assets/app/images/christmas/{pose}.webp').toImage()
     assert settings.themeCard.height() == 70 and combo.currentData() == 'evernight'
     christmas_day(28)
     assert [(art.geometry(), art.grab().toImage()) for art in artwork] == before
+
+    # 节日叠层不可用时仍绘制原忆灵，且不占用控件的点击区。
+    with monkeypatch.context() as patch:
+        patch.setattr('app.components.evey_decoration.holiday_image', lambda *_: QPixmap())
+        christmas_day(24)
+        assert [(art.geometry(), art.grab().toImage()) for art in artwork] == before
+        assert all(art.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents) for art in artwork)
+        christmas_day(28)
 
     qtbot.mouseClick(combo, Qt.MouseButton.LeftButton)
     assert combo.dropMenu is not None and combo.dropMenu.isVisible()

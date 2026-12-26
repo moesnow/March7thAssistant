@@ -11,7 +11,7 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from utils import christmas, windows_toast as toast
+from utils import holiday, windows_toast as toast
 
 
 class NativeObject:
@@ -227,17 +227,17 @@ def test_native_send_and_release(native):
 
 @pytest.mark.parametrize("day", [23, 24, 25, 26, 27, 28])
 def test_notification_artwork_follows_send_date(native, monkeypatch, day):
-    monkeypatch.setattr(christmas, "date", SimpleNamespace(today=lambda: date(2026, 12, day)))
+    monkeypatch.setattr(holiday, "date", SimpleNamespace(today=lambda: date(2026, 12, day)))
     name = "assets/app/images/christmas/notification.png" if 24 <= day < 28 else "assets/screenshot/March7th.png"
-    assert christmas.notification_logo() == Path(name)
+    assert holiday.notification_logo() == Path(name)
     toast.send_toast("标题", "正文")
     image = ET.fromstring(native.xml).find("./visual/binding/image")
     assert image.get("src") == (toast._install_root() / name).as_uri()
 
 
 def test_notification_falls_back_to_regular_logo(monkeypatch, tmp_path):
-    monkeypatch.setattr(christmas, "date", SimpleNamespace(today=lambda: date(2026, 12, 24)))
-    assert christmas.notification_logo(tmp_path) == tmp_path / "assets/screenshot/March7th.png"
+    monkeypatch.setattr(holiday, "date", SimpleNamespace(today=lambda: date(2026, 12, 24)))
+    assert holiday.notification_logo(tmp_path) == tmp_path / "assets/screenshot/March7th.png"
 
 
 @pytest.mark.parametrize("setting, code", list(toast._SETTINGS.items()) + [(99, "windows_failed")])

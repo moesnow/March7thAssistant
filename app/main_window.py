@@ -10,7 +10,7 @@ from .components.evey_decoration import EveyControlDecoration, EveyTitleDecorati
 from .components.window_frame import publish_brand_with_theme
 from .components.window_sidebar import COMPACT_WIDTH, EXPANDED_WIDTH, WindowSidebar
 from .common.accent import default_accent_color, set_accent_color
-from .common.christmas import christmas_clock
+from .common.holiday import holiday_clock
 
 from qfluentwidgets import NavigationItemPosition, FluentWindow, SplashScreen, Theme, isDarkTheme, setThemeColor, themeColor, qconfig
 from qfluentwidgets import FluentIcon as FIF
@@ -243,16 +243,16 @@ DEFAULT_WINDOW_HEIGHT = 758
 class NavIconDecoration(EveyControlDecoration):
     """侧栏展开后按钮变宽，装饰只贴着图标那一格。"""
 
-    christmas_motif = 'pom'
+    motif_role = 'gear'
     # 给左下的圆角留边，画布内的锚点与齿轮中心重合。
     _size = 42
     _gear_x, _gear_y = 24.5, 17
 
-    def _load_motif(self, mode):
-        image = super()._load_motif(mode)
+    def _load_motif(self, holiday, mode):
+        image = super()._load_motif(holiday, mode)
         if image.isNull():
             return image
-        # 仅在帕姆图层淡化齿轮交叠处。按素材的实际分辨率处理，保留耳尖和帽徽的细节。
+        # 只淡化与齿轮交叠的装饰图层，按素材实际分辨率处理。
         mask = QRadialGradient(self._gear_x, self._gear_y, 10)
         faint = QColor.fromRgbF(0, 0, 0, .91 * .36)
         mask.setColorAt(0, faint)
@@ -266,8 +266,8 @@ class NavIconDecoration(EveyControlDecoration):
 
     def _position(self):
         rect = self._control.geometry()
-        if self._show_christmas_motif():
-            # Fluent 在 (11.5, 10) 绘制 16×16 齿轮。帕姆的画布以齿轮中心为锚点。
+        if self._show_motif():
+            # Fluent 在 (11.5, 10) 绘制 16×16 齿轮。装饰画布以齿轮中心为锚点。
             target = QRectF(rect.left() + 19.5 - self._gear_x, rect.top() + rect.height() / 2 - self._gear_y,
                             self._size, self._size)
             bounds = target.toAlignedRect()
@@ -634,7 +634,7 @@ class MainWindow(FluentWindow):
         easter_egg_click = EasterEggClickFilter(self.titleBar.iconLabel)
         easter_egg_click.clicked.connect(self._on_logo_clicked)
         self._window_icon_path = None
-        christmas_clock().changed.connect(self._publish_window_brand)
+        holiday_clock().changed.connect(self._publish_window_brand)
         self._publish_window_brand()
         # 分离系统窗口标题与应用内标题栏文本
         self._refreshWindowTitleBar()
@@ -1199,7 +1199,7 @@ class MainWindow(FluentWindow):
                             win32con.PBT_APMRESUMEAUTOMATIC, win32con.PBT_APMRESUMESUSPEND,
                             win32con.PBT_APMRESUMECRITICAL)):
                     # 包括隐藏到托盘的窗口。离开原生消息回调后再刷新任务栏和托盘图标。
-                    QTimer.singleShot(0, self, christmas_clock().refresh)
+                    QTimer.singleShot(0, self, holiday_clock().refresh)
                 if msg.message == win32con.WM_NCACTIVATE and not msg.wParam and not self.isMinimized():
                     # 保留 DWM 的活动窗口 Mica 和阴影。返回 TRUE 让焦点正常转移。
                     return True, 1
@@ -1276,7 +1276,7 @@ class MainWindow(FluentWindow):
     def showEvent(self, event):
         """主窗口显示时补做静默启动推迟的启动检查（检查更新/公告）与页面预热"""
         super().showEvent(event)
-        christmas_clock().refresh()
+        holiday_clock().refresh()
         if self._defer_startup_checks:
             self._defer_startup_checks = False
             self._scheduleStartupChecks()

@@ -30,23 +30,30 @@ def _use_compiled_locales(compiled_locales):
 
 
 @pytest.fixture(autouse=True)
-def christmas_day(monkeypatch):
-    """常规界面断言固定用普通日。跨日测试用 christmas_day(24) 手动推进同一计时器。"""
-    from datetime import datetime
+def holiday_day(monkeypatch):
+    """常规界面断言固定用普通日，跨日时让所有窗口共享同一个时钟。"""
+    from datetime import date, datetime, time
     from PySide6.QtGui import QGuiApplication
-    from app.common import christmas
+    from app.common import holiday
 
     def set_day(day):
-        now = datetime(2026, 12, day, 12)
-        monkeypatch.setattr(christmas, "_local_now", lambda: now)
-        clock = getattr(QGuiApplication.instance(), "_christmas_clock", None)
+        now = datetime.combine(day, time(12))
+        monkeypatch.setattr(holiday, "_local_now", lambda: now)
+        clock = getattr(QGuiApplication.instance(), "_holiday_clock", None)
         if clock:
             clock.refresh()
 
     # pytest-qt 在夹具清理前已经关闭窗口并排队销毁。只在下一例开始时
     # 重置日期，避免收尾期间给即将销毁的窗口再次发布任务栏图标。
-    set_day(23)
+    set_day(date(2026, 12, 23))
     return set_day
+
+
+@pytest.fixture
+def christmas_day(holiday_day):
+    from datetime import date
+
+    return lambda day: holiday_day(date(2026, 12, day))
 
 
 @pytest.fixture(autouse=True)
