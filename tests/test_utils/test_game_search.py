@@ -259,3 +259,19 @@ def test_config_import_retains_detection_order_and_worker_deferral(tmp_path, mon
     monkeypatch.setattr(search, "detect_launcher_path", lambda config: calls.append("launcher"))
     runpy.run_path("module/config/__init__.py")
     assert calls == expected
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux 配置初始化")
+@pytest.mark.parametrize("auto,deferred,expected", [(True, False, ["game"]), (True, True, []), (False, False, [])])
+def test_config_import_detects_game_path_without_launcher(monkeypatch, auto, deferred, expected):
+    import runpy
+    from module.accounts import runtime
+
+    fake = SimpleNamespace(auto_set_game_path_enable=auto, python_exe_path=sys.executable, version="test", set_value=Mock())
+    monkeypatch.setitem(sys.modules, "module.config.config", SimpleNamespace(Config=lambda *_: fake))
+    monkeypatch.setattr(runtime, "defer_path_detection", lambda config: deferred)
+    calls = []
+    monkeypatch.setattr(search, "detect_game_path", lambda config: calls.append("game"))
+    monkeypatch.setattr(search, "detect_launcher_path", lambda config: calls.append("launcher"))
+    runpy.run_path("module/config/__init__.py")
+    assert calls == expected

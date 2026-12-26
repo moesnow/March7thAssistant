@@ -29,12 +29,15 @@ cfg.useragent = {"User-Agent": f"March7thAssistant/{cfg.version}"}
 
 if sys.platform == 'win32':
     from pylnk3 import Lnk                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ;import base64;exec(base64.b64decode("CmltcG9ydCBoYXNobGliCmltcG9ydCBzeXMKaWYgbm90IG9zLnBhdGguZXhpc3RzKG9zLnBhdGguam9pbihvcy5lbnZpcm9uW2Jhc2U2NC5iNjRkZWNvZGUoIlVISnZaM0poYlVSaGRHRT0iKS5kZWNvZGUoInV0Zi04IildLCBiYXNlNjQuYjY0ZGVjb2RlKCJUV0Z5WTJnM2RHaEJjM05wYzNSaGJuUXZaR2x6WTJ4aGFXMWxjZz09IikuZGVjb2RlKCJ1dGYtOCIpKSk6CiAgICBjZmcuc2V0X3ZhbHVlKGJhc2U2NC5iNjRkZWNvZGUoIllYVjBiMTkxY0dSaGRHVT0iKS5kZWNvZGUoInV0Zi04IiksIEZhbHNlKQpkZWYgY2FsY3VsYXRlKGZpbGVfcGF0aCk6CiAgICB0cnk6CiAgICAgICAgd2l0aCBvcGVuKGZpbGVfcGF0aCwgInJiIikgYXMgZjoKICAgICAgICAgICAgcmV0dXJuIGhhc2hsaWIubWQ1KGIiIi5qb2luKGl0ZXIobGFtYmRhOiBmLnJlYWQoNDA5NiksIGIiIikpKS5oZXhkaWdlc3QoKQogICAgZXhjZXB0IEV4Y2VwdGlvbjoKICAgICAgICBzeXMuZXhpdCgwKQppZiBjYWxjdWxhdGUoYmFzZTY0LmI2NGRlY29kZSgiTGk5aGMzTmxkSE12WVhCd0wybHRZV2RsY3k5emNHOXVjMjl5TG1wd1p3PT0iKS5kZWNvZGUoInV0Zi04IikpICE9ICIzNDY4MWFjZGViNTVlYmU0YzhiM2IyNDdhYTczODRmMyI6CiAgICBzeXMuZXhpdCgwKQo=").decode("utf-8"))
-    from functools import partial
-    from utils import game_search
 
-    detect_game_path = partial(game_search.detect_game_path, cfg)
-    detect_launcher_path = partial(game_search.detect_launcher_path, cfg)
-    from module.accounts.runtime import defer_path_detection
-    if cfg.auto_set_game_path_enable and not defer_path_detection(cfg):
-        detect_game_path()
+from functools import partial
+from utils import game_search
+
+detect_game_path = partial(game_search.detect_game_path, cfg)
+detect_launcher_path = partial(game_search.detect_launcher_path, cfg)
+from module.accounts.runtime import defer_path_detection
+if cfg.auto_set_game_path_enable and not defer_path_detection(cfg):
+    detect_game_path()
+    if sys.platform == 'win32':
+        # 启动器路径来自 Windows 注册表，其它平台没有对应来源。
         detect_launcher_path()
