@@ -2,9 +2,9 @@
 
 import ctypes
 import hashlib
+import logging
 import os
 import sys
-import tempfile
 from ctypes import wintypes
 from pathlib import Path
 from subprocess import list2cmdline
@@ -227,10 +227,26 @@ def _integrity_level():
         token.Close()
 
 
+def _probe_directory(directory):
+    # Windows 上 tempfile 可能将拒绝访问当作重名反复重试。只重试真实冲突。
+    for attempt in range(3):
+        path = directory / f".preflight_{uuid4().hex}"
+        try:
+            probe = path.open("xb")
+        except FileExistsError:
+            if attempt == 2:
+                raise
+            continue
+        try:
+            with probe:
+                probe.write(b"1")
+        finally:
+            path.unlink()
+        return
+
+
 def check_write_access(game_path=None):
     """在分身进程内实际创建、写入和删除临时文件，避免仅凭令牌级别推断权限。"""
-    from utils.temporary_graphics import backup_path
-
     try:
         rid = _integrity_level()
     except Exception:
@@ -242,22 +258,36 @@ def check_write_access(game_path=None):
         else:
             level = "中" if rid < 0x3000 else "高或以上"
 
-    directories = [Path(paths.runs_dir()), backup_path().parent]
-    persistent = Path(game_path).parent / "StarRail_Data" / "Persistent" if game_path else None
-    if persistent:
-        directories.append(persistent)
+    # 消息推送等任务只依赖运行目录。实际启动游戏时才知道游戏路径。
+    runs = Path(paths.runs_dir())
     errors = []
-    for directory in directories:
+    try:
+        runs.mkdir(parents=True, exist_ok=True)
+        _probe_directory(runs)
+    except OSError as error:
+        errors.append(f"{runs}：{error}")
+    if game_path:
+        from utils.temporary_graphics import backup_path
+
+        persistent = Path(game_path).parent / "StarRail_Data" / "Persistent"
         try:
-            if directory != persistent:
-                directory.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=directory, prefix=".preflight_") as probe:
-                probe.write(b"1")
+            _probe_directory(persistent)
+        except FileNotFoundError:
+            pass  # 不代替游戏创建尚不存在的目录。
         except OSError as error:
-            # 只检查已有游戏数据目录，不代替游戏创建它。
-            if directory == persistent and isinstance(error, FileNotFoundError):
-                continue
-            errors.append(f"{directory}：{error}")
+            errors.append(f"{persistent}：{error}")
+
+        # 备份失败时画质模块会跳过修改，不应因此阻止其他任务。
+        backup = backup_path().parent
+        try:
+            backup.mkdir(parents=True, exist_ok=True)
+            _probe_directory(backup)
+        except OSError as error:
+            warning = f"画质备份目录不可写：{backup}：{error}"
+            if errors:
+                errors.append(warning)
+            else:
+                logging.getLogger(__name__).warning(warning)
     if errors:
         raise DesktopTwinError(
             f"桌面分身写入预检失败（进程完整性级别：{level}）\n" + "\n".join(errors)
