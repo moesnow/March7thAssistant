@@ -28,6 +28,8 @@ def host(window, qtbot):
     setTheme(old, save=False)
 
 
+@pytest.mark.parametrize("window", [{"control_backend": "local" if sys.platform in ("win32", "linux") else "cloud"}],
+                         indirect=True)
 def test_plain_card_and_expiring_outline(host, qtbot, tmp_path):
     from app.main_window import MainWindow
 

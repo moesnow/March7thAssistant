@@ -213,6 +213,7 @@ def test_system_action_unknown_returns_false():
 # ---------------------------------------------------------------------------
 
 def test_capture_window_image_converts_bgra_to_rgb(monkeypatch):
+    pytest.importorskip("Xlib")
     geometry = {
         "left": 100, "top": 50, "width": 2, "height": 1,
         "client_left": 100, "client_top": 50, "client_width": 2, "client_height": 1,
@@ -232,6 +233,7 @@ def test_capture_window_image_converts_bgra_to_rgb(monkeypatch):
 
 
 def test_capture_window_image_applies_crop(monkeypatch):
+    pytest.importorskip("Xlib")
     geometry = {
         "left": 0, "top": 0, "width": 4, "height": 4,
         "client_left": 10, "client_top": 20, "client_width": 4, "client_height": 4,
@@ -252,6 +254,7 @@ def test_capture_window_image_applies_crop(monkeypatch):
 
 
 def test_capture_window_image_falls_back_to_strips(monkeypatch):
+    pytest.importorskip("Xlib")
     height = linux._CAPTURE_STRIP_HEIGHT * 2 + 10
     geometry = {
         "left": 0, "top": 0, "width": 1, "height": height,
@@ -489,6 +492,7 @@ def test_top_level_windows_falls_back_to_frame_children(monkeypatch):
 
 
 def test_send_root_message_targets_client_window(monkeypatch):
+    pytest.importorskip("Xlib")
     import struct
     from Xlib import X
     from Xlib.protocol import event, request
