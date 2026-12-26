@@ -30,21 +30,28 @@ class _WindowsLogFont(ctypes.Structure):
     ]
 
 
+class _WindowsEnumLogFont(ctypes.Structure):
+    """Prefix of ENUMLOGFONTEXW: GDI's family field can truncate long names."""
+    _fields_ = [("logfont", _WindowsLogFont), ("full_name", ctypes.c_wchar * 64)]
+
+
 def normalize_font_family(value):
     family = value.strip() if isinstance(value, str) else ""
     return family if family and family.casefold() != AUTO_FONT else AUTO_FONT
 
 
-def _windows_font_alias(family):
-    """Return GDI's localized family name for an installed alias, or None."""
-    if sys.platform != "win32" or not family or len(family) > 31:
-        return None
+def _windows_font_names(family):
+    """Return only names confirmed by GDI, never a substituted default font."""
+    if sys.platform != "win32" or not family or "\x00" in family:
+        return ()
     try:
-        user32 = ctypes.windll.user32
-        gdi32 = ctypes.windll.gdi32
+        if len(family.encode("utf-16-le")) > 31 * 2:
+            return ()
+        user32 = ctypes.WinDLL("user32")
+        gdi32 = ctypes.WinDLL("gdi32")
         callback_type = ctypes.WINFUNCTYPE(
             ctypes.c_int,
-            ctypes.POINTER(_WindowsLogFont),
+            ctypes.POINTER(_WindowsEnumLogFont),
             ctypes.c_void_p,
             ctypes.c_uint,
             ctypes.c_ssize_t,
@@ -53,9 +60,14 @@ def _windows_font_alias(family):
 
         @callback_type
         def _record_first(ptr, _font_type, _bits, _lparam):
-            name = ptr.contents.lfFaceName
+            name = ptr.contents.logfont.lfFaceName
             if name:
                 found.append(name)
+                # Only expand a truncated family if Windows supplies the full
+                # name. Do not guess by prefix or treat a style as a family.
+                full = ptr.contents.full_name
+                if len(name) == 31 and len(full) > 31 and full.startswith(name):
+                    found.append(full)
             return 0
 
         user32.GetDC.argtypes = (ctypes.c_void_p,)
@@ -72,7 +84,7 @@ def _windows_font_alias(family):
         gdi32.EnumFontFamiliesExW.restype = ctypes.c_int
         hdc = user32.GetDC(None)
         if not hdc:
-            return None
+            return ()
         try:
             logfont = _WindowsLogFont()
             logfont.lfCharSet = 1  # DEFAULT_CHARSET
@@ -80,9 +92,33 @@ def _windows_font_alias(family):
             gdi32.EnumFontFamiliesExW(hdc, ctypes.byref(logfont), _record_first, 0, 0)
         finally:
             user32.ReleaseDC(None, hdc)
-        return found[0] if found else None
+        return tuple(found)
     except (AttributeError, OSError, TypeError, ValueError, ctypes.ArgumentError):
-        return None
+        return ()
+
+
+def gdi_supports_saved_fonts():
+    """Probe before QApplication, after data layout selection but before single-instance checks."""
+    from ruamel.yaml import YAML
+    from utils import paths
+
+    # Importing cfg here could save or repair the file in a second launcher.
+    # QFontDatabase cannot be used until the platform has already been chosen.
+    try:
+        with open(paths.config_path(), encoding="utf-8-sig") as stream:
+            settings = YAML(typ="safe").load(stream)
+    except FileNotFoundError:
+        return True  # first launch: both preferences default to auto
+    except Exception:
+        # On I/O or YAML errors leave recovery to the regular config loader.
+        return False
+    if not isinstance(settings, dict):
+        return False
+    for key in _FONT_KEYS:
+        family = normalize_font_family(settings.get(key))
+        if family != AUTO_FONT and not _windows_font_names(family):
+            return False
+    return True
 
 
 def installed_font_families():
@@ -103,8 +139,10 @@ def resolve_font_family(family, installed=None):
         installed = installed_font_families()
     if canonical := installed.get(normalized.casefold()):
         return canonical
-    alias = _windows_font_alias(normalized)
-    return installed.get(alias.casefold()) if alias else None
+    for alias in _windows_font_names(normalized):
+        if canonical := installed.get(alias.casefold()):
+            return canonical
+    return None
 
 
 def load_font_preferences(config):

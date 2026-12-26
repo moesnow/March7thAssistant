@@ -4,6 +4,7 @@ import sys
 from PySide6.QtCore import QEvent, QObject, QTimer
 from PySide6.QtWidgets import QApplication, QDialog
 
+from app.common.fonts import gdi_supports_saved_fonts
 from utils.dpi import is_fractional_scaling
 
 
@@ -124,24 +125,20 @@ def configure_application_fonts(app):
 
 
 def desktop_platform_arguments(argv):
-    """Use the ClearType-backed GDI font engine at fractional Windows display scales.
-
-    Qt 6 uses DirectWrite by default on Windows, which rasterizes small UI text with
-    grayscale antialiasing. At fractional scales this reads softer than native
-    ClearType text. GDI is selected only for the desktop launch path, only when the
-    caller did not choose a platform plugin, and only for fractional scaling so
-    integer-scale users keep DirectWrite's font coverage.
-    """
+    """Prefer GDI for fractional Windows scaling without dropping a saved font."""
     arguments = list(argv)
-    if sys.platform != "win32" or os.environ.get("QT_QPA_PLATFORM"):
+    if sys.platform != "win32":
         return arguments
-    if any(arg == "-platform" or arg.startswith("-platform=") for arg in arguments):
+    for i, arg in enumerate(arguments[1:], 1):
+        if arg == "-platform":
+            return arguments
+        if arg.startswith("-platform="):
+            # Qt needs two tokens even though argparse accepts both spellings.
+            arguments[i:i + 1] = arg.split("=", 1)
+            return arguments
+    if os.environ.get("QT_QPA_PLATFORM"):
         return arguments
-    try:
-        fractional = is_fractional_scaling()
-    except (AttributeError, OSError, TypeError, ValueError):
-        fractional = False
-    if fractional:
+    if is_fractional_scaling() and gdi_supports_saved_fonts():
         arguments.extend(("-platform", "windows:fontengine=gdi"))
     return arguments
 

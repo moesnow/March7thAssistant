@@ -100,7 +100,18 @@ def parse_args(argv=None):
 
     optional.add_argument("--data-dir", help="指定数据文件夹（直接使用，不迁移）")
     optional.add_argument("--data-session", help=argparse.SUPPRESS)
-    args = parser.parse_args(filter_launcher_argv(argv))
+    if sys.platform == "win32":
+        # 仅透传 Windows 字体引擎选项，不放开任意 Qt 插件或未知启动参数。
+        optional.add_argument(
+            "-platform", action="append", help=argparse.SUPPRESS,
+            choices=("windows", "windows:fontengine=directwrite", "windows:fontengine=gdi"),
+        )
+    launcher_argv = filter_launcher_argv(argv)
+    args = parser.parse_args(launcher_argv)
+    if sys.platform == "win32" and args.platform:
+        # argparse 还会接受 -plat 等缩写，Qt 却只识别完整选项。
+        if len(args.platform) != 1 or not any(arg.partition("=")[0] == "-platform" for arg in launcher_argv):
+            parser.error("请只指定一次完整的 -platform 参数")
     if args.no_silent or args.list:
         connect_launcher_console(create=args.no_silent)
     if args.desktop_twin_session and (sys.platform != "win32" or args.task or args.autostart):

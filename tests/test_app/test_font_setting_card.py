@@ -109,8 +109,8 @@ def test_localized_font_alias_resolves_card_and_startup_selection(qtbot, monkeyp
 
     monkeypatch.setattr(QFontDatabase, "families", lambda: ["微软雅黑", "Segoe UI"])
     monkeypatch.setattr(
-        fonts, "_windows_font_alias",
-        lambda family: "微软雅黑" if family.casefold() == "microsoft yahei" else None,
+        fonts, "_windows_font_names",
+        lambda family: ("微软雅黑",) if family.casefold() == "microsoft yahei" else (),
     )
     monkeypatch.setattr(fonts, "_active_families", {})
 
@@ -124,3 +124,26 @@ def test_localized_font_alias_resolves_card_and_startup_selection(qtbot, monkeyp
     monkeypatch.setitem(cfg.config, "code_font", "auto")
     fonts.load_font_preferences(cfg)
     assert fonts.ui_font_families()[0] == "微软雅黑"
+    assert card_config == []
+
+
+def test_gdi_short_name_requires_a_confirmed_full_family(monkeypatch):
+    from app.common import fonts
+
+    full = "Segoe UI Variable Display Semibold"
+    short = full[:31]
+    installed = {full.casefold(): full}
+    monkeypatch.setattr(fonts, "_windows_font_names", lambda name: (short,))
+    assert fonts.resolve_font_family(short, installed) is None
+    monkeypatch.setattr(fonts, "_windows_font_names", lambda name: (short, full))
+    assert fonts.resolve_font_family(short, installed) == full
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows GDI")
+def test_native_font_probe_does_not_substitute_an_unknown_family():
+    from app.common import fonts
+
+    assert "Segoe UI" in fonts._windows_font_names("Segoe UI")
+    assert not fonts._windows_font_names("M7A-Nonexistent-Family-1718")
+    assert not fonts._windows_font_names("Segoe UI\0invalid")
+    assert not fonts._windows_font_names("x" * 32)
