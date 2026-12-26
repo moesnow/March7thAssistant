@@ -54,21 +54,6 @@ _WINE_OPTIONS_WITH_VALUE = frozenset({
 })
 
 
-def _is_game_loader(proc, args) -> bool:
-    if args and _basename_stem(args[0]) in _LOADER_STEMS:
-        return True
-    try:
-        if _basename_stem(proc.info.get("name")) in _LOADER_STEMS:
-            return True
-    except Exception:
-        pass
-    try:
-        exe = proc.exe()
-        return bool(exe) and _basename_stem(exe) in _LOADER_STEMS
-    except Exception:
-        return False
-
-
 def _wine_program_argument(args):
     index = 1
     while index < len(args):
@@ -107,7 +92,8 @@ def process_matches(proc, expected_stems) -> bool:
         return False
     if _basename_stem(args[0]) in expected_stems:
         return True
-    if not _is_game_loader(proc, args):
+    # Wine 可能已移除加载器参数。此时 argv[0] 就是程序，后面的文件参数不能用于判活或终止。
+    if _basename_stem(args[0]) not in _LOADER_STEMS:
         return False
     program = _wine_program_argument(args)
     return bool(program) and _basename_stem(program) in expected_stems

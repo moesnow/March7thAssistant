@@ -228,12 +228,15 @@ def _detected_launch_method(config, method):
     current = getattr(config, "game_launch_method", "direct")
     if current in (None, ""):
         return True
-    return current == "direct" and method != "direct"
+    # 仅在路径为空或仍为模板值时推断启动方式。旧安装迁移后只更新路径。
+    default_path = getattr(config, "_account_defaults", {}).get("game_path")
+    return (current == "direct" and method == "flatpak"
+            and (not config.game_path or config.game_path == default_path))
 
 
 def detect_game_path(config):
     """启动时沿用旧版判断：ini 中目录存在就保存，不额外探测其它来源。"""
-    if not os.path.exists(config.game_path):
+    if not config.game_path or not os.path.exists(config.game_path):
         if sys.platform == "win32":
             detectors = ((_hoyoplay_path, None), (_default_path, None), (_start_menu_path, None))
         else:

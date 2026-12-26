@@ -63,3 +63,14 @@ def test_get_process_path_rejects_unverified_paths(linux_platform, tmp_path, mon
 def test_get_process_path_without_processes(linux_platform, monkeypatch):
     monkeypatch.setattr(linux, "find_game_processes", lambda name: [])
     assert game_task.get_process_path("StarRail") is None
+
+
+def test_get_process_path_maps_wine_windows_path(linux_platform, tmp_path, monkeypatch):
+    prefix = tmp_path / "prefix"
+    game = prefix / "drive_c" / "Games" / "StarRail.exe"
+    game.parent.mkdir(parents=True)
+    game.touch()
+    monkeypatch.setenv("WINEPREFIX", str(prefix))
+    procs = [FakeProc(exe=str(tmp_path / "wine"), cmdline=("wine", r"C:\Games\StarRail.exe"))]
+    monkeypatch.setattr(linux, "find_game_processes", lambda name: procs)
+    assert game_task.get_process_path("StarRail") == str(game)

@@ -182,7 +182,8 @@ def flatpak_home(tmp_path, config_text):
     return home
 
 
-def test_flatpak_detection_reads_launcher_config(tmp_path, monkeypatch):
+@pytest.mark.parametrize("initial_path", ["template", "", None])
+def test_flatpak_detection_reads_launcher_config(tmp_path, monkeypatch, initial_path):
     monkeypatch.setattr(search, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.delenv("WINEPREFIX", raising=False)
     game_dir = tmp_path / "Games" / "HSR"
@@ -195,7 +196,10 @@ def test_flatpak_detection_reads_launcher_config(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
 
-    config = SimpleNamespace(game_path=str(tmp_path / "missing"), set_value=Mock(), set_values=Mock())
+    default = str(tmp_path / "template" / "StarRail.exe")
+    config = SimpleNamespace(game_path=default if initial_path == "template" else initial_path,
+                             game_launch_method="direct", _account_defaults={"game_path": default},
+                             set_value=Mock(), set_values=Mock())
     search.detect_game_path(config)
     config.set_values.assert_called_once_with({
         "game_path": str(game_dir / "StarRail.exe"),
@@ -209,7 +213,8 @@ def test_flatpak_detection_reads_launcher_config(tmp_path, monkeypatch):
     ]
 
 
-def test_flatpak_detection_keeps_explicit_launch_method(tmp_path, monkeypatch):
+@pytest.mark.parametrize("method", ["direct", "epic"])
+def test_flatpak_detection_keeps_explicit_launch_method(tmp_path, monkeypatch, method):
     monkeypatch.setattr(search, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.delenv("WINEPREFIX", raising=False)
     game_dir = tmp_path / "Games" / "HSR"
@@ -219,7 +224,7 @@ def test_flatpak_detection_keeps_explicit_launch_method(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
 
-    config = SimpleNamespace(game_path=str(tmp_path / "missing"), game_launch_method="epic",
+    config = SimpleNamespace(game_path=str(tmp_path / "old" / "StarRail.exe"), game_launch_method=method,
                              set_value=Mock(), set_values=Mock())
     search.detect_game_path(config)
     config.set_value.assert_called_once_with("game_path", str(game_dir / "StarRail.exe"))

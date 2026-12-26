@@ -97,6 +97,8 @@ def test_basename_stem_handles_wine_and_flatpak_paths():
     (FakeProc(10, name=None, cmdline=("wine", "cmd.exe", "/c", "certutil", "-hashfile", "StarRail.exe")), False),
     (FakeProc(11, name=None, cmdline=("wine", "--debugmsg", "warn", "C:\\StarRail.exe")), True),
     (FakeProc(12, name=None, cmdline=("wine", "--", "StarRail.exe")), True),
+    (FakeProc(13, name="wine", exe="/usr/bin/wine", cmdline=("helper.exe", "StarRail.exe")), False),
+    (FakeProc(14, name="wine", exe="/usr/bin/wine", cmdline=(r"C:\Games\StarRail.exe", "-screen")), True),
 ])
 def test_process_matches(proc, expected):
     assert linux.process_matches(proc, linux.stems_of("StarRail")) is expected
@@ -161,10 +163,11 @@ def test_terminate_ignores_process_that_only_mentions_game(monkeypatch, tmp_path
     import psutil
     game = str(tmp_path / "StarRail.exe")
     proc = FakeProc(1, name="cp", cmdline=("cp", game, "/tmp/backup"), username="Player")
+    tool = FakeProc(2, name="helper.exe", exe="/usr/bin/wine64", cmdline=("helper.exe", game))
     monkeypatch.setattr(getpass, "getuser", lambda: "Player")
-    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: iter([proc]))
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: iter([proc, tool]))
     assert linux.terminate_game_processes("StarRail") is True
-    assert proc.terminated == 0
+    assert proc.terminated == tool.terminated == 0
 
 
 def test_terminate_ignores_wine_tool_with_game_file_argument(monkeypatch, tmp_path):

@@ -94,9 +94,17 @@ def get_process_path(name, controller=None):
                 if not candidate:
                     continue
                 base = candidate.replace("\\", "/").rsplit("/", 1)[-1]
-                if (base.lower().endswith(".exe") and os.path.isfile(candidate)
-                        and linux.stems_of(base[:-4]) & expected):
+                if not (base.lower().endswith(".exe") and linux.stems_of(base[:-4]) & expected):
+                    continue
+                if os.path.isfile(candidate):
                     return candidate
+                try:
+                    from utils.game_search import _wine_path
+                    mapped = _wine_path(candidate)
+                except Exception:
+                    mapped = None
+                if mapped and os.path.isfile(mapped):
+                    return mapped
         return None
     from module.game.local import LocalGameController
 
