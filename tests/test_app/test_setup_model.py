@@ -48,7 +48,12 @@ def test_tasks_settings_run_page_and_overview_update(editable, qtbot, tmp_path, 
     assert model.set_game(game, True).ok
     host = window.settingInterface.pages["run_mode"].host
     assert host.gamePathCard.card.contentLabel.text() == str(game)
-    assert host.gamePathCard.comboBox.currentData() == "epic"
+    combo = host.gamePathCard.comboBox
+    if sys.platform == "win32":
+        assert combo.currentData() == "epic"
+    else:
+        # Linux 下拉框没有 Epic 项，无法显示的设置回退到第一项「直接启动」。
+        assert combo.currentData() == combo.itemData(0)
     assert model.game().path == str(game)
     if sys.platform == "win32":
         assert model.run_info().show_refresh

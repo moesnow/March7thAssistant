@@ -1,3 +1,5 @@
+import sys
+
 from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtWidgets import QPushButton
 from qfluentwidgets import ExpandSettingCard, SettingCard, ComboBox, CaptionLabel, FluentIcon as FIF
@@ -23,8 +25,12 @@ class GamePathSettingCard(ExpandSettingCard):
         self.launchMethodCard = SettingCard(FIF.GAME, tr("游戏启动方式"), parent=self.view)
         self.comboBox = ComboBox(self.launchMethodCard)
         self.comboBox.addItem(tr("直接启动"), userData="direct")
-        self.comboBox.addItem(tr("通过 Epic 启动"), userData="epic")
-        self.comboBox.setCurrentIndex(1 if cfg.get_value("game_launch_method", "direct") == "epic" else 0)
+        if sys.platform == "win32":
+            self.comboBox.addItem(tr("通过 Epic 启动"), userData="epic")
+        elif sys.platform == "linux":
+            self.comboBox.addItem(tr("通过启动器启动"), userData="flatpak")
+        index = self.comboBox.findData(cfg.get_value("game_launch_method", "direct"))
+        self.comboBox.setCurrentIndex(index if index >= 0 else 0)
         self.launchMethodCard.hBoxLayout.addWidget(self.comboBox, 0, Qt.AlignmentFlag.AlignRight)
         self.launchMethodCard.hBoxLayout.addSpacing(16)
         self.viewLayout.addWidget(self.launchMethodCard)
@@ -36,6 +42,14 @@ class GamePathSettingCard(ExpandSettingCard):
         self.epicDescription.setWordWrap(True)
         self.epicDescription.setContentsMargins(48, 0, 24, 12)
         self.viewLayout.addWidget(self.epicDescription)
+
+        self.flatpakDescription = CaptionLabel(tr(
+            "游戏需由 Honkers Railway Launcher（Flatpak）管理，助手会通过 flatpak 启动游戏；"
+            "Wine、DXVK 等运行环境由启动器负责。"
+        ), self.view)
+        self.flatpakDescription.setWordWrap(True)
+        self.flatpakDescription.setContentsMargins(48, 0, 24, 12)
+        self.viewLayout.addWidget(self.flatpakDescription)
         self.comboBox.currentIndexChanged.connect(self._onLaunchMethodChanged)
         self.expandAni.finished.connect(self._onExpandFinished)
         self._updateDescription()
@@ -49,6 +63,7 @@ class GamePathSettingCard(ExpandSettingCard):
 
     def _updateDescription(self):
         self.epicDescription.setVisible(self.comboBox.currentData() == "epic")
+        self.flatpakDescription.setVisible(self.comboBox.currentData() == "flatpak")
         self.viewLayout.activate()
         self._adjustViewSize()
         if self.isExpand:

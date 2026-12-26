@@ -72,6 +72,7 @@ def test_manifest_conflict_and_non_windows(tmp_path, monkeypatch):
     reader = Mock(side_effect=AssertionError)
     monkeypatch.setattr(search, "installation_records", reader)
     monkeypatch.setattr(search, "_wine_game_path", lambda: None)
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
     assert search.search_games(path) == [] and not search.epic_managed(path)
     reader.assert_not_called()
 
@@ -97,6 +98,7 @@ def test_legacy_detection_accepts_ini_directory_and_keeps_order(tmp_path, monkey
 
 def test_wine_detection_prefers_launcher_config(tmp_path, monkeypatch):
     monkeypatch.setattr(search, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
     prefix = tmp_path / ".wine"
     game_dir = prefix / "drive_d" / "Star Rail"
     game_dir.mkdir(parents=True)
@@ -136,6 +138,63 @@ def test_wine_detection_without_prefix(tmp_path, monkeypatch):
     monkeypatch.delenv("WINEPREFIX")
     monkeypatch.setattr(search.os.path, "isdir", lambda path: False)
     assert search._wine_prefix() is None
+
+
+def flatpak_home(tmp_path, config_text):
+    home = tmp_path / "home"
+    app_data = (home / ".var" / "app" / "moe.launcher.the-honkers-railway-launcher"
+                / "data" / "honkers-railway-launcher")
+    app_data.mkdir(parents=True)
+    (app_data / "config.json").write_text(config_text, encoding="utf-8")
+    return home
+
+
+def test_flatpak_detection_reads_launcher_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(search, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.delenv("WINEPREFIX", raising=False)
+    game_dir = tmp_path / "Games" / "HSR"
+    game_dir.mkdir(parents=True)
+    (game_dir / "StarRail.exe").touch()
+    monkeypatch.setenv("HOME", str(flatpak_home(tmp_path, json.dumps({
+        "game": {"path": {"global": str(game_dir), "china": str(tmp_path / "absent")}},
+    }))))
+
+    config = SimpleNamespace(game_path=str(tmp_path / "missing"), set_value=Mock())
+    search.detect_game_path(config)
+    config.set_value.assert_called_once_with("game_path", str(game_dir / "StarRail.exe"))
+    assert search.search_games("") == [search.Found(str(game_dir / "StarRail.exe"), "flatpak")]
+
+
+def test_flatpak_detection_survives_broken_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(flatpak_home(tmp_path, "{not json")))
+    assert search._flatpak_game_paths() == []
+    config_path = (tmp_path / "home" / ".var" / "app" / "moe.launcher.the-honkers-railway-launcher"
+                   / "data" / "honkers-railway-launcher" / "config.json")
+    config_path.write_text(json.dumps({"game": {"path": {"global": 5, "china": None}}}),
+                           encoding="utf-8")
+    assert search._flatpak_game_paths() == []
+
+
+def test_wine_detection_wins_over_flatpak(tmp_path, monkeypatch):
+    monkeypatch.setattr(search, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.delenv("WINEPREFIX", raising=False)
+    home = tmp_path / "home"
+    wine_game_dir = home / ".wine" / "drive_c" / "Games" / "HSR"
+    wine_game_dir.mkdir(parents=True)
+    (wine_game_dir / "StarRail.exe").touch()
+    flatpak_game_dir = tmp_path / "flatpak-game"
+    flatpak_game_dir.mkdir()
+    (flatpak_game_dir / "StarRail.exe").touch()
+    app_data = (home / ".var" / "app" / "moe.launcher.the-honkers-railway-launcher"
+                / "data" / "honkers-railway-launcher")
+    app_data.mkdir(parents=True)
+    (app_data / "config.json").write_text(
+        json.dumps({"game": {"path": {"global": str(flatpak_game_dir)}}}), encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+
+    config = SimpleNamespace(game_path=str(tmp_path / "missing"), set_value=Mock())
+    search.detect_game_path(config)
+    config.set_value.assert_called_once_with("game_path", str(wine_game_dir / "StarRail.exe"))
 
 
 def test_shortcut_and_registry_adapters(tmp_path, monkeypatch):

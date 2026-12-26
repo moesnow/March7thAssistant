@@ -259,7 +259,7 @@ def make_controller(**overrides):
         game_title_name="崩坏：星穹铁道",
     )
     values.update(overrides)
-    cfg = SimpleNamespace(**values, get_value=lambda key, default=None: default)
+    cfg = SimpleNamespace(**values, get_value=lambda key, default=None: values.get(key, default))
     return linux.LinuxGameController(cfg=cfg, logger=Mock())
 
 
@@ -387,6 +387,96 @@ def test_start_game_process(monkeypatch, tmp_path, scenario, expected):
     assert controller.start_game_process() is expected[1]
     assert controller.launched_new_process == expected[0]
     assert (len(launched) == 1) is (scenario in ("fresh_launch", "no_wine"))
+
+
+def test_find_flatpak(monkeypatch):
+    monkeypatch.setattr(linux.shutil, "which", lambda name: "/usr/bin/flatpak" if name == "flatpak" else None)
+    assert linux.find_flatpak() == "/usr/bin/flatpak"
+    monkeypatch.setattr(linux.shutil, "which", lambda name: None)
+    assert linux.find_flatpak() is None
+
+
+def test_launch_via_flatpak(monkeypatch):
+    monkeypatch.setattr(linux.shutil, "which", lambda name: None)
+    with pytest.raises(FileNotFoundError):
+        linux.launch_via_flatpak()
+
+    monkeypatch.setattr(linux.shutil, "which", lambda name: "/usr/bin/flatpak")
+    monkeypatch.setattr(linux.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=1))
+    with pytest.raises(FileNotFoundError):
+        linux.launch_via_flatpak()
+
+    monkeypatch.setattr(linux.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0))
+    popped = []
+    monkeypatch.setattr(linux.subprocess, "Popen", lambda command: popped.append(command) or "popen")
+    assert linux.launch_via_flatpak() == "popen"
+    assert popped == [["/usr/bin/flatpak", "run", linux.FLATPAK_APP_ID, "--just-run-game"]]
+
+
+def test_start_game_process_flatpak_method(monkeypatch, tmp_path):
+    import utils.temporary_graphics as temporary_graphics
+    monkeypatch.setattr(temporary_graphics, "recover_temporary_graphics", lambda logger: None)
+
+    controller = make_controller(game_launch_method="flatpak")
+    game_file = tmp_path / "StarRail.exe"
+    game_file.write_bytes(b"")
+    controller.game_path = str(game_file)
+    monkeypatch.setattr(linux, "find_window", lambda title, process=None: None)
+    monkeypatch.setattr(linux, "window_alive", lambda xid: False)
+    monkeypatch.setattr(linux, "process_running", lambda name: False)
+
+    launched = []
+    monkeypatch.setattr(linux, "launch_via_flatpak", lambda: launched.append("flatpak"))
+    monkeypatch.setattr(linux, "launch_game", lambda path: launched.append(("wine", path)))
+
+    assert controller.start_game_process() is True
+    assert launched == ["flatpak"]
+    assert controller.launched_new_process is True
+    controller.logger.warning.assert_not_called()
+
+
+def test_start_game_process_flatpak_failure(monkeypatch, tmp_path):
+    import utils.temporary_graphics as temporary_graphics
+    monkeypatch.setattr(temporary_graphics, "recover_temporary_graphics", lambda logger: None)
+
+    controller = make_controller(game_launch_method="flatpak")
+    game_file = tmp_path / "StarRail.exe"
+    game_file.write_bytes(b"")
+    controller.game_path = str(game_file)
+    monkeypatch.setattr(linux, "find_window", lambda title, process=None: None)
+    monkeypatch.setattr(linux, "window_alive", lambda xid: False)
+    monkeypatch.setattr(linux, "process_running", lambda name: False)
+
+    def launch_via_flatpak():
+        raise FileNotFoundError("未找到 flatpak")
+
+    monkeypatch.setattr(linux, "launch_via_flatpak", launch_via_flatpak)
+    monkeypatch.setattr(linux, "launch_game", lambda path: pytest.fail("不应回退到 wine 直启"))
+
+    assert controller.start_game_process() is False
+    assert controller.launched_new_process is None
+    controller.logger.error.assert_called_once()
+
+
+def test_start_game_process_unknown_method_falls_back_to_wine(monkeypatch, tmp_path):
+    import utils.temporary_graphics as temporary_graphics
+    monkeypatch.setattr(temporary_graphics, "recover_temporary_graphics", lambda logger: None)
+
+    controller = make_controller(game_launch_method="epic")
+    game_file = tmp_path / "StarRail.exe"
+    game_file.write_bytes(b"")
+    controller.game_path = str(game_file)
+    monkeypatch.setattr(linux, "find_window", lambda title, process=None: None)
+    monkeypatch.setattr(linux, "window_alive", lambda xid: False)
+    monkeypatch.setattr(linux, "process_running", lambda name: False)
+
+    launched = []
+    monkeypatch.setattr(linux, "launch_via_flatpak", lambda: launched.append("flatpak"))
+    monkeypatch.setattr(linux, "launch_game", lambda path: launched.append(("wine", path)))
+
+    assert controller.start_game_process() is True
+    assert launched == [("wine", str(game_file))]
+    controller.logger.warning.assert_called_once()
 
 
 def test_stop_game_terminates_and_restores(monkeypatch):

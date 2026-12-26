@@ -46,7 +46,6 @@ def _basename_stem(path_or_name) -> str:
 
 
 def process_matches(proc, expected_stems) -> bool:
-    """psutil 进程对象是否匹配期望名称（comm / cmdline / exe 任一命中）。"""
     if not expected_stems:
         return False
     try:
@@ -70,7 +69,6 @@ def process_matches(proc, expected_stems) -> bool:
 
 
 def find_game_processes(process_name):
-    """返回当前所有匹配的游戏进程（psutil.Process 列表）。"""
     expected = stems_of(process_name)
     if not expected:
         return []
@@ -138,7 +136,6 @@ def terminate_game_processes(process_name, *, executable=None, executables=None,
 # ---------------------------------------------------------------------------
 
 def find_wine():
-    """返回可用的 wine 可执行文件路径，找不到返回 None。"""
     for name in ("wine", "wine64"):
         path = shutil.which(name)
         if path:
@@ -162,6 +159,31 @@ def launch_game(game_path):
         )
     directory = os.path.dirname(os.path.abspath(game_path)) or None
     return subprocess.Popen([wine, game_path], cwd=directory)
+
+
+# Honkers Railway Launcher 的 Flatpak 应用 ID；游戏路径、Wine、DXVK 等
+# 运行环境都由该启动器配置管理，助手只负责把游戏拉起来。
+FLATPAK_APP_ID = "moe.launcher.the-honkers-railway-launcher"
+
+
+def find_flatpak():
+    return shutil.which("flatpak")
+
+
+def launch_via_flatpak():
+    """通过 Honkers Railway Launcher（Flatpak）启动游戏，返回 Popen。
+
+    --just-run-game 在补丁或预下载未完成时也会直接拉起游戏，适合无人值守；
+    游戏未就绪时启动器会退回打开自己的窗口，助手照常等待游戏窗口出现。
+    """
+    flatpak = find_flatpak()
+    if flatpak is None:
+        raise FileNotFoundError("未找到 flatpak，请安装 Flatpak 与 Honkers Railway Launcher 后重试")
+    installed = subprocess.run([flatpak, "info", FLATPAK_APP_ID],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if installed.returncode != 0:
+        raise FileNotFoundError(f"未安装 Flatpak 应用 {FLATPAK_APP_ID}，请先安装 Honkers Railway Launcher")
+    return subprocess.Popen([flatpak, "run", FLATPAK_APP_ID, "--just-run-game"])
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +266,6 @@ def _handle_error(error):
 
 
 def window_alive(xid) -> bool:
-    """窗口句柄是否仍然有效。"""
     if not xid:
         return False
     try:
@@ -436,7 +457,6 @@ def find_window(title, process_name=None):
 
 
 def client_size(xid):
-    """窗口客户区尺寸；窗口失效返回 None。"""
     geometry = window_geometry(xid)
     if geometry is None:
         return None
@@ -444,7 +464,6 @@ def client_size(xid):
 
 
 def is_focused(xid) -> bool:
-    """目标窗口是否为当前活动窗口。"""
     if not xid:
         return False
     try:
@@ -460,7 +479,6 @@ def is_focused(xid) -> bool:
 
 
 def is_minimized(xid) -> bool:
-    """目标窗口是否被最小化（未映射或带有 _NET_WM_STATE_HIDDEN）。"""
     if not xid:
         return False
     from Xlib import X
@@ -657,7 +675,6 @@ _SYSTEM_ACTIONS = {
 
 
 def system_action(action) -> bool:
-    """执行 Linux 系统操作；依次尝试候选命令，全部失败返回 False。"""
     candidates = _SYSTEM_ACTIONS.get(action)
     if not candidates:
         return False
@@ -692,7 +709,6 @@ class LinuxGameController(GameControllerBase):
             self.reload_config(cfg)
 
     def reload_config(self, cfg) -> None:
-        """从最新配置同步本地游戏控制器参数。"""
         self.script_path = os.path.normpath(cfg.script_path) if cfg.script_path else None
         self.game_path = os.path.normpath(cfg.game_path) if cfg.game_path else ""
         self.process_name = cfg.game_process_name
@@ -714,7 +730,6 @@ class LinuxGameController(GameControllerBase):
 
     @staticmethod
     def is_foreground_window(hwnd) -> bool:
-        """目标窗口是否已经在前台且未被最小化。"""
         if not hwnd:
             return False
         try:
@@ -723,7 +738,6 @@ class LinuxGameController(GameControllerBase):
             return False
 
     def switch_to_game(self, force=False) -> bool:
-        """将游戏窗口切换到前台。Linux 无后台消息输入，始终走前台激活。"""
         try:
             xid = self._find_window()
             if not xid:
@@ -761,7 +775,6 @@ class LinuxGameController(GameControllerBase):
         return LocalInput(self.logger)
 
     def start_game_process(self) -> bool:
-        """启动游戏。已有实例时标记为复用；否则用 wine 启动并标记为直启。"""
         self.launched_new_process = None
         from utils.temporary_graphics import recover_temporary_graphics
         if self.logger is not None:
@@ -775,7 +788,7 @@ class LinuxGameController(GameControllerBase):
             self.log_error(f"游戏路径不存在：{self.game_path}")
             return False
 
-        if self.launch_method not in ("direct", None):
+        if self.launch_method not in ("direct", "flatpak", None):
             self.log_warning(f"未知的游戏启动方式：{self.launch_method}，改用 wine 直接启动")
 
         if process_running(self.process_name):
@@ -784,7 +797,10 @@ class LinuxGameController(GameControllerBase):
             return True
 
         try:
-            launch_game(self.game_path)
+            if self.launch_method == "flatpak":
+                launch_via_flatpak()
+            else:
+                launch_game(self.game_path)
         except FileNotFoundError as e:
             self.log_error(str(e))
             return False
@@ -796,7 +812,6 @@ class LinuxGameController(GameControllerBase):
         return True
 
     def stop_game(self) -> bool:
-        """终止游戏"""
         try:
             from utils.temporary_graphics import restore_temporary_graphics
             terminate_game_processes(self.process_name)
@@ -813,7 +828,6 @@ class LinuxGameController(GameControllerBase):
         clipboard.copy(text)
 
     def shutdown(self, action, delay: int = 60, *, on_stopped=None) -> bool:
-        """终止游戏并在延迟后执行系统操作；命令为 Linux 对应实现。"""
         if self.stop_game() is False:
             return False
         if on_stopped is not None:
@@ -838,7 +852,6 @@ class LinuxGameController(GameControllerBase):
             return False
 
     def run_script(self) -> bool:
-        """运行指定的脚本（.sh 用 bash、.exe 用 wine、.py 用当前解释器）。"""
         if not self.script_path or not isinstance(self.script_path, str) or not os.path.exists(
                 self.script_path):
             self.log_warning(f"指定的路径无效或不存在：{self.script_path}")

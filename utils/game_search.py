@@ -128,13 +128,47 @@ def _wine_game_path():
     return paths[0] if paths else None
 
 
+def _flatpak_launcher_config():
+    """Honkers Railway Launcher（Flatpak）的配置文件内容；未安装时返回 None。"""
+    from module.game.linux import FLATPAK_APP_ID
+
+    path = os.path.join(os.path.expanduser("~"), ".var", "app", FLATPAK_APP_ID,
+                        "data", "honkers-railway-launcher", "config.json")
+    try:
+        import json
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _flatpak_game_paths():
+    """从启动器配置读取各渠道的游戏安装目录，返回其中存在的 StarRail.exe。"""
+    data = _flatpak_launcher_config()
+    paths = ((data or {}).get("game") or {}).get("path") or {}
+    found = []
+    for directory in paths.values():
+        if not isinstance(directory, str) or not directory:
+            continue
+        candidate = os.path.join(directory, "StarRail.exe")
+        if os.path.isfile(candidate):
+            found.append(os.path.abspath(candidate))
+    return found
+
+
+def _flatpak_game_path():
+    paths = _flatpak_game_paths()
+    return paths[0] if paths else None
+
+
 def detect_game_path(config):
     """启动时沿用旧版判断：ini 中目录存在就保存，不额外探测其它来源。"""
     if not os.path.exists(config.game_path):
         if sys.platform == "win32":
             detectors = (_hoyoplay_path, _default_path, _start_menu_path)
         else:
-            detectors = (_wine_game_path,)
+            detectors = (_wine_game_path, _flatpak_game_path)
         for detect in detectors:
             path = detect()
             if path:
@@ -203,11 +237,19 @@ def _epic_paths(records):
 def search_games(configured) -> list[Found]:
     if sys.platform == "linux":
         found = {}
-        for source, path in (("configured", configured), ("wine", _wine_game_path())):
-            if path and os.path.isfile(path):
-                key = path_key(os.path.abspath(path))
-                if key not in found:
-                    found[key] = Found(os.path.abspath(path), source)
+        sources = (("configured", lambda: (configured,)),
+                   ("wine", lambda: (_wine_game_path(),)),
+                   ("flatpak", _flatpak_game_paths))
+        for source, paths in sources:
+            try:
+                for path in paths():
+                    if not path or not os.path.isfile(path):
+                        continue
+                    key = path_key(os.path.abspath(path))
+                    if key not in found:
+                        found[key] = Found(os.path.abspath(path), source)
+            except Exception:
+                continue
         return list(found.values())
     if sys.platform != "win32":
         return []
