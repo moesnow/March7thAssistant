@@ -1953,4 +1953,154 @@ def test_ensure_hub_resets_budget_after_long_entry_chain(monkeypatch):
     assert dismissed["n"] == 1
 
 
+def test_run_story_chapters_switches_from_endless_tab_via_ocr_fallback(monkeypatch):
+    # 复现 #1715 日志现场：深潜探索页落在了「无尽模式」分页（OCR 含「暂无记录」），
+    # 即使黄色胶囊未命中 detect_endless_tab_active，也必须识别并点「剧情模式」切回；切回后三区带绿勾即正常返回 True。
+    endless_bgr = _blank_bgr((40, 40, 40))
+    story_cleared_bgr = _blank_bgr((40, 40, 40))
+    for _name, _al, rx, ry, _tot in flow.CHAPTER_REGIONS:
+        cv2.circle(story_cleared_bgr, (rx, ry - 184), 16, (50, 215, 70), -1)
+
+    hub_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=_blank_bgr(), region=(0, 0, 1920, 1080), scale=1.0)
+    endless_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=endless_bgr, region=(0, 0, 1920, 1080), scale=1.0)
+    story_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=story_cleared_bgr, region=(0, 0, 1920, 1080), scale=1.0)
+
+    def _line(text, cx, cy):
+        return dream_io.OcrLine(text, 0.99, cx, cy, (cx - 50, cy - 15, cx + 50, cy + 15))
+
+    endless_lines = [
+        _line("深潜探索", 120, 40),
+        _line("剧情模式", 802, 130),
+        _line("无尽模式", 1120, 130),
+        _line("二维市区", 411, 640),
+        _line("暂无记录", 411, 690),
+        _line("千星沙滩", 1522, 715),
+    ]
+    story_lines = [
+        _line("深潜探索", 120, 40),
+        _line("剧情模式", 802, 130),
+        _line("无尽模式", 1120, 130),
+        _line("二维市区", 411, 640),
+        _line("绘世学院", 987, 454),
+        _line("千星沙滩", 1522, 715),
+    ]
+
+    state = {"tab": "endless"}
+    clicks = []
+
+    def fake_click(_f, x, y):
+        clicks.append((round(x), round(y)))
+        if (round(x), round(y)) == (802, 130):
+            state["tab"] = "story"
+        return True
+
+    monkeypatch.setattr(flow, "_ensure_hub", lambda **_kw: hub_frame)
+    monkeypatch.setattr(flow, "click_xy", fake_click)
+    monkeypatch.setattr(flow, "sleep_work", lambda _s: None)
+    monkeypatch.setattr(flow, "wait_for_frame", lambda _t=20.0: endless_frame if state["tab"] == "endless" else story_frame)
+    monkeypatch.setattr(flow, "ocr_frame", lambda f: endless_lines if f is endless_frame else story_lines)
+
+    assert flow.run_story_chapters(max_stages=5) is True
+    assert clicks == [(1404, 598), (802, 130), (1858, 65)]
+
+
+def test_run_story_chapters_stays_in_list_and_skips_unenterable_chapter(monkeypatch):
+    # 复现 #1715：前两区已绿勾、点击「千星沙滩」后仍停留在「深潜探索」列表页时：
+    # 1. 不误点右上角返回键退回主页，也不反复进出主页；
+    # 2. 限次重试（第 2 次改点 OCR 标签）仍进不去后跳过该区域，最后退出深潜探索返回 False（不误称全通）。
+    dd_bgr = _blank_bgr((40, 40, 40))
+    for name, _al, rx, ry, _tot in flow.CHAPTER_REGIONS:
+        if name != "千星沙滩":
+            cv2.circle(dd_bgr, (rx, ry - 184), 16, (50, 215, 70), -1)
+
+    hub_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=_blank_bgr(), region=(0, 0, 1920, 1080), scale=1.0)
+    dd_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=dd_bgr, region=(0, 0, 1920, 1080), scale=1.0)
+
+    def _line(text, cx, cy):
+        return dream_io.OcrLine(text, 0.99, cx, cy, (cx - 50, cy - 15, cx + 50, cy + 15))
+
+    dd_lines = [
+        _line("深潜探索", 120, 40),
+        _line("剧情模式", 802, 130),
+        _line("无尽模式", 1120, 130),
+        _line("二维市区", 411, 640),
+        _line("绘世学院", 987, 454),
+        _line("千星沙滩", 1510, 742),
+    ]
+
+    hub_calls = {"n": 0}
+    clicks = []
+    logs = []
+
+    def fake_hub(**_kw):
+        hub_calls["n"] += 1
+        return hub_frame
+
+    monkeypatch.setattr(flow, "_ensure_hub", fake_hub)
+    monkeypatch.setattr(flow, "click_xy", lambda _f, x, y: clicks.append((round(x), round(y))) or True)
+    monkeypatch.setattr(flow, "sleep_work", lambda _s: None)
+    monkeypatch.setattr(flow, "wait_for_frame", lambda _t=20.0: dd_frame)
+    monkeypatch.setattr(flow, "ocr_frame", lambda _f: dd_lines)
+
+    assert flow.run_story_chapters(max_stages=14, echo=logs.append) is False
+    # 只进过一次活动主页 -> 深潜探索，中间未误点返回退主页，仅在跳过千星沙滩结束时点一次 (1858, 65) 退出。
+    assert hub_calls["n"] == 1
+    assert clicks == [(1404, 598), (1522, 715), (1510, 742), (1858, 65)]
+    assert not any("已全部通关" in m for m in logs)
+    assert any("跳过该区域" in m for m in logs)
+
+
+def test_run_story_chapters_skips_detail_page_without_start_button(monkeypatch):
+    # 已真正进入「信号追踪」详情页但没有「开始深潜」按钮时，按区域限制重试 2 次后跳过并退出，不陷入 28 次死循环。
+    dd_bgr = _blank_bgr((40, 40, 40))
+    for name, _al, rx, ry, _tot in flow.CHAPTER_REGIONS:
+        if name != "千星沙滩":
+            cv2.circle(dd_bgr, (rx, ry - 184), 16, (50, 215, 70), -1)
+
+    hub_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=_blank_bgr(), region=(0, 0, 1920, 1080), scale=1.0)
+    dd_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=dd_bgr, region=(0, 0, 1920, 1080), scale=1.0)
+    sig_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=_blank_bgr((30, 30, 30)), region=(0, 0, 1920, 1080), scale=1.0)
+
+    def _line(text, cx, cy):
+        return dream_io.OcrLine(text, 0.99, cx, cy, (cx - 50, cy - 15, cx + 50, cy + 15))
+
+    dd_lines = [
+        _line("深潜探索", 120, 40),
+        _line("剧情模式", 802, 130),
+        _line("无尽模式", 1120, 130),
+        _line("千星沙滩", 1522, 715),
+    ]
+    sig_lines = [_line("信号追踪", 120, 40), _line("千星沙滩", 320, 120)]
+
+    screen = {"cur": "dd"}
+    hub_calls = {"n": 0}
+    clicks = []
+
+    def fake_hub(**_kw):
+        hub_calls["n"] += 1
+        return hub_frame
+
+    def fake_click(_f, x, y):
+        pt = (round(x), round(y))
+        clicks.append(pt)
+        if pt == (1404, 598):
+            screen["cur"] = "dd"
+        elif pt == (1522, 715):
+            screen["cur"] = "sig"
+        elif pt == (1858, 65):
+            screen["cur"] = "dd" if screen["cur"] == "sig" else "hub"
+        return True
+
+    monkeypatch.setattr(flow, "_ensure_hub", fake_hub)
+    monkeypatch.setattr(flow, "click_xy", fake_click)
+    monkeypatch.setattr(flow, "sleep_work", lambda _s: None)
+    monkeypatch.setattr(flow, "wait_for_frame", lambda _t=20.0: sig_frame if screen["cur"] == "sig" else dd_frame)
+    monkeypatch.setattr(flow, "ocr_frame", lambda f: sig_lines if f is sig_frame else dd_lines)
+
+    assert flow.run_story_chapters(max_stages=14) is False
+    assert hub_calls["n"] == 1
+    assert clicks == [(1404, 598), (1522, 715), (1858, 65), (1522, 715), (1858, 65), (1858, 65)]
+
+
+
 
