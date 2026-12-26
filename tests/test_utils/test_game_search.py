@@ -111,6 +111,7 @@ def test_wine_detection_prefers_launcher_config(tmp_path, monkeypatch):
     config = SimpleNamespace(game_path=str(tmp_path / "missing"), set_value=Mock())
     search.detect_game_path(config)
     config.set_value.assert_called_once_with("game_path", str(game_dir / "StarRail.exe"))
+    assert search.launch_method_for_path(str(game_dir / "StarRail.exe")) == "direct"
     assert search.search_games("") == [search.Found(str(game_dir / "StarRail.exe"), "wine")]
 
 
@@ -194,10 +195,35 @@ def test_flatpak_detection_reads_launcher_config(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
 
-    config = SimpleNamespace(game_path=str(tmp_path / "missing"), set_value=Mock())
+    config = SimpleNamespace(game_path=str(tmp_path / "missing"), set_value=Mock(), set_values=Mock())
+    search.detect_game_path(config)
+    config.set_values.assert_called_once_with({
+        "game_path": str(game_dir / "StarRail.exe"),
+        "game_launch_method": "flatpak",
+    })
+    config.set_value.assert_not_called()
+    assert search.launch_method_for_path(str(game_dir / "StarRail.exe")) == "flatpak"
+    assert search.search_games("") == [search.Found(str(game_dir / "StarRail.exe"), "flatpak")]
+    assert search.search_games(str(game_dir / "StarRail.exe")) == [
+        search.Found(str(game_dir / "StarRail.exe"), "flatpak")
+    ]
+
+
+def test_flatpak_detection_keeps_explicit_launch_method(tmp_path, monkeypatch):
+    monkeypatch.setattr(search, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.delenv("WINEPREFIX", raising=False)
+    game_dir = tmp_path / "Games" / "HSR"
+    game_dir.mkdir(parents=True)
+    (game_dir / "StarRail.exe").touch()
+    home = flatpak_home(tmp_path, json.dumps({"game": {"path": {"global": str(game_dir)}}}))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+    config = SimpleNamespace(game_path=str(tmp_path / "missing"), game_launch_method="epic",
+                             set_value=Mock(), set_values=Mock())
     search.detect_game_path(config)
     config.set_value.assert_called_once_with("game_path", str(game_dir / "StarRail.exe"))
-    assert search.search_games("") == [search.Found(str(game_dir / "StarRail.exe"), "flatpak")]
+    config.set_values.assert_not_called()
 
 
 def test_flatpak_detection_survives_broken_config(tmp_path, monkeypatch):

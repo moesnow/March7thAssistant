@@ -200,17 +200,56 @@ def flatpak_launch_mismatch(game_path):
             "请在 Honkers Launcher 或助手设置中使两者一致后再启动")
 
 
+def _same_path(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return path_key(os.path.abspath(a)) == path_key(os.path.abspath(b))
+
+
+def launch_method_for_path(path):
+    """按路径识别 Linux 本地客户端的推荐启动方式；仅区分 Wine 与 Flatpak。"""
+    if sys.platform != "linux" or not path:
+        return None
+    try:
+        if any(_same_path(path, item) for item in _flatpak_game_paths()):
+            return "flatpak"
+    except Exception:
+        pass
+    try:
+        if any(_same_path(path, item) for item in _wine_game_paths()):
+            return "direct"
+    except Exception:
+        pass
+    return None
+
+
+def _detected_launch_method(config, method):
+    current = getattr(config, "game_launch_method", "direct")
+    if current in (None, ""):
+        return True
+    return current == "direct" and method != "direct"
+
+
 def detect_game_path(config):
     """启动时沿用旧版判断：ini 中目录存在就保存，不额外探测其它来源。"""
     if not os.path.exists(config.game_path):
         if sys.platform == "win32":
-            detectors = (_hoyoplay_path, _default_path, _start_menu_path)
+            detectors = ((_hoyoplay_path, None), (_default_path, None), (_start_menu_path, None))
         else:
-            detectors = (_wine_game_path, _flatpak_game_path)
-        for detect in detectors:
+            detectors = ((_wine_game_path, "direct"), (_flatpak_game_path, "flatpak"))
+        for detect, method in detectors:
             path = detect()
             if path:
-                config.set_value("game_path", os.path.abspath(path))
+                values = {"game_path": os.path.abspath(path)}
+                if method and _detected_launch_method(config, method):
+                    values["game_launch_method"] = method
+                setter = getattr(config, "set_values", None)
+                if setter is not None and len(values) > 1:
+                    setter(values)
+                else:
+                    for key, value in values.items():
+                        config.set_value(key, value)
                 break
 
 
@@ -286,6 +325,8 @@ def search_games(configured) -> list[Found]:
                     key = path_key(os.path.abspath(path))
                     if key not in found:
                         found[key] = Found(os.path.abspath(path), source)
+                    elif source != "configured" and found[key].source == "configured":
+                        found[key] = Found(found[key].path, source)
             except Exception:
                 continue
         return list(found.values())
