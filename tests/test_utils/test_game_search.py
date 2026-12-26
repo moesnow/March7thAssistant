@@ -235,6 +235,27 @@ def test_flatpak_launch_mismatch_checks_edition(tmp_path, monkeypatch):
     assert search.flatpak_launch_mismatch("") is None
 
 
+def test_flatpak_launch_mismatch_resolves_symlinked_directory(tmp_path, monkeypatch):
+    game_dir = tmp_path / "Games" / "Global"
+    game_dir.mkdir(parents=True)
+    (game_dir / "StarRail.exe").touch()
+    link_root = tmp_path / "dosdevices"
+    link_root.mkdir()
+    link_dir = link_root / "z"
+    try:
+        link_dir.symlink_to(game_dir, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("当前平台不允许创建目录符号链接")
+    home = flatpak_home(tmp_path, json.dumps({
+        "launcher": {"edition": "global"},
+        "game": {"path": {"global": str(game_dir)}},
+    }))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+    assert search.flatpak_launch_mismatch(str(link_dir / "StarRail.exe")) is None
+
+
 def test_wine_detection_wins_over_flatpak(tmp_path, monkeypatch):
     monkeypatch.setattr(search, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.delenv("WINEPREFIX", raising=False)

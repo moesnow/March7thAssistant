@@ -91,6 +91,8 @@ def test_basename_stem_handles_wine_and_flatpak_paths():
     (FakeProc(4, name="starrailx"), False),                        # 不误伤子串
     (FakeProc(5, name=None, cmdline=("wine", "other.exe")), False),
     (FakeProc(6, name=None, cmdline=("python", "StarRail")), False),
+    (FakeProc(7, name="cp", cmdline=("cp", "/games/StarRail.exe", "/tmp/check")), False),
+    (FakeProc(8, name="sha256sum", cmdline=("sha256sum", "/games/StarRail.exe")), False),
 ])
 def test_process_matches(proc, expected):
     assert linux.process_matches(proc, linux.stems_of("StarRail")) is expected
@@ -135,6 +137,30 @@ def test_find_game_processes_ignores_other_display(monkeypatch):
     monkeypatch.setattr(getpass, "getuser", lambda: "Player")
     monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: iter(procs))
     assert [proc.pid for proc in linux.find_game_processes("StarRail")] == [1]
+
+
+def test_find_game_processes_normalizes_display_screen(monkeypatch):
+    import getpass
+    import psutil
+    monkeypatch.setenv("DISPLAY", ":0")
+    procs = [
+        FakeProc(1, name="starrail", display=":0.0"),
+        FakeProc(2, name="starrail", display=":0.1"),
+    ]
+    monkeypatch.setattr(getpass, "getuser", lambda: "Player")
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: iter(procs))
+    assert [proc.pid for proc in linux.find_game_processes("StarRail")] == [1]
+
+
+def test_terminate_ignores_process_that_only_mentions_game(monkeypatch, tmp_path):
+    import getpass
+    import psutil
+    game = str(tmp_path / "StarRail.exe")
+    proc = FakeProc(1, name="cp", cmdline=("cp", game, "/tmp/backup"), username="Player")
+    monkeypatch.setattr(getpass, "getuser", lambda: "Player")
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs=None: iter([proc]))
+    assert linux.terminate_game_processes("StarRail") is True
+    assert proc.terminated == 0
 
 
 def test_terminate_only_current_user_and_matching_executable(monkeypatch, tmp_path):
@@ -286,7 +312,13 @@ def test_capture_window_image_returns_none(monkeypatch, geometry):
     assert linux.capture_window_image(7) is None
 
 
-def test_capture_visible_image_composites_overlay(monkeypatch):
+@pytest.fixture
+def x11_session(monkeypatch):
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+
+
+def test_capture_visible_image_composites_overlay(monkeypatch, x11_session):
     geometries = {
         1: {"client_left": 0, "client_top": 0, "client_width": 4, "client_height": 4},
         2: {"client_left": 1, "client_top": 1, "client_width": 2, "client_height": 2},
@@ -314,7 +346,7 @@ def test_capture_visible_image_composites_overlay(monkeypatch):
     assert image.getpixel((3, 3)) == (0, 0, 0)
 
 
-def test_capture_visible_image_fails_when_named_window_capture_fails(monkeypatch):
+def test_capture_visible_image_fails_when_named_window_capture_fails(monkeypatch, x11_session):
     geometries = {1: {"client_left": 0, "client_top": 0, "client_width": 2, "client_height": 2}}
     monkeypatch.setattr(linux, "_stacked_windows", lambda: [SimpleNamespace(id=1)])
     monkeypatch.setattr(linux, "window_geometry", lambda xid: geometries[xid])
@@ -324,7 +356,7 @@ def test_capture_visible_image_fails_when_named_window_capture_fails(monkeypatch
     assert linux.capture_visible_image(0, 0, 2, 2) is None
 
 
-def test_capture_visible_image_skips_unnamed_internal_windows(monkeypatch):
+def test_capture_visible_image_skips_unnamed_internal_windows(monkeypatch, x11_session):
     # XWayland 无名内部窗口没有 pixmap：跳过，不影响其余窗口的合成。
     geometries = {
         1: {"client_left": 0, "client_top": 0, "client_width": 2, "client_height": 2},
@@ -347,6 +379,15 @@ def test_capture_visible_image_skips_unnamed_internal_windows(monkeypatch):
     image = linux.capture_visible_image(0, 0, 2, 2)
     assert image is not None
     assert calls == [2, 1]
+
+
+def test_capture_visible_image_fails_in_wayland_session(monkeypatch):
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    stacked = []
+    monkeypatch.setattr(linux, "_stacked_windows", lambda: stacked.append(True) or [])
+    assert linux.capture_visible_image(0, 0, 2, 2) is None
+    assert stacked == []
 
 
 def test_take_screenshot_linux_foreground_uses_visible_composite(monkeypatch):
@@ -435,12 +476,16 @@ def test_window_geometry_translates_client_origin_to_root(monkeypatch):
 
 
 class FakeClient:
-    def __init__(self, xid, override=False):
+    def __init__(self, xid, override=False, children=()):
         self.id = xid
         self._override = override
+        self._children = list(children)
 
     def get_attributes(self):
         return SimpleNamespace(override_redirect=self._override)
+
+    def query_tree(self):
+        return SimpleNamespace(children=list(self._children))
 
 
 class FakeFrame:
@@ -483,12 +528,20 @@ def test_top_level_windows_prefers_ewmh_client_list(monkeypatch):
 
 
 def test_top_level_windows_falls_back_to_frame_children(monkeypatch):
-    # 无 EWMH 列表（如 Openbox）：枚举装饰框下的客户窗。
     client_a, client_b = FakeClient(20), FakeClient(21)
-    _fake_display(monkeypatch, [], [FakeFrame([client_a, client_b])])
+    frame = FakeFrame([client_a, client_b])
+    _fake_display(monkeypatch, [], [frame])
 
     windows = linux._top_level_windows()
-    assert [window.id for window in windows] == [20, 21]
+    assert [window.id for window in windows] == [frame.id, 20, 21]
+
+
+def test_top_level_windows_keeps_root_window_with_children(monkeypatch):
+    game = FakeClient(30, children=[FakeClient(31), FakeClient(32)])
+    _fake_display(monkeypatch, [], [game])
+
+    windows = linux._top_level_windows()
+    assert [window.id for window in windows] == [30, 31, 32]
 
 
 def test_send_root_message_targets_client_window(monkeypatch):

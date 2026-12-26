@@ -49,6 +49,16 @@ class SummaryRow:
     kind: str
 
 
+_LAUNCH_METHOD_BY_SOURCE = {
+    "flatpak": "flatpak",
+    "wine": "direct",
+    "running": "direct",
+    "hoyoplay": "direct",
+    "default": "direct",
+    "start_menu": "direct",
+}
+
+
 def _candidate(path, source, epic):
     sources = {"configured": tr("当前设置"), "running": tr("正在运行的游戏"), "hoyoplay": tr("官方启动器"),
                "default": tr("默认安装位置"), "start_menu": tr("开始菜单"), "epic": tr("Epic 游戏商城"),
@@ -231,28 +241,42 @@ class SetupModel(QObject):
     def _game_values(self):
         return self.config.get_value("game_path") or "", self.config.get_value("game_launch_method") == "epic"
 
+    def _candidate_for(self, path):
+        key = game_search.path_key(path)
+        return next((c for c in self._candidates if game_search.path_key(c.path) == key), None)
+
+    def _launch_method_for(self, path, epic):
+        if epic:
+            return "epic"
+        item = self._candidate_for(path)
+        return _LAUNCH_METHOD_BY_SOURCE.get(item.source) if item is not None else None
+
     def game(self) -> GameCandidate | None:
         path, epic = self._game_values()
         if self._game_before is None:
             self._game_before = path, epic
         if not path or not os.path.isfile(path):
             return None
-        key = game_search.path_key(path)
-        source = next((c.source for c in self._candidates if game_search.path_key(c.path) == key),
-                      "epic" if epic else "configured")
+        item = self._candidate_for(path)
+        source = item.source if item is not None else ("epic" if epic else "configured")
         return _candidate(path, source, epic)
 
     def set_game(self, path, epic):
         if reason := self.check_game(path):
             return SetupWarning(reason)
         path = os.fspath(path)
-        current_path, current_epic = self._game_values()
+        current_path = self.config.get_value("game_path") or ""
+        current_method = self.config.get_value("game_launch_method", "direct")
+        current_epic = current_method == "epic"
         before_path, before_epic = self._game_before or (current_path, current_epic)
         values = {}
         if game_search.path_key(path) not in (game_search.path_key(before_path), game_search.path_key(current_path)):
             values["game_path"] = path
-        if epic != before_epic and epic != current_epic:
-            values["game_launch_method"] = "epic" if epic else "direct"
+        desired = self._launch_method_for(path, epic)
+        if desired is None and epic != before_epic and epic != current_epic:
+            desired = "epic" if epic else "direct"
+        if desired is not None and desired != current_method:
+            values["game_launch_method"] = desired
         result = self._save(values)
         if result.ok:
             self._game_before = self._game_values()

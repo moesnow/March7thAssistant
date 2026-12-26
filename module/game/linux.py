@@ -46,6 +46,26 @@ def _basename_stem(path_or_name) -> str:
     return base.lower()
 
 
+_LOADER_STEMS = frozenset({
+    "wine", "wine64", "wine-preloader", "wine64-preloader", "proton",
+})
+
+
+def _is_game_loader(proc, args) -> bool:
+    if args and _basename_stem(args[0]) in _LOADER_STEMS:
+        return True
+    try:
+        if _basename_stem(proc.info.get("name")) in _LOADER_STEMS:
+            return True
+    except Exception:
+        pass
+    try:
+        exe = proc.exe()
+        return bool(exe) and _basename_stem(exe) in _LOADER_STEMS
+    except Exception:
+        return False
+
+
 def process_matches(proc, expected_stems) -> bool:
     if not expected_stems:
         return False
@@ -55,23 +75,38 @@ def process_matches(proc, expected_stems) -> bool:
     except Exception:
         pass
     try:
-        for arg in proc.cmdline():
-            text = str(arg or "").strip().strip('"')
-            if not text or text.startswith("-"):
-                continue
-            if "/" not in text and "\\" not in text and not text.lower().endswith(".exe"):
-                continue
-            if _basename_stem(text) in expected_stems:
-                return True
-    except Exception:
-        pass
-    try:
         exe = proc.exe()
         if exe and _basename_stem(exe) in expected_stems:
             return True
     except Exception:
         pass
+    try:
+        args = list(proc.cmdline())
+    except Exception:
+        return False
+    if not args:
+        return False
+    if _basename_stem(args[0]) in expected_stems:
+        return True
+    if not _is_game_loader(proc, args):
+        return False
+    for arg in args[1:]:
+        text = str(arg or "").strip().strip('"')
+        if not text or text.startswith("-"):
+            continue
+        if "/" not in text and "\\" not in text and not text.lower().endswith(".exe"):
+            continue
+        if _basename_stem(text) in expected_stems:
+            return True
     return False
+
+
+def _normalize_display(value):
+    text = str(value or "").strip()
+    head, dot, screen = text.rpartition(".")
+    if dot and screen.isdigit() and int(screen) == 0:
+        return head
+    return text
 
 
 def _in_current_session(proc) -> bool:
@@ -82,8 +117,8 @@ def _in_current_session(proc) -> bool:
         return True
     if not isinstance(environ, dict):
         return True
-    current_display = (os.environ.get("DISPLAY") or "").strip()
-    proc_display = str(environ.get("DISPLAY") or "").strip()
+    current_display = _normalize_display(os.environ.get("DISPLAY"))
+    proc_display = _normalize_display(environ.get("DISPLAY"))
     if current_display and proc_display and proc_display != current_display:
         return False
     return True
@@ -370,16 +405,14 @@ def _top_level_windows():
                 children = child.query_tree().children
             except Exception:
                 continue
-            if children:
-                # 无 EWMH 列表的重父化窗口管理器：框的子窗口才是客户窗。
-                for sub in children:
-                    try:
-                        if not sub.get_attributes().override_redirect:
-                            windows.append(sub)
-                    except Exception:
-                        continue
-            else:
-                windows.append(child)
+            # 非重父化会话的应用窗也可能带渲染子窗；根子窗本身同样要保留。
+            windows.append(child)
+            for sub in children:
+                try:
+                    if not sub.get_attributes().override_redirect:
+                        windows.append(sub)
+                except Exception:
+                    continue
         return windows
 
 
@@ -738,14 +771,20 @@ def _stacked_windows():
         return result
 
 
+def _native_wayland_session():
+    return (os.environ.get("XDG_SESSION_TYPE", "").strip().lower() == "wayland"
+            or bool(os.environ.get("WAYLAND_DISPLAY", "").strip()))
+
+
 def capture_visible_image(left, top, width, height):
     """截取指定根坐标区域内实际可见的画面，按堆叠顺序合成各窗口。
 
     与 capture_window_image（只取游戏窗口自身 pixmap）不同，这里包含浮在其上的
     弹层等窗口，对应 Windows 前台截图的语义。覆盖区域具名窗口取图失败、或区域内
     什么都没能截到时返回 None，由调用方按失败处理，而不是拿被遮挡画面继续点击。
+    XWayland 看不到原生 Wayland 覆盖层，因此原生 Wayland 会话直接按失败处理。
     """
-    if width <= 0 or height <= 0:
+    if width <= 0 or height <= 0 or _native_wayland_session():
         return None
     from PIL import Image
 

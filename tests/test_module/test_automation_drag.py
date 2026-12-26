@@ -25,6 +25,12 @@ def fake_clock():
     return clock
 
 
+def test_local_input_exposes_lazy_pyautogui_as_module_global():
+    from module.automation import local_input
+
+    assert vars(local_input).get("pyautogui") is not None
+
+
 def test_drag_mouse_converts_relative_coordinates():
     events = []
     automation = create_automation(events)

@@ -346,6 +346,9 @@ def test_setup_search_shows_wine_and_flatpak_candidates(editable, qtbot, tmp_pat
 
     assert model.set_game(str(flatpak_path), False).ok
     assert cfg.get_value("game_path") == str(flatpak_path)
+    assert cfg.get_value("game_launch_method") == "flatpak"
+    assert model.set_game(str(wine_path), False).ok
+    assert cfg.get_value("game_launch_method") == "direct"
 
 
 def test_summary_uses_saved_action_for_each_mode(editable, monkeypatch):
