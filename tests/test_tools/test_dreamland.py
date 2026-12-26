@@ -2102,5 +2102,73 @@ def test_run_story_chapters_skips_detail_page_without_start_button(monkeypatch):
     assert clicks == [(1404, 598), (1522, 715), (1858, 65), (1522, 715), (1858, 65), (1858, 65)]
 
 
+def test_run_story_chapters_recovers_delayed_signal_trace_without_stale_click(monkeypatch):
+    # 慢端/云游戏转场延迟场景：点击「千星沙滩」1.6s 后抓到的第一帧仍是「深潜探索」列表页，
+    # 但下一轮重抓实时帧时页面已切进「信号追踪」并露出「开始深潜」；必须直接点击「开始深潜」开战，绝不拿旧帧坐标盲点列表。
+    dd_bgr = _blank_bgr((40, 40, 40))
+    cleared_bgr = _blank_bgr((40, 40, 40))
+    for name, _al, rx, ry, _tot in flow.CHAPTER_REGIONS:
+        cv2.circle(cleared_bgr, (rx, ry - 184), 16, (50, 215, 70), -1)
+        if name != "千星沙滩":
+            cv2.circle(dd_bgr, (rx, ry - 184), 16, (50, 215, 70), -1)
+
+    hub_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=_blank_bgr(), region=(0, 0, 1920, 1080), scale=1.0)
+    dd_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=dd_bgr, region=(0, 0, 1920, 1080), scale=1.0)
+    cleared_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=cleared_bgr, region=(0, 0, 1920, 1080), scale=1.0)
+    sig_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=_blank_bgr((30, 30, 30)), region=(0, 0, 1920, 1080), scale=1.0)
+
+    def _line(text, cx, cy):
+        return dream_io.OcrLine(text, 0.99, cx, cy, (cx - 50, cy - 15, cx + 50, cy + 15))
+
+    dd_lines = [
+        _line("深潜探索", 120, 40),
+        _line("剧情模式", 802, 130),
+        _line("无尽模式", 1120, 130),
+        _line("千星沙滩", 1510, 742),
+    ]
+    sig_lines = [_line("信号追踪", 120, 40), _line("开始深潜", 1600, 920)]
+
+    frames_seq = [
+        (dd_frame, dd_lines),       # 1) 初次进深潜探索
+        (dd_frame, dd_lines),       # 2) 点完千星沙滩 1.6s 后抓到的转场前旧帧
+        (sig_frame, sig_lines),     # 3) 下一轮重抓实时帧：已切进信号追踪并露出开始深潜！
+        (hub_frame, [_line("深潜探索", 1404, 598), _line("狸狸情报网", 1420, 753), _line("危机悬赏", 1786, 969)]),  # 4) 战后退出核对
+        (hub_frame, [_line("深潜探索", 1404, 598), _line("狸狸情报网", 1420, 753), _line("危机悬赏", 1786, 969)]),  # 5) 战后 after_kind
+        (cleared_frame, dd_lines),  # 6) 再次进深潜探索已三区全绿勾
+        (cleared_frame, dd_lines),  # 7) 二次确认
+    ]
+    idx = {"i": 0}
+    clicks = []
+    battles = []
+
+    def next_frame(_t=20.0):
+        f = frames_seq[min(idx["i"], len(frames_seq) - 1)][0]
+        idx["i"] += 1
+        return f
+
+    def ocr_of(f):
+        pos = max(0, min(idx["i"] - 1, len(frames_seq) - 1))
+        return frames_seq[pos][1]
+
+    monkeypatch.setattr(flow, "_ensure_hub", lambda **_kw: hub_frame)
+    monkeypatch.setattr(flow, "click_xy", lambda _f, x, y: clicks.append((round(x), round(y))) or True)
+    monkeypatch.setattr(flow, "sleep_work", lambda _s: None)
+    monkeypatch.setattr(flow, "wait_for_frame", next_frame)
+    monkeypatch.setattr(flow, "ocr_frame", ocr_of)
+    monkeypatch.setattr(
+        flow,
+        "run_battle",
+        lambda **kw: battles.append(kw["allow_4star"]) or battle.BattleOutcome(status="victory", elapsed=10.0),
+    )
+    monkeypatch.setattr(flow, "skip_story", lambda **_kw: "event")
+
+    assert flow.run_story_chapters(max_stages=5) is True
+    assert battles == [True]
+    # 点千星沙滩一次 -> 重抓实时帧直接命中「开始深潜」(1600, 920)，绝不出现对旧帧 (1510, 742) 的盲点！
+    assert (1510, 742) not in clicks
+    assert (1600, 920) in clicks
+
+
+
 
 

@@ -487,82 +487,99 @@ def run_story_chapters(*, max_stages: int = 14, echo: Callable[[str], None] | No
     retries = 0
     skip_chapters: set[str] = set()
     chapter_fails: dict[str, int] = {}
-    cached_dd: tuple[Frame, list[OcrLine]] | None = None
+    stay_in_deep_dive = False
+    last_ch_name = ""
 
     for _ in range(max_stages * 2):
-        if cached_dd is not None:
-            dd, dd_lines = cached_dd
-            cached_dd = None
-        else:
-            hub = _ensure_hub(echo=echo)
-            click_xy(hub, 1404, 598)  # 深潜探索
-            sleep_work(2.2)  # 等待新区域解锁动画（绘世学院 / 千星沙滩）播完
-            dd = wait_for_frame(20.0)
-            dd_lines = ocr_frame(dd)
+        dd: Frame | None = None
+        dd_lines: list[OcrLine] = []
+        sig: Frame | None = None
+        sig_lines: list[OcrLine] = []
+        ch_name = ""
 
-        if handle_modal_or_banner(dd, dd_lines, echo=echo) == "dismissed":
-            dd = wait_for_frame(20.0)
-            dd_lines = ocr_frame(dd)
-        if "我们会在旅途中继续清除" in joined_text(dd_lines):
-            click_xy(dd, 960, 220)
-            sleep_work(0.8)
-            dd = wait_for_frame(20.0)
-            dd_lines = ocr_frame(dd)
+        if stay_in_deep_dive:
+            stay_in_deep_dive = False
+            fresh = wait_for_frame(20.0)
+            fresh_lines = ocr_frame(fresh)
+            if _is_deep_dive_list(fresh, fresh_lines):
+                dd, dd_lines = fresh, fresh_lines
+            elif find_line(fresh_lines, "开始深潜") is not None or "信号追踪" in joined_text(fresh_lines):
+                # 慢端/云游戏转场延迟：上一拍截到的是列表页旧帧，但 OCR 期间游戏已切进「信号追踪」，直接衔接不盲点旧坐标。
+                sig, sig_lines = fresh, fresh_lines
+                ch_name = last_ch_name
 
-        # 切换到「剧情模式」分页（视觉黄标 + OCR 兜底，避免停留在无尽模式分页误选区域）。
-        for _ in range(2):
-            if not _is_endless_tab_shown(dd, dd_lines):
-                break
-            story_tab = find_line(dd_lines, "剧情模式", y_range=(60, 220))
-            tx, ty = (story_tab.cx, story_tab.cy) if story_tab is not None else (796, 131)
-            click_xy(dd, tx, ty)
-            sleep_work(0.9)
-            dd = wait_for_frame(20.0)
-            dd_lines = ocr_frame(dd)
+        if sig is None:
+            if dd is None:
+                hub = _ensure_hub(echo=echo)
+                click_xy(hub, 1404, 598)  # 深潜探索
+                sleep_work(2.2)  # 等待新区域解锁动画（绘世学院 / 千星沙滩）播完
+                dd = wait_for_frame(20.0)
+                dd_lines = ocr_frame(dd)
 
-        target = _pick_next_story_chapter(dd_lines, dd.bgr, skip_chapters=skip_chapters)
-        if target is None and not skip_chapters:
-            # 再等 1.5s 二次确认，防止章节解锁动画尚未播完。
-            sleep_work(1.5)
-            dd = wait_for_frame(20.0)
-            dd_lines = ocr_frame(dd)
+            if handle_modal_or_banner(dd, dd_lines, echo=echo) == "dismissed":
+                dd = wait_for_frame(20.0)
+                dd_lines = ocr_frame(dd)
+            if "我们会在旅途中继续清除" in joined_text(dd_lines):
+                click_xy(dd, 960, 220)
+                sleep_work(0.8)
+                dd = wait_for_frame(20.0)
+                dd_lines = ocr_frame(dd)
+
+            # 切换到「剧情模式」分页（视觉黄标 + OCR 兜底，避免停留在无尽模式分页误选区域）。
+            for _ in range(2):
+                if not _is_endless_tab_shown(dd, dd_lines):
+                    break
+                story_tab = find_line(dd_lines, "剧情模式", y_range=(60, 220))
+                tx, ty = (story_tab.cx, story_tab.cy) if story_tab is not None else (796, 131)
+                click_xy(dd, tx, ty)
+                sleep_work(0.9)
+                dd = wait_for_frame(20.0)
+                dd_lines = ocr_frame(dd)
+
             target = _pick_next_story_chapter(dd_lines, dd.bgr, skip_chapters=skip_chapters)
-        if target is None:
-            if skip_chapters:
-                log(
-                    f"剧情模式剩余区域（{'、'.join(sorted(skip_chapters))}）未能进入详情或未找到「开始深潜」，"
-                    "退出深潜探索继续后续步骤"
-                )
-            else:
-                log("剧情模式三大区域已全部通关")
-            click_xy(dd, 1858, 65)
-            sleep_work(0.9)
-            return not skip_chapters
+            if target is None and not skip_chapters:
+                # 再等 1.5s 二次确认，防止章节解锁动画尚未播完。
+                sleep_work(1.5)
+                dd = wait_for_frame(20.0)
+                dd_lines = ocr_frame(dd)
+                target = _pick_next_story_chapter(dd_lines, dd.bgr, skip_chapters=skip_chapters)
+            if target is None:
+                if skip_chapters:
+                    log(
+                        f"剧情模式剩余区域（{'、'.join(sorted(skip_chapters))}）未能进入详情或未找到「开始深潜」，"
+                        "退出深潜探索继续后续步骤"
+                    )
+                else:
+                    log("剧情模式三大区域已全部通关")
+                click_xy(dd, 1858, 65)
+                sleep_work(0.9)
+                return not skip_chapters
 
-        ch_name, rx, ry = target
-        click_x, click_y = float(rx), float(ry)
-        if chapter_fails.get(ch_name, 0) > 0:
-            aliases = next((al for n, al, _x, _y, _t in CHAPTER_REGIONS if n == ch_name), (ch_name,))
-            label = find_line(dd_lines, ch_name, *aliases, y_range=(220, 960))
-            if label is not None:
-                click_x, click_y = label.cx, label.cy
-        log(f"进入剧情区域「{ch_name}」")
-        click_xy(dd, click_x, click_y)
-        sleep_work(1.6)
+            ch_name, rx, ry = target
+            last_ch_name = ch_name
+            click_x, click_y = float(rx), float(ry)
+            if chapter_fails.get(ch_name, 0) > 0:
+                aliases = next((al for n, al, _x, _y, _t in CHAPTER_REGIONS if n == ch_name), (ch_name,))
+                label = find_line(dd_lines, ch_name, *aliases, y_range=(220, 960))
+                if label is not None:
+                    click_x, click_y = label.cx, label.cy
+            log(f"进入剧情区域「{ch_name}」")
+            click_xy(dd, click_x, click_y)
+            sleep_work(1.6)
 
-        # 校验是否已真正离开「深潜探索」列表页；若仍停留在列表页则不点返回键（避免误退活动主页），按区域限次重试并跳过。
-        sig = wait_for_frame(20.0)
-        sig_lines = ocr_frame(sig)
-        if _is_deep_dive_list(sig, sig_lines):
-            fails = chapter_fails.get(ch_name, 0) + 1
-            chapter_fails[ch_name] = fails
-            if fails >= 2:
-                skip_chapters.add(ch_name)
-                log(f"点击「{ch_name}」后仍停留在深潜探索列表页（第 {fails} 次），跳过该区域")
-            else:
-                log(f"点击「{ch_name}」后仍停留在深潜探索列表页（第 {fails} 次），留在列表页重试")
-            cached_dd = (sig, sig_lines)
-            continue
+            # 校验是否已真正离开「深潜探索」列表页；若仍停留在列表页则不点返回键（避免误退活动主页），按区域限次重试并跳过。
+            sig = wait_for_frame(20.0)
+            sig_lines = ocr_frame(sig)
+            if _is_deep_dive_list(sig, sig_lines):
+                fails = chapter_fails.get(ch_name, 0) + 1
+                chapter_fails[ch_name] = fails
+                if fails >= 2:
+                    skip_chapters.add(ch_name)
+                    log(f"点击「{ch_name}」后仍停留在深潜探索列表页（第 {fails} 次），跳过该区域")
+                else:
+                    log(f"点击「{ch_name}」后仍停留在深潜探索列表页（第 {fails} 次），留在列表页重试")
+                stay_in_deep_dive = True
+                continue
 
         # 在「信号追踪」界面点击未通关关卡的「开始深潜」。
         start_btn = find_line(sig_lines, "开始深潜")
@@ -575,23 +592,22 @@ def run_story_chapters(*, max_stages: int = 14, echo: Callable[[str], None] | No
                 sig_lines = ocr_frame(sig)
                 start_btn = find_line(sig_lines, "开始深潜")
         if start_btn is None:
-            fails = chapter_fails.get(ch_name, 0) + 1
-            chapter_fails[ch_name] = fails
-            if fails >= 2:
-                skip_chapters.add(ch_name)
-                log(f"「{ch_name}」详情页仍未找到「开始深潜」（第 {fails} 次），返回深潜探索并跳过该区域")
-            else:
-                log(f"「{ch_name}」内未找到「开始深潜」（第 {fails} 次），返回深潜探索重新检查")
+            if ch_name:
+                fails = chapter_fails.get(ch_name, 0) + 1
+                chapter_fails[ch_name] = fails
+                if fails >= 2:
+                    skip_chapters.add(ch_name)
+                    log(f"「{ch_name}」详情页仍未找到「开始深潜」（第 {fails} 次），返回深潜探索并跳过该区域")
+                else:
+                    log(f"「{ch_name}」内未找到「开始深潜」（第 {fails} 次），返回深潜探索重新检查")
             click_xy(sig, 1858, 65)
             sleep_work(1.0)
-            back = wait_for_frame(20.0)
-            back_lines = ocr_frame(back)
-            if _is_deep_dive_list(back, back_lines):
-                cached_dd = (back, back_lines)
+            stay_in_deep_dive = True
             continue
 
         skip_chapters.clear()
         chapter_fails.clear()
+        last_ch_name = ""
         click_xy(sig, start_btn.cx, start_btn.cy)
         sleep_work(2.2)
 
@@ -696,9 +712,12 @@ def run_endless_for_targets(
             click_xy(dd, 960, 220)
             sleep_work(0.8)
             dd = wait_for_frame(20.0)
+            dd_lines = ocr_frame(dd)
 
-        if not detect_endless_tab_active(dd.bgr):
-            click_xy(dd, 1137, 131)  # 无尽模式
+        if not _is_endless_tab_shown(dd, dd_lines):
+            endless_tab = find_line(dd_lines, "无尽模式", y_range=(60, 220))
+            ex, ey = (endless_tab.cx, endless_tab.cy) if endless_tab is not None else (1137, 131)
+            click_xy(dd, ex, ey)  # 无尽模式
             sleep_work(0.9)
             dd = wait_for_frame(20.0)
 
