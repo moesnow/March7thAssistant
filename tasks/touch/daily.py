@@ -254,4 +254,6 @@ def run(*, complete_training=False, on_summary=None, full_run=False):
 
     if on_summary is not None and activity is not None:
         on_summary(tr("每日实训活跃度 {activity}/{maximum}").format(activity=activity, maximum=MAX_ACTIVITY))
+    if complete and collect:
+        return success and activity == MAX_ACTIVITY
     return success and not (action_failed and needs_action(activity, tasks))
