@@ -2,11 +2,13 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from contextvars import ContextVar
 import sys
+import time
 from module.config.platform import get_control_backend
 
 
 input_deadline = ContextVar("input_dispatch_deadline", default=None)
 _dispatch_observer = ContextVar("input_dispatch_observer", default=None)
+_dispatch_guard = ContextVar("input_dispatch_guard", default=None)
 # 本线程内后台输入的阻塞等待上限（秒），包括等待鼠标空闲和等待窗口恢复；
 # None 表示任务进程的默认行为：鼠标一直等到空闲、窗口最多等 WINDOW_WAIT_SECONDS（可随时暂停或停止）。
 _input_wait_limit = ContextVar("background_input_wait_limit", default=None)
@@ -69,8 +71,22 @@ def begin_input_dispatch(now):
     """检查时限，并在调用派发 API 前记录尝试。结果仍需另行核对。"""
     if input_deadline_reached(now):
         return False
+    if check := _dispatch_guard.get():
+        check()
+        if input_deadline_reached(time.monotonic()):
+            return False
     record_input_dispatch(now)
     return True
+
+
+@contextmanager
+def guard_input_dispatch(check):
+    """在当前操作的每次派发前复核，独立于仅记录首次派发的观察器。"""
+    token = _dispatch_guard.set(check)
+    try:
+        yield
+    finally:
+        _dispatch_guard.reset(token)
 
 
 def background_enabled(config):

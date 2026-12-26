@@ -1,0 +1,515 @@
+from types import SimpleNamespace
+from unittest.mock import Mock, call
+
+import pytest
+from PIL import Image, ImageDraw
+
+from module.automation.input_base import begin_input_dispatch, guard_input_dispatch, observe_input_dispatch
+from module.instance_limits import STAGNANT_SHADOW
+from tasks.daily.tasks import Tasks
+from tasks.daily.training import TrainingCards
+from tasks.power import daily_refill, refill_amount, supplement
+from tasks.power.daily_refill import DailyRefill, RECEIPT
+from tasks.power.policy import PowerError
+
+
+@pytest.mark.parametrize(("words", "values"), [
+    (["累计消耗120点开拓力 +200 10/120"], {10}),
+    (["累计消耗120点开拓力", "已击败敌人 3/20"], {None}),
+    (["累计消耗120点开拓力 30/120 已领取"], {None}),
+    (["累计消耗120点开拓力 30/120", "累计消耗120点开拓力 60/120"], {30, 60}),
+    (["其他任务 +200 0/120"], set()),
+])
+def test_task_progress_belongs_to_a_single_card(words, values):
+    reader = Tasks("./assets/config/task_mappings.json")
+    for line in words:
+        reader.parse_ocr([([(0, 0), (250, 0), (250, 14), (0, 14)], (line, .99))], require_status=True)
+    assert reader.power_progress == values
+
+
+def test_no_max_in_daily_mode_even_for_other_tasks():
+    ui = Mock()
+    cfg = SimpleNamespace(use_fuel=True, use_reserved_trailblaze_power=True, daily_refill_only=True)
+    result = supplement.supplement(ui, Mock(), cfg, 7, Mock(), Mock(), return_screen="map")
+    assert result == 7
+    ui.find_element.assert_not_called()
+
+
+def test_input_guard_runs_on_every_input_and_restores_on_error():
+    check = Mock(side_effect=[None, PowerError("失焦")])
+    report = Mock()
+    with pytest.raises(PowerError), guard_input_dispatch(check), observe_input_dispatch(report):
+        assert begin_input_dispatch(1)
+        begin_input_dispatch(2)
+    assert begin_input_dispatch(3)
+    report.assert_called_once_with(1)
+    assert check.call_count == 2
+
+
+@pytest.fixture
+def active(monkeypatch):
+    from utils.registry import gameaccount
+    from tasks.power.instance import Instance
+
+    cfg = SimpleNamespace(game_path=__file__, instance_type=STAGNANT_SHADOW,
+                          instance_names={STAGNANT_SHADOW: "副本甲"}, instance_names_challenge_count={STAGNANT_SHADOW: 4},
+                          use_reserved_trailblaze_power=True, use_fuel=True, daily_refill_only=True,
+                          refresh_hour=4, prefer_fuel_tickets=False, build_target_enable=False,
+                          local_control_mode="foreground", power_plan=[])
+    monkeypatch.setattr(daily_refill, "get_control_backend", lambda _: "local")
+    session = Mock(run_id="this", record={"run_id": "this", "task": "routine"})
+    session.update_record.side_effect = session.record.update
+    monkeypatch.setattr(daily_refill.runs, "_current_session", session)
+    monkeypatch.setattr(daily_refill.runs, "recent_runs", lambda _: [])
+    monkeypatch.setattr(daily_refill.runs, "load_run", lambda _: session.record.copy())
+    monkeypatch.setattr(gameaccount, "gamereg_uid", lambda _: 123456789)
+    monkeypatch.setattr(daily_refill, "screen", Mock())
+    monkeypatch.setattr(Instance, "prepare_instance", Mock(return_value=True))
+    api = Mock()
+    api.foreground.return_value = 5
+    api.psutil.Process.return_value.exe.return_value = __file__
+    return DailyRefill(cfg, "副本甲", api, SimpleNamespace(hwnd=5, pid=6), Mock(lost=False))
+
+
+@pytest.mark.parametrize(("start", "used", "reserve", "expected", "batches"), [
+    (37, 0, 23, [("后备开拓力", 7), ("后备开拓力", 0), ("燃料", 0)], [1, 1, 2]),
+    (37, 0, 0, [("后备开拓力", 7), ("燃料", 7), ("后备开拓力", 7), ("燃料", 7)], [1, 2, 1]),
+    (7, 90, 3, [("后备开拓力", 7), ("燃料", 7)], [1]),
+    (7, 100, 50, [("后备开拓力", 7)], [1]),
+    (120, 0, 50, [], [4]),
+    (300, 10, 0, [], [4, 4, 2]),
+    (226, 10, 0, [], [4, 3]),
+    (226, 120, 0, [], [4, 3]),
+    (37, None, 0, [], [1]),
+    (7, 110, 0, [("后备开拓力", 7), ("燃料", 7)], [1]),
+    (7, 120, 80, [], []),
+    (7, None, 80, [], []),
+])
+def test_refill_only_for_remaining_daily_challenges(active, monkeypatch, start, used, reserve, expected, batches):
+    status = dict(balance=start, used=used, reserve=reserve)
+    sources, waves = [], []
+    power = Mock()
+    power.get.side_effect = lambda: status["balance"]
+    monkeypatch.setattr(daily_refill, "_progress", lambda: status["used"])
+
+    def fight(kind, name, *, planned_attempts, support):
+        assert (kind, name) == (STAGNANT_SHADOW, "副本甲")
+        waves.append(planned_attempts)
+        assert 1 <= planned_attempts <= 4
+        status["balance"] -= planned_attempts * 30
+        if status["used"] is not None:
+            status["used"] = min(120, status["used"] + planned_attempts * 30)
+        return planned_attempts
+
+    def use(guard, current, source, balance):
+        assert 0 <= balance < 30 and status["used"] < 120
+        sources.append((source, balance))
+        value = 60 if source == "燃料" else (30 - balance if status["reserve"] >= 30 - balance else 0)
+        status["balance"] += value
+        if source != "燃料":
+            status["reserve"] -= value
+        return value
+
+    power.process.side_effect = fight
+    monkeypatch.setattr(refill_amount, "withdraw", use)
+    active.run(power, None)
+    assert sources == expected and waves == batches
+
+
+@pytest.mark.parametrize("case", ["role", "missing", "progress", "stale", "lost", "session", "day", "save", "target"])
+def test_do_not_redeem_when_checks_fail(active, monkeypatch, case):
+    from tasks.reward.quest import Quest
+    from utils.registry import gameaccount
+
+    cards = TrainingCards({})
+    if case != "missing":
+        cards.power_used = 0
+    monkeypatch.setattr(Quest, "scan", Mock(return_value=(100, cards, 0)))
+    if case == "role":
+        monkeypatch.setattr(gameaccount, "gamereg_uid", lambda _: 987654321)
+    if case == "progress":
+        monkeypatch.setattr(daily_refill, "_progress", Mock(side_effect=[10, 40]))
+    if case == "lost":
+        active.watch.lost = True
+    if case == "session":
+        monkeypatch.setattr(daily_refill.runs, "_current_session", None)
+    if case == "day":
+        active.day = "yesterday"
+    if case == "save":
+        monkeypatch.setattr(daily_refill.runs, "load_run", lambda _: None)
+    if case == "target":
+        active.config.instance_names[STAGNANT_SHADOW] = "副本乙"
+    power = Mock()
+    power.get.side_effect = [37, 38] if case == "stale" else [37, 37]
+    use = Mock()
+    monkeypatch.setattr(refill_amount, "withdraw", use)
+    if case == "missing":
+        power.get.side_effect = [7, 7]
+        active.run(power, None)
+    else:
+        with pytest.raises(PowerError):
+            active.run(power, None)
+    power.process.assert_not_called()
+    use.assert_not_called()
+
+
+def test_pending_exchange_blocks_next_try(active, monkeypatch):
+    active.record("pending", balance=7)
+    monkeypatch.setattr(daily_refill.runs, "recent_runs", lambda _: [active.session.record])
+    with pytest.raises(PowerError, match="尚未核实"):
+        DailyRefill(active.config, active.name, active.api, active.window, active.watch)
+
+
+def test_unconfirmed_reserve_never_uses_fuel(active, monkeypatch):
+    use = Mock(return_value=3)
+    monkeypatch.setattr(refill_amount, "withdraw", use)
+    monkeypatch.setattr(daily_refill, "_progress", lambda: 0)
+    power = Mock()
+    power.get.return_value = 7
+    with pytest.raises(PowerError, match="未核实"):
+        active.run(power, None)
+    use.assert_called_once_with(active, power, "后备开拓力", 7)
+    power.process.assert_not_called()
+
+
+def test_one_quantity_field_required():
+    frame = Image.new("RGB", (1280, 720), "#eee")
+    draw = ImageDraw.Draw(frame)
+    with pytest.raises(PowerError):
+        refill_amount._amount_field(frame, "后备开拓力")
+    draw.rounded_rectangle((550, 368, 810, 402), radius=17, outline="#555")
+    x, y, a, b = refill_amount._amount_field(frame, "后备开拓力")
+    assert x < 640 < a and y < 383 < b
+    draw.rounded_rectangle((550, 300, 810, 334), radius=17, outline="#555")
+    with pytest.raises(PowerError):
+        refill_amount._amount_field(frame, "后备开拓力")
+
+
+@pytest.mark.parametrize(("source", "stock", "qty"), [("后备开拓力", 82, 23), ("后备开拓力", 23, 23), ("燃料", 7, 1)])
+def test_no_max_and_verify_stock_before_and_after(active, monkeypatch, source, stock, qty):
+    ui = Mock()
+    order = refill_amount._Order(active, source, 7)
+    assert order._stock(stock) and order.count == qty
+    assert order.remaining == stock - qty
+    order.click = Mock()
+    monkeypatch.setattr(refill_amount, "_read_amount", Mock(side_effect=[
+        (1, 11, 12), (qty, 11, 12), (qty, 11, 12)
+    ]))
+    assert order.amount_button(ui) == 12
+    if source == "后备开拓力":
+        order.click.assert_called_once_with(ui, 11)
+        assert ui.press_key.call_args_list == [call(k, wait_time=0.05) for k in ["end", "backspace", *str(qty)]]
+    else:
+        order.click.assert_not_called()
+        ui.press_key.assert_not_called()
+    order.sent = True
+    assert not order._stock(stock - qty)
+    with pytest.raises(PowerError):
+        order._stock(stock)
+
+
+@pytest.mark.parametrize(("source", "text", "accepted"), [
+    ("燃料", "消耗1燃料可兑换60开拓力", True),
+    ("后备开拓力", "取出等量后备开拓力", True),
+    ("燃料", "兑换60开拓力", False),
+    ("燃料", "消耗50星琼可兑换60开拓力，还能兑换8次", False),
+    ("燃料", "消耗10燃料可兑换60开拓力", False),
+    ("燃料", "购买1燃料可兑换60开拓力", False),
+    ("燃料", "消耗1燃料可兑换60开拓力，星琼不足", False),
+    ("后备开拓力", "取出等量后备开拓力并兑换", False),
+])
+def test_method_must_identify_the_consumable(source, text, accepted):
+    assert refill_amount._method_matches(source, text) is accepted
+
+
+@pytest.mark.parametrize("case", ["covered", "late", "missing", "never_sent", "focus", "busy"])
+def test_preflight_rejection_leaves_no_spending_receipt(active, case):
+    order = refill_amount._Order(active, "燃料", 7)
+    order._stock(1)
+    ui = Mock(screenshot_age=.1)
+    ui.input_handler.reports_dispatch = case != "missing"
+    ui.calculate_click_position.return_value = (40, 20)
+    active.api.gui.WindowFromPoint.return_value = 6 if case == "covered" else 5
+    if case == "late":
+        ui.screenshot_age = 5
+    if case == "busy":
+        ui.screenshot_age = None
+    if case == "focus":
+        active.watch.lost = True
+    ui.click_element_with_pos.side_effect = lambda _: False if case == "never_sent" else begin_input_dispatch(0)
+    with pytest.raises(PowerError):
+        order.click(ui, 10, confirm=True)
+    assert not order.sent and RECEIPT not in active.session.record
+
+
+def test_dispatch_without_result_stays_pending(active):
+    active.meter = 90
+    order = refill_amount._Order(active, "燃料", 7)
+    order._stock(1)
+    ui = Mock(screenshot_age=.1)
+    ui.input_handler.reports_dispatch = True
+    ui.calculate_click_position.return_value = (40, 20)
+    active.api.gui.WindowFromPoint.return_value = 5
+
+    def ambiguous(_):
+        assert begin_input_dispatch(0)
+        assert active.session.record[RECEIPT]["state"] == "pending"
+        raise TimeoutError
+
+    ui.click_element_with_pos.side_effect = ambiguous
+    with pytest.raises(TimeoutError):
+        order.click(ui, 10, confirm=True)
+    assert order.sent and active.session.record[RECEIPT]["state"] == "pending"
+    with pytest.raises(PowerError):
+        order.click(ui, 10, confirm=True)
+
+
+@pytest.mark.parametrize("source", ["燃料", "后备开拓力"])
+@pytest.mark.parametrize("case", ["none", "paid_off_center", "center", "overlap"])
+def test_last_item_needs_positive_inventory_evidence(monkeypatch, active, source, case):
+    order = refill_amount._Order(active, source, 7)
+    order._stock(1 if source == "燃料" else 23)
+    order.sent = True
+    ui = Mock()
+    ui.take_screenshot.return_value = Image.new("RGB", (1280, 720)), 0, 1
+    monkeypatch.setattr(refill_amount, "_text", lambda *_: "开拓力补充")
+    jade = {"none": None, "paid_off_center": ((705, 310), (780, 387)), "center": ((602, 310), (678, 387))}
+    template = "fuel" if source == "燃料" else "reserved_trailblaze_power"
+
+    def visible_card(name, *_a, **_k):
+        if case == "overlap":
+            return None if template in name else jade["center"]
+        return jade[case] if "stellar_jade" in name else None
+
+    ui.find_element.side_effect = visible_card
+    if case == "center":
+        order.check_hidden(ui, "", template)
+        assert order.verified and ui.take_screenshot.call_count == 2
+    else:
+        with pytest.raises(PowerError):
+            order.check_hidden(ui, "", template)
+        assert not order.verified
+    ui.click_element_with_pos.assert_not_called()
+
+
+@pytest.mark.parametrize("count", [1, 20, 22, 24, 30])
+def test_reserve_rounding_is_not_an_acceptable_quantity(monkeypatch, active, count):
+    order = refill_amount._Order(active, "后备开拓力", 7)
+    order._stock(250)
+    order.click = Mock()
+    monkeypatch.setattr(refill_amount, "_read_amount", Mock(side_effect=[(1, 8, 9), (count, 8, 9)]))
+    with pytest.raises(PowerError):
+        order.amount_button(Mock())
+    assert not order.sent
+
+
+@pytest.mark.parametrize(("reserve", "fuel", "enabled"), [(True, False, True), (False, True, True),
+                                                          (True, True, True), (False, False, False)])
+def test_default_task_dispatch(active, monkeypatch, reserve, fuel, enabled):
+    from tasks.power import power
+
+    cfg = active.config
+    cfg.use_fuel = fuel
+    cfg.use_reserved_trailblaze_power = reserve
+    monkeypatch.setattr(power, "cfg", cfg)
+    run = Mock()
+    regular = Mock()
+    monkeypatch.setattr(daily_refill, "run_daily_shadow", run)
+    monkeypatch.setattr(power.Power, "process", regular)
+    assert power.Power._run_impl(skip_weekly_cleanup=True, support="support")
+    if enabled:
+        run.assert_called_once_with(cfg, power.Power, "副本甲", "support")
+        regular.assert_not_called()
+    else:
+        run.assert_not_called()
+        regular.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", [None, "unknown_stock", "wrong_balance", "mismatch", "disabled", "payment"])
+def test_exchange_dispatched_once_then_only_read_back(active, monkeypatch, failure):
+    active.meter = 90
+    power = Mock()
+    power.get.return_value = 67 if failure != "wrong_balance" else 7
+    ui = Mock(screenshot_age=.1)
+    ui.input_handler.reports_dispatch = True
+    ui.calculate_click_position.return_value = (40, 20)
+    active.api.gui.WindowFromPoint.return_value = 5
+    monkeypatch.setattr(refill_amount, "auto", ui)
+    monkeypatch.setattr(refill_amount, "screen", Mock())
+    monkeypatch.setattr(refill_amount, "_read_amount", lambda *_: (1, 11, 12))
+    monkeypatch.setattr(refill_amount, "_confirm", lambda *_: 9)
+    monkeypatch.setattr(supplement, "_find_text", lambda *_a, **_k: True)
+    method = "消耗50星琼可兑换60开拓力" if failure == "payment" else "消耗1燃料可兑换60开拓力"
+    monkeypatch.setattr(refill_amount, "_text", Mock(side_effect=[method, "开拓力补充", "2"] * 2))
+    stock = 2
+    confirmations = []
+
+    def read_stock(*_a, **_k):
+        if failure == "unknown_stock" and confirmations:
+            raise PowerError("未读取到库存")
+        return stock
+
+    def click(point):
+        nonlocal stock
+        assert begin_input_dispatch(0)
+        if point == 12:
+            assert active.session.record[RECEIPT]["state"] == "pending"
+            confirmations.append(point)
+            if failure != "mismatch":
+                stock -= 1
+            if failure == "disabled":
+                active.config.use_fuel = False
+        return True
+
+    ui.click_element_with_pos.side_effect = click
+    ui.screenshot.width = 1280
+    ui.take_screenshot.return_value = Image.new("RGB", (1280, 720)), 0, 1
+    ui.find_element.return_value = ((475, 290), (550, 365))
+    monkeypatch.setattr(supplement, "read_number", read_stock)
+    monkeypatch.setattr(refill_amount, "read_number", read_stock)
+    if failure:
+        with pytest.raises(PowerError):
+            refill_amount.withdraw(active, power, "燃料", 7)
+    else:
+        assert refill_amount.withdraw(active, power, "燃料", 7) == 60
+    if failure != "payment":
+        assert active.session.record[RECEIPT]["state"] == "pending"
+    assert confirmations == ([] if failure == "payment" else [12])
+
+
+@pytest.mark.parametrize("stock", [0, 3, 22, 23, 24, 500])
+@pytest.mark.parametrize("use_fuel", [False, True])
+def test_never_spend_an_unusable_remainder(active, monkeypatch, stock, use_fuel):
+    active.config.use_fuel = use_fuel
+    active.sources = (True, use_fuel)
+    spent = []
+    balance = 7
+    power = Mock()
+    power.get.side_effect = lambda: balance
+    monkeypatch.setattr(daily_refill, "_progress", lambda: 90)
+
+    def use(guard, _power, source, before):
+        nonlocal balance
+        order = refill_amount._Order(guard, source, before)
+        if not order._stock(stock if source == "后备开拓力" else 1):
+            return 0
+        spent.append((source, order.count))
+        amount = order.count if source == "后备开拓力" else 60
+        balance += amount
+        return amount
+
+    monkeypatch.setattr(refill_amount, "withdraw", use)
+    assert active.refill(power, 90, 7) == (30 if stock >= 23 else 67 if use_fuel else 7)
+    assert spent == ([("后备开拓力", 23)] if stock >= 23 else [("燃料", 1)] if use_fuel else [])
+
+
+@pytest.mark.parametrize("source", ["后备开拓力", "燃料"])
+@pytest.mark.parametrize("case", ["settled", "full", "wrong_stock", "no_credit", "changed", "next_day"])
+def test_previous_unconfirmed_refill_only_reconciles_with_credit_and_inventory(active, monkeypatch, source, case):
+    reserve = source == "后备开拓力"
+    count, stock, balance = (23, 42, 30) if reserve else (1, 3, 67)
+    active.record("pending", source=source, balance=7, count=count, stock=stock, used=90)
+    original = active.session.record.pop(RECEIPT)
+    if case == "next_day":
+        original["day"] = "previous"
+    monkeypatch.setattr(daily_refill.runs, "recent_runs", lambda _: [{RECEIPT: original}])
+    active.pending = active.previous_order()
+    if case == "next_day":
+        assert active.pending is None
+        return
+    if case == "no_credit":
+        balance = 7
+    used = None if case == "full" else 90
+    monkeypatch.setattr(daily_refill, "_progress", lambda: used)
+    power = Mock()
+    power.get.side_effect = lambda: balance
+    verify = Mock()
+    monkeypatch.setattr(refill_amount, "verify_stock", verify)
+    withdraw = Mock()
+    monkeypatch.setattr(refill_amount, "withdraw", withdraw)
+    if case == "wrong_stock":
+        verify.side_effect = PowerError("库存未变")
+    if case == "changed":
+        power.get.side_effect = [balance, balance, balance + 1, balance + 1]
+
+    def finish(kind, name, planned_attempts, *, support):
+        nonlocal balance, used
+        assert planned_attempts == 1
+        assert active.session.record[RECEIPT]["recovered"]["id"] == original["id"]
+        balance -= 30
+        used = 120
+        return 1
+
+    power.process.side_effect = finish
+    if case in ("full", "settled"):
+        active.run(power, None)
+        verify.assert_called_once_with(active, source, 7, stock, count)
+        assert active.previous_order() is None
+        assert power.process.call_count == (0 if case == "full" else 1)
+    else:
+        with pytest.raises(PowerError):
+            active.run(power, None)
+        power.process.assert_not_called()
+        assert active.previous_order() == original
+    assert original["state"] == "pending"
+    withdraw.assert_not_called()
+
+
+def test_focus_loss_before_actual_dispatch_restores_previous_receipt(active):
+    active.meter = 90
+    active.record("settled", used=90)
+    old = active.session.record[RECEIPT]
+    ui = Mock(screenshot_age=.1)
+    ui.input_handler.reports_dispatch = True
+    ui.calculate_click_position.return_value = (30, 20)
+    active.api.gui.WindowFromPoint.side_effect = [5, 6]
+    ui.click_element_with_pos.side_effect = lambda _: begin_input_dispatch(0)
+    order = refill_amount._Order(active, "燃料", 7)
+    order._stock(3)
+    with pytest.raises(PowerError):
+        order.click(ui, 10, confirm=True)
+    assert not order.sent and active.session.record[RECEIPT] == old
+
+
+@pytest.mark.parametrize("case", ["plan", "build", "other", "background", "ticket", "power", "workflow", "cloud"])
+def test_other_entries_keep_the_balance_without_using_max(active, monkeypatch, case):
+    from tasks.power import power
+
+    cfg = active.config
+    if case == "plan":
+        cfg.power_plan = [[STAGNANT_SHADOW, "副本甲", 1]]
+        cfg.power_plan_continue = True
+    elif case == "build":
+        cfg.build_target_enable = True
+        monkeypatch.setattr(power, "BuildTarget", SimpleNamespace(get_target_instance=lambda: (STAGNANT_SHADOW, "乙")))
+    elif case == "other":
+        cfg.instance_type = "其他"
+        cfg.instance_names["其他"] = "乙"
+    elif case == "background":
+        cfg.local_control_mode = "background"
+    elif case == "ticket":
+        cfg.prefer_fuel_tickets = True
+    elif case == "cloud":
+        monkeypatch.setattr(daily_refill, "get_control_backend", lambda _: "cloud")
+    else:
+        active.session.record["task"] = case
+    ui = Mock()
+    legacy = Mock()
+    exchange = Mock()
+    monkeypatch.setattr(power, "cfg", cfg)
+    monkeypatch.setattr(supplement, "_prepare_exchange", legacy)
+    monkeypatch.setattr(refill_amount, "withdraw", exchange)
+
+    def normal(*_args, **_kwargs):
+        return supplement.supplement(ui, Mock(), cfg, 37, Mock(), Mock(), return_screen="map", desktop=True)
+
+    process = Mock(side_effect=normal)
+    plan = Mock(side_effect=normal)
+    monkeypatch.setattr(power.Power, "process", process)
+    monkeypatch.setattr(power.Power, "execute_power_plan", plan)
+    assert power.Power._run_impl(skip_weekly_cleanup=True, support="support")
+    assert plan.call_count == (1 if case == "plan" else 0)
+    process.assert_called_once()
+    ui.find_element.assert_not_called()
+    legacy.assert_not_called()
+    exchange.assert_not_called()

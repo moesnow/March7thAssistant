@@ -5,6 +5,7 @@ from module.automation import auto
 from module.config import cfg
 from module.localization import get_raw_instance_names, tr
 from module.logger import log
+from module.instance_limits import STAGNANT_SHADOW
 from module.screen import screen
 from tasks.base.task_steps import FATAL_GAME_ERRORS, run_steps
 from tasks.daily.buildtarget import BuildTarget
@@ -106,7 +107,13 @@ class Power:
         if instance_name == "无":
             log.info(f"{instance_type}未开启")
             return lookup_ok
-        Power.process(instance_type, instance_name, support=support)
+        if (getattr(cfg, "daily_refill_only", False) is True and instance_type == STAGNANT_SHADOW
+                and not plan and not cfg.power_plan and not cfg.build_target_enable
+                and (cfg.use_fuel or cfg.use_reserved_trailblaze_power)):
+            from tasks.power.daily_refill import run_daily_shadow
+            run_daily_shadow(cfg, Power, instance_name, support)
+        else:
+            Power.process(instance_type, instance_name, support=support)
         log.hr("完成", 2)
         return lookup_ok
 
