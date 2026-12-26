@@ -13,12 +13,15 @@ from uuid import uuid4
 import psutil
 
 from utils import paths
+from utils.desktop_twin_shell import SHELL_ARG
 from utils.runs import process_create_time
 from utils.windows_session import SessionIdentity, child_session_id, process_session_id, session_info
 
 SESSION_ARG = "--desktop-twin-session"
 SESSION_ENV = "MARCH7TH_DESKTOP_TWIN"
 _CONNECTION_MUTEX = r"Global\March7thAssistant_DesktopTwin"
+_RDP_START_PROGRAM_MAX_LEN = 255
+DESKTOP_RESOLUTION = (1920, 1080)
 
 
 class DesktopTwinError(RuntimeError):
@@ -291,15 +294,197 @@ class SessionContext(NamedTuple):
         return info
 
 
+def _short_path(path: str) -> str:
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetShortPathNameW.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+    kernel32.GetShortPathNameW.restype = wintypes.DWORD
+    size = kernel32.GetShortPathNameW(path, None, 0)
+    if not size:
+        return path
+    buffer = ctypes.create_unicode_buffer(size)
+    if not kernel32.GetShortPathNameW(path, buffer, size):
+        return path
+    return buffer.value
+
+
+def shell_start_command() -> tuple[str, str]:
+    """返回传给自定义外壳及 RDP SecuredSettings2 的 (work_dir, start_program)。
+
+    必须指向非提权可执行文件（userinit.exe 不支持触发 UAC，否则会导致会话立即注销），
+    使用完整绝对路径（Policies\\System\\Shell 没有独立 WorkDir），
+    并控制在 StartProgram 的 MAX_PATH - 1（255）字符限制内。
+    """
+    work_dir = str(paths.executable_dir())
+    if getattr(sys, "frozen", False):
+        shell_exe = Path(work_dir) / "m7a.exe"
+        if not shell_exe.is_file():
+            raise DesktopTwinError("找不到分身外壳入口 m7a.exe，请重新解压完整程序包")
+        exe = str(shell_exe)
+        command = f'"{exe}" {SHELL_ARG}'
+        if "," in exe or len(command) >= _RDP_START_PROGRAM_MAX_LEN:
+            exe = _short_path(exe)
+            command = f'"{exe}" {SHELL_ARG}'
+    else:
+        entry = Path(work_dir) / "main.py"
+        if not entry.is_file():
+            raise DesktopTwinError("找不到分身外壳入口 main.py")
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        exe = str(pythonw if pythonw.is_file() else Path(sys.executable))
+        script = str(entry)
+        command = f'"{exe}" "{script}" {SHELL_ARG}'
+        if "," in exe or "," in script or len(command) >= _RDP_START_PROGRAM_MAX_LEN:
+            exe = _short_path(exe)
+            script = _short_path(script)
+            command = f'"{exe}" "{script}" {SHELL_ARG}'
+    if len(command) >= _RDP_START_PROGRAM_MAX_LEN:
+        raise DesktopTwinError("分身外壳启动命令过长，请将小助手移至较短路径")
+    return work_dir, command
+
+
+def worker_executable_and_prefix() -> tuple[str, list[str], str]:
+    """返回在子会话内按需运行的无窗口 CLI 执行器 (program, prefix_args, cwd)。"""
+    if getattr(sys, "frozen", False):
+        exe = paths.cli_executable_path()
+        cwd = str(paths.resource_dir())
+        if not Path(cwd).exists():
+            cwd = os.path.dirname(exe) or os.getcwd()
+        return exe, [], cwd
+    main_script = os.path.abspath("main.py")
+    cwd = os.path.dirname(main_script) or os.getcwd()
+    return sys.executable, [main_script], cwd
+
+
+class DesktopTwinConfigProxy:
+    """只读视图：在桌面分身已连接时覆盖有效运行后端为本地 PC 1080p，不修改宿主配置。"""
+
+    _OVERRIDES = {
+        "control_backend": "local",
+        "cloud_game_enable": False,
+        "ui_profile": "pc_1080",
+    }
+
+    def __init__(self, config):
+        self._config = config
+
+    def get_value(self, key, default=None):
+        if key in self._OVERRIDES:
+            return self._OVERRIDES[key]
+        return self._config.get_value(key, default)
+
+    def shared_value(self, key, default=None):
+        if key in self._OVERRIDES:
+            return self._OVERRIDES[key]
+        getter = getattr(self._config, "shared_value", self._config.get_value)
+        return getter(key, default)
+
+    def __getattr__(self, name):
+        if name in self._OVERRIDES:
+            return self._OVERRIDES[name]
+        return getattr(self._config, name)
+
+
+def desktop_twin_effective_config(config, *, active: bool):
+    return DesktopTwinConfigProxy(config) if active else config
+
+
+def _process_running_in_session(targets, session_id, *, executable=None):
+    if not targets:
+        return False
+    expected = os.path.normcase(os.path.abspath(executable)) if executable else None
+    for proc in psutil.process_iter(["name"]):
+        if (proc.info["name"] or "").casefold() not in targets:
+            continue
+        try:
+            if not proc.is_running() or process_session_id(proc.pid) != session_id:
+                continue
+            if expected is not None:
+                try:
+                    proc_exe = os.path.normcase(os.path.abspath(proc.exe()))
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    continue
+                if proc_exe != expected:
+                    continue
+            return True
+        except Exception as error:
+            if _is_missing_process_error(error):
+                continue
+            return False
+    return False
+
+
+def running_game_paths_in_session(process_name, session_id) -> list[str]:
+    """返回指定会话中同名游戏进程的规范化可执行文件路径列表。"""
+    targets = _normalized_exe_names(process_name)
+    if not targets:
+        return []
+    found = []
+    for proc in psutil.process_iter(["name"]):
+        if (proc.info["name"] or "").casefold() not in targets:
+            continue
+        try:
+            if not proc.is_running() or process_session_id(proc.pid) != session_id:
+                continue
+            proc_exe = os.path.normcase(os.path.abspath(proc.exe()))
+            if proc_exe not in found:
+                found.append(proc_exe)
+        except Exception as error:
+            if _is_missing_process_error(error):
+                continue
+            continue
+    return found
+
+
+def game_running_in_session(process_name, session_id, *, executable=None) -> bool:
+    return _process_running_in_session(_normalized_exe_names(process_name), session_id, executable=executable)
+
+
+def explorer_running_in_session(session_id) -> bool:
+    return _process_running_in_session({"explorer.exe"}, session_id)
+
+
+def terminate_game_in_session(process_name, session_id, *, executable=None, timeout=10) -> bool:
+    """只终止当前用户在指定子会话中的游戏进程。"""
+    import getpass
+
+    targets = _normalized_exe_names(process_name)
+    if not targets:
+        return False
+    expected_path = os.path.normcase(os.path.abspath(executable)) if executable else None
+    current_user = getpass.getuser()
+    terminated = False
+    for proc in psutil.process_iter(["pid", "name", "username"]):
+        try:
+            name = (proc.info["name"] or "").casefold()
+            if name not in targets:
+                continue
+            user = (proc.info["username"] or "").split("\\")[-1]
+            if user != current_user:
+                continue
+            if process_session_id(proc.pid) != session_id:
+                continue
+            if expected_path and os.path.normcase(os.path.abspath(proc.exe())) != expected_path:
+                continue
+            proc.terminate()
+            try:
+                proc.wait(timeout=timeout)
+            except psutil.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
+            terminated = True
+        except Exception:
+            continue
+    return terminated
+
+
 class ScheduledLauncher:
-    """独占一个无触发器的任务和 RunEx 返回的运行实例。"""
+    """独占一个无触发器的任务和 RunEx 返回的运行实例，在指定子会话内以最高权限启动程序。"""
 
     def __init__(self):
         self._task_name = f"M7A-DesktopTwin-{uuid4().hex}"
         self._root = None
         self._running = None
 
-    def start(self, identity):
+    def start_program(self, identity, program, arguments=(), *, working_dir=None):
         import win32com.client
 
         from utils.schedule import apply_task_settings
@@ -308,6 +493,8 @@ class ScheduledLauncher:
         info = owned_session_info(identity)
         if info is None or not info.active:
             raise DesktopTwinError("桌面分身已断开或会话身份已变化")
+        if not Path(program).is_file():
+            raise DesktopTwinError("找不到要启动的程序")
         service = win32com.client.Dispatch("Schedule.Service")
         service.Connect()
         root = service.GetFolder("\\")
@@ -318,21 +505,11 @@ class ScheduledLauncher:
         definition.Principal.LogonType = 3  # TASK_LOGON_INTERACTIVE_TOKEN
         definition.Principal.RunLevel = 1  # TASK_RUNLEVEL_HIGHEST
         definition.Settings.AllowDemandStart = True
-        entry = launcher_path()
-        if not Path(entry).is_file():
-            raise DesktopTwinError("找不到小助手图形界面入口")
-        pid = os.getpid()
-        host_time = process_create_time(pid)
-        if not host_time:
-            raise DesktopTwinError("无法确认桌面分身的控制进程")
-        context = SessionContext(identity, pid, host_time)
-        program = sys.executable
-        args = [] if getattr(sys, "frozen", False) else [entry]
-        args += [SESSION_ARG, *context.as_args(), *paths.child_arguments()]
         action = definition.Actions.Create(0)  # TASK_ACTION_EXEC
-        action.Path = program
-        action.Arguments = list2cmdline(args)
-        action.WorkingDirectory = os.getcwd()
+        action.Path = str(program)
+        if arguments:
+            action.Arguments = list2cmdline([str(arg) for arg in arguments])
+        action.WorkingDirectory = str(working_dir or os.path.dirname(str(program)) or os.getcwd())
         # TASK_CREATE：只创建本次任务，不覆盖任何同名任务。
         task = root.RegisterTaskDefinition(self._task_name, definition, 2, sid, None, 3, None)
         self._root = root
@@ -340,6 +517,25 @@ class ScheduledLauncher:
         if info is None or not info.active:
             raise DesktopTwinError("桌面分身已断开或会话身份已变化")
         self._running = task.RunEx(None, 4, identity.session_id, "")  # TASK_RUN_USE_SESSION_ID
+
+    def start_worker(self, identity, arguments):
+        """在目标子会话内启动无窗口 CLI 任务进程。"""
+        program, prefix, cwd = worker_executable_and_prefix()
+        pid = os.getpid()
+        host_time = process_create_time(pid)
+        if not host_time:
+            raise DesktopTwinError("无法确认桌面分身的控制进程")
+        context = SessionContext(identity, pid, host_time)
+        full_args = [*prefix, *arguments]
+        if SESSION_ARG not in full_args:
+            full_args.extend([SESSION_ARG, *context.as_args()])
+        if "--non-interactive" not in full_args:
+            full_args.append("--non-interactive")
+        child_args = paths.child_arguments()
+        for index in range(0, len(child_args), 2):
+            if child_args[index] not in full_args:
+                full_args.extend(child_args[index:index + 2])
+        self.start_program(identity, program, full_args, working_dir=cwd)
 
     def remove_registration(self):
         if self._root is not None:
@@ -356,3 +552,89 @@ class ScheduledLauncher:
         except pywintypes.com_error as error:
             if (error.hresult & 0xFFFFFFFF) != 0x8004130B:  # SCHED_E_TASK_NOT_RUNNING
                 raise
+
+
+def _prepare_fullscreen_game_settings(game_path, config, *, uid=None, logger=None):
+    """为分身会话临时设置 1920x1080 全屏并关闭自动 HDR，按配置开启自动战斗和二倍速。"""
+    from utils.registry.game_auto_hdr import get_game_auto_hdr, set_game_auto_hdr
+    from utils.registry.star_rail_setting import (
+        get_game_resolution, get_registry_key_path, set_game_resolution,
+    )
+    from utils.temporary_graphics import (
+        begin_temporary_auto_hdr, begin_temporary_resolution, restore_temporary_display,
+    )
+
+    if logger is None:
+        from module.logger import log as logger
+
+    registry_path = get_registry_key_path(game_path)
+    if isinstance(registry_path, str) and registry_path:
+        try:
+            current = get_game_resolution(registry_path=registry_path)
+            target = (*DESKTOP_RESOLUTION, True)
+            if current and current != target:
+                if begin_temporary_resolution(registry_path, current, target, logger):
+                    try:
+                        set_game_resolution(*target, registry_path=registry_path)
+                    except Exception:
+                        restore_temporary_display(final=False, part="resolution")
+                        raise
+        except Exception as error:
+            logger.warning(f"桌面分身：临时设置全屏分辨率失败：{error}")
+
+    try:
+        current_hdr = get_game_auto_hdr(game_path)
+        if current_hdr != "disable":
+            if begin_temporary_auto_hdr(game_path, current_hdr, "disable", logger):
+                try:
+                    set_game_auto_hdr(game_path, "disable")
+                except Exception:
+                    restore_temporary_display(final=False, part="auto_hdr")
+                    raise
+    except Exception as error:
+        logger.warning(f"桌面分身：临时关闭自动 HDR 失败：{error}")
+
+    try:
+        from utils.game_options import game_option_enabled
+        if game_option_enabled(config, "auto_battle_detect_enable"):
+            from tasks.game.starrailcontroller import StarRailController
+            controller = StarRailController(cfg=config, logger=logger)
+            controller.game_path = os.path.normpath(game_path)
+            controller.change_auto_battle(True, uid=uid)
+    except Exception as error:
+        logger.warning(f"桌面分身：同步自动战斗设置失败：{error}")
+
+
+def launch_game_in_session(identity, config, *, game_path=None, uid=None, logger=None) -> bool:
+    """在目标子会话中以 1920x1080 全屏启动本地游戏。已在运行则复用并返回 False。"""
+    from utils.temporary_graphics import recover_temporary_graphics
+
+    if logger is None:
+        from module.logger import log as logger
+
+    check_game_config(config, identity.session_id, game_path=game_path)
+    raw_path = os.path.normpath(game_path if game_path is not None else (config.get_value("game_path") or ""))
+    expected = os.path.normcase(os.path.abspath(raw_path))
+    running = running_game_paths_in_session(Path(raw_path).name, identity.session_id)
+    if expected in running:
+        return False
+    if running:
+        raise DesktopTwinError("桌面分身中已运行其他路径的游戏客户端，请先关闭后再切换")
+    recover_temporary_graphics(logger)
+    _prepare_fullscreen_game_settings(raw_path, config, uid=uid, logger=logger)
+    launcher = ScheduledLauncher()
+    try:
+        launcher.start_program(identity, raw_path, working_dir=str(Path(raw_path).parent))
+    except Exception:
+        try:
+            from utils.temporary_graphics import restore_temporary_display
+            restore_temporary_display(final=True)
+        except Exception:
+            pass
+        raise
+    finally:
+        try:
+            launcher.remove_registration()
+        except Exception:
+            pass
+    return True

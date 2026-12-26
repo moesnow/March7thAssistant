@@ -18,8 +18,10 @@ def guidance_dialog(qtbot, monkeypatch):
         error = None
         logged_on = False
 
-        def prepare(self):
+        def prepare(self, *, start_program=None, work_dir=None):
             self.error = None
+            self.start_program = start_program
+            self.work_dir = work_dir
 
         def connect_child(self):
             pass
@@ -57,6 +59,25 @@ def guidance_dialog(qtbot, monkeypatch):
     monkeypatch.setattr(ui.DesktopTwinDialog, "_show_in_taskbar", lambda self: None)
     monkeypatch.setattr(ui, "connection_reserved", lambda *args: False)
     monkeypatch.setattr(ui, "disconnected_child_session", lambda: None)
+    monkeypatch.setattr(ui, "shell_host_ready", lambda _: True)
+
+    class FakeShellOverride:
+        def __init__(self):
+            self.active = False
+            self.calls = []
+
+        def activate(self, command):
+            self.active = True
+            self.calls.append(("activate", command))
+            return True
+
+        def restore(self):
+            was_active = self.active
+            self.active = False
+            self.calls.append(("restore",))
+            return was_active
+
+    monkeypatch.setattr(ui, "CustomShellOverride", FakeShellOverride)
     policy = Mock(restore_available=False)
     policy.guest_only.return_value = False
     monkeypatch.setattr(ui, "TwinAuthPolicy", lambda: policy)
@@ -68,6 +89,7 @@ def guidance_dialog(qtbot, monkeypatch):
     dialog.show()
     qtbot.wait(1)
     yield dialog, ui
+    dialog._session = None
     load_language(language)
 
 
@@ -241,22 +263,20 @@ def test_cancel_does_not_record_a_failure_but_login_timeout_does(guidance_dialog
 
 def test_launch_error_includes_code_and_location_without_arguments(guidance_dialog, isolated_layout, monkeypatch):
     from utils import paths
+    from utils.windows_session import SessionIdentity
 
     dialog, ui = guidance_dialog
     dialog._connected = True
-    dialog._child_lease = Mock()
-    dialog._contact_assistant = Mock(return_value=False)
-    launcher = Mock()
+    dialog._session = SessionIdentity(7, 100)
     error = OSError(13, "private-value", r"C:\Users\private-user\file")
     error.hresult = -2147024891
-    launcher.start.side_effect = error
-    monkeypatch.setattr(ui, "ScheduledLauncher", lambda: launcher)
-    dialog._open_assistant()
+    monkeypatch.setattr(ui, "launch_game_in_session", Mock(side_effect=error))
+    dialog._start_game()
     output = (isolated_layout.path(paths.LOGS) / "desktop-twin.log").read_text(encoding="utf-8")
-    assert "启动分身中的小助手" in output and "0x80070005" in output
-    assert "desktop_twin.py:" in output and "_open_assistant" in output
+    assert "在分身中启动游戏" in output and "0x80070005" in output
+    assert "desktop_twin.py:" in output and "_start_game" in output
     assert "errno=13" in output and "private" not in output
-    launcher.remove_registration.assert_called_once()
+    dialog._session = None
 
 
 @pytest.fixture
@@ -268,8 +288,10 @@ def force_guest_failure(guidance_dialog, monkeypatch, request):
     monkeypatch.setattr(ui, "child_sessions_enabled", lambda: True)
     monkeypatch.setattr(ui, "process_session_id", lambda: 0)
     monkeypatch.setattr(ui, "session_info", lambda _: SimpleNamespace(current_time=0))
+    monkeypatch.setattr(ui, "shell_start_command", lambda: ("C:\\app", "m7a.exe --desktop-twin-shell"))
+    monkeypatch.setattr(ui, "explorer_running_in_session", lambda _: False)
     dialog._check_ready = Mock()
-    dialog._open_assistant = Mock()
+    dialog._start_game = Mock()
     dialog._auth_policy.guest_only.return_value = True
     rdp_code = getattr(request, "param", 519)
     connect = Mock(side_effect=lambda: setattr(dialog._rdp, "error", rdp_code))
@@ -305,7 +327,7 @@ def test_confirmed_fix_retries_through_normal_entry_and_can_log_on(force_guest_f
     assert dialog._connect_until is not None
     dialog._poll_connection(0)
     assert dialog._connected and dialog._session == SessionIdentity(7, 100)
-    dialog._open_assistant.assert_called_once()
+    dialog._start_game.assert_called_once_with(silent_if_running=True)
     dialog._session = None  # 测试结束不注销真实 Windows 会话
 
 

@@ -1,5 +1,15 @@
 import os
 import sys
+
+# 桌面分身子会话入口：极轻量保活外壳直接驻留；任务执行器立即隐藏控制台窗口。
+if sys.platform == "win32" and len(sys.argv) >= 2:
+    if sys.argv[1] == "--desktop-twin-shell":
+        from utils.desktop_twin_shell import run_shell_host
+        sys.exit(run_shell_host())
+    if "--desktop-twin-session" in sys.argv[1:]:
+        from utils.desktop_twin_shell import _hide_console_window
+        _hide_console_window()
+
 import argparse
 from contextlib import contextmanager, nullcontext
 from utils.paths import init_process_paths
@@ -192,6 +202,7 @@ def parse_args():
     # 内部参数：由免 UAC 计划任务启动时最小化自身窗口（计划任务无法指定窗口状态）
     agent.add_argument('--minimize-console', action='store_true', help=argparse.SUPPRESS)
 
+    optional.add_argument("--desktop-twin-session", nargs=4, help=argparse.SUPPRESS)
     optional.add_argument("--data-dir", help="指定数据文件夹（直接使用，不迁移）")
     optional.add_argument("--data-session", help=argparse.SUPPRESS)
     from module.overview.plan import PAGE_RETRY_STEPS, STEPS, STEP_NAMES
@@ -212,13 +223,27 @@ def parse_args():
         parser.error("--retry-step 必须是当前任务支持重试的步骤")
     if args.retry_step and (args.task != "routine" or args.workflow_name):
         parser.error("--retry-step 只能与 routine 一起使用")
+    if sys.platform == "win32" and getattr(args, "desktop_twin_session", None):
+        from utils.desktop_twin import SESSION_ENV, SessionContext
+        from utils.desktop_twin_diagnostics import record_startup_error
+
+        try:
+            _ctx = SessionContext.from_args(args.desktop_twin_session)
+            _ctx.check()
+        except Exception as error:
+            record_startup_error(args, "校验分身任务会话", error)
+            print(f"桌面分身校验失败：{error}", flush=True)
+            sys.exit(1)
+        os.environ[SESSION_ENV] = " ".join(_ctx.as_args())
+        os.environ["MARCH7TH_NON_INTERACTIVE"] = "1"
+        os.environ["MARCH7TH_GUI_STARTED"] = "true"
     from utils import paths
     from utils.data_migration import initialize
     initialize(override=args.data_dir, session=args.data_session)
 
     # AI 助手里已安装的 Skill 副本跟随小助手更新（仅打包版；不输出内容，不影响下面查询类命令的结果）
     from utils.agent_skill import sync_installed_skills
-    if not paths.readonly_role() and not os.environ.get("MARCH7TH_DESKTOP_TWIN"):
+    if not paths.readonly_role() and not os.environ.get("MARCH7TH_DESKTOP_TWIN") and not args.desktop_twin_session:
         sync_installed_skills()
 
     # 查询类命令只读配置：可能由未提权的 m7a.exe 调用，安装目录不一定可写
@@ -318,11 +343,23 @@ def parse_args():
 
 
 args = parse_args()
-from module.accounts.runtime import configure_worker
-configure_worker("workflow" if args.workflow_name else args.task or "main", args.account)
 
 desktop_twin_context = None
-if sys.platform == "win32" and os.environ.get("MARCH7TH_DESKTOP_TWIN"):
+if sys.platform == "win32" and getattr(args, "desktop_twin_session", None):
+    from utils.desktop_twin import SESSION_ENV, SessionContext
+    from utils.desktop_twin_diagnostics import record_startup_error
+
+    try:
+        desktop_twin_context = SessionContext.from_args(args.desktop_twin_session)
+        desktop_twin_context.check()
+    except Exception as error:
+        record_startup_error(args, "校验分身任务会话", error)
+        print(f"桌面分身校验失败：{error}", flush=True)
+        sys.exit(1)
+    os.environ[SESSION_ENV] = " ".join(desktop_twin_context.as_args())
+    os.environ["MARCH7TH_NON_INTERACTIVE"] = "1"
+    os.environ["MARCH7TH_GUI_STARTED"] = "true"
+elif sys.platform == "win32" and os.environ.get("MARCH7TH_DESKTOP_TWIN"):
     from utils.desktop_twin import SessionContext
 
     try:
@@ -331,9 +368,12 @@ if sys.platform == "win32" and os.environ.get("MARCH7TH_DESKTOP_TWIN"):
     except Exception as error:
         print(f"桌面分身校验失败：{error}", flush=True)
         sys.exit(1)
-    if args.force or args.task == "app_update":
-        print("请在主桌面执行程序更新或强制运行", flush=True)
-        sys.exit(2)
+if desktop_twin_context and (args.force or args.task == "app_update"):
+    print("请在主桌面执行程序更新或强制运行", flush=True)
+    sys.exit(2)
+
+from module.accounts.runtime import configure_worker
+configure_worker("workflow" if args.workflow_name else args.task or "main", args.account)
 
 # 仅本次运行生效的覆盖项：写入当前进程的环境变量，复用配置模块的环境变量覆盖机制，不改动 config.yaml
 if args.non_interactive:
@@ -452,12 +492,51 @@ except InvalidGameConnection as error:
     run_session.finish(EXIT_FAILED)
     sys.exit(EXIT_FAILED)
 
+def _start_desktop_twin_watcher(context, control_file, *, rotation_parent=False):
+    """监控宿主与分身连接；断开或宿主退出时通知任务或轮流父进程协作式停止。"""
+    import threading
+    from utils.pause import COMMAND_STOP, write_command
+
+    def _watch():
+        while True:
+            time.sleep(1.0)
+            try:
+                info = context.check(require_active=False)
+                active = bool(info.active)
+            except Exception:
+                active = False
+            if not active:
+                if (rotation_parent or pause_ctl.enabled) and control_file:
+                    try:
+                        write_command(control_file, COMMAND_STOP)
+                    except OSError:
+                        pass
+                else:
+                    log.warning("桌面分身已断开或宿主已退出，停止当前分身任务")
+                    restore_temporary_graphics(final=True, blocking=False)
+                    run_session.note(status=STATUS_STOPPED, reason="desktop_twin_disconnected",
+                                     error="桌面分身已断开或宿主已退出")
+                    run_session.finish(EXIT_STOPPED)
+                    os._exit(EXIT_STOPPED)
+                return
+
+    thread = threading.Thread(target=_watch, name="M7ADesktopTwinWatch", daemon=True)
+    thread.start()
+    return thread
+
+
 from module.accounts.runtime import AccountError, begin_account_run
 
 try:
     if args.account == "all" or os.getenv("M7A_ROTATION_PARENT"):
         from module.accounts.rotation import join_parent, rotate
         if args.account == "all":
+            if desktop_twin_context:
+                _start_desktop_twin_watcher(
+                    desktop_twin_context,
+                    run_session.record.get("control_file"),
+                    rotation_parent=True,
+                )
             rotation_code = rotate(run_session, cfg, args)
             run_session.finish(rotation_code)
             sys.exit(rotation_code)
@@ -563,6 +642,10 @@ def _force_stop():
 
 
 pause_ctl.on_stop_timeout = _force_stop
+
+
+if desktop_twin_context and not os.getenv("M7A_ROTATION_PARENT"):
+    _start_desktop_twin_watcher(desktop_twin_context, run_session.record.get("control_file"))
 
 
 def ensure_exclusive_run():

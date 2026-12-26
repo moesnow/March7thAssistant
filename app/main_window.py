@@ -1,5 +1,4 @@
 from utils.game_options import game_option_enabled
-from utils.desktop_twin import in_desktop_twin
 from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent, QFileSystemWatcher, QObject, QPoint, QRectF, QSignalBlocker,
                             QSize, QThread, QTimer, Qt, Signal, QVariantAnimation)
 from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QRadialGradient, QShortcut
@@ -280,6 +279,8 @@ class NavIconDecoration(EveyControlDecoration):
 
 class MainWindow(FluentWindow):
     TASK_EXIT_DELAY_MS = 5000
+    _desktop_twin_session = None
+    _desktop_twin_hosting = False
     ACCOUNT_BINDING_RETRY_LIMIT = 5
     ACCOUNT_BINDING_RETRY_INTERVAL_MS = 500
     PREWARM_INITIAL_DELAY_MS = 400
@@ -309,6 +310,7 @@ class MainWindow(FluentWindow):
         self._page_slots = {}  # 未构建页面的占位控件，占住导航和堆栈位置
         self._page_builders = {}
         self._desktop_twin_hosting = False
+        self._desktop_twin_session = None
         self._desktop_twin_tray_action = None
         self._notice_column = None
         self._desktop_twin_notice = None
@@ -322,7 +324,6 @@ class MainWindow(FluentWindow):
         self._starting_game = False
         self._game_launch_active = False
         self.game_launch_thread = None
-        self._desktop_twin_badge = None
         self._backend_connection = display_connection(cfg)
         self._pending_ui_language = None
         self._navigation_animation_running = False
@@ -454,7 +455,7 @@ class MainWindow(FluentWindow):
     def _schedulePrewarm(self, delay=None):
         """在界面空闲时逐片预建尚未构造的页面和子分类，不拖慢冷启动，也减少首次切页卡顿。"""
         if (self._quitting or self.startup_task or self._defer_prewarm
-                or self._desktop_twin_hosting or self._setup_checks_pending or self._setup_dialog is not None
+                or self._setup_checks_pending or self._setup_dialog is not None
                 or not self.isVisible() or self.isMinimized()):
             return
         if self._nextPrewarmStep() is None:
@@ -463,7 +464,6 @@ class MainWindow(FluentWindow):
 
     def _canPrewarm(self):
         if (self._quitting or not self.isVisible() or self.isMinimized()
-                or self._desktop_twin_hosting
                 or self._setup_checks_pending or self._setup_dialog is not None):
             return 'stop'
         sidebar = getattr(self, 'sidebar', None)
@@ -697,23 +697,6 @@ class MainWindow(FluentWindow):
             self._window_icon_path = path
         self._refresh_title_logo()
 
-    def _refreshDesktopTwinBadge(self):
-        """分身内的小助手在标题栏标出身份，透过分身画面也能和主桌面的小助手区分开。"""
-        if not in_desktop_twin() or not hasattr(getattr(self, 'titleBar', None), 'hBoxLayout'):
-            return
-        if self._desktop_twin_badge is None:
-            from .components.pill_label import PillLabel
-            badge = PillLabel(parent=self.titleBar)
-            badge.installEventFilter(ToolTipFilter(badge, 300, ToolTipPosition.BOTTOM))
-            layout = self.titleBar.hBoxLayout
-            index = layout.indexOf(self.titleBar.titleLabel) + 1
-            layout.insertWidget(index, badge, 0, Qt.AlignmentFlag.AlignVCenter)
-            layout.insertSpacing(index + 1, 8)
-            self._desktop_twin_badge = badge
-        self._desktop_twin_badge.setText(tr('桌面分身'))
-        self._desktop_twin_badge.setToolTip(
-            tr('这是运行在桌面分身中的小助手。分身内固定使用本地客户端与前台模式，也不执行任务完成后的关机等操作'))
-
     def _ensureUpdateVersionBadge(self):
         if self.updateVersionBadge is not None:
             return self.updateVersionBadge
@@ -744,7 +727,6 @@ class MainWindow(FluentWindow):
 
         badge = self._ensureUpdateVersionBadge()
         # 更新徽章先插入，分身徽章再插到标题后面，两者依次排列
-        self._refreshDesktopTwinBadge()
         if badge is None:
             return
 
@@ -972,11 +954,7 @@ class MainWindow(FluentWindow):
         # 构造成功后才摘除构建器：构造失败时下次访问仍会重试，不会把页面变成死键。
         self._page_builders.pop(name, None)
         page.setProperty('isStackedTransparent', False)
-        if self._desktop_twin_hosting and name in ('taskInterface', 'specialInterface', 'settingInterface',
-                                                    'workflowInterface', 'warpInterface'):
-            # 桌面分身接管期间新建的页面同样要禁用，否则会出现可操作窗口期。
-            page.setDisabled(True)
-        elif (hasattr(self, 'accountModel') and self.accountModel.binding_blocked()
+        if (hasattr(self, 'accountModel') and self.accountModel.binding_blocked()
               and name in ('taskInterface', 'specialInterface')):
             page.setDisabled(True)
         slot = self._page_slots.pop(name, None)
@@ -1139,7 +1117,7 @@ class MainWindow(FluentWindow):
         run_action.triggered.connect(self.startFullTask)
         tray_menu.addAction(run_action)
 
-        if sys.platform == "win32" and not in_desktop_twin():
+        if sys.platform == "win32":
             self._desktop_twin_tray_action = QAction(tr("桌面分身"), self)
             self._desktop_twin_tray_action.triggered.connect(lambda: self.toolsInterface.openDesktopTwin())
             tray_menu.addAction(self._desktop_twin_tray_action)
@@ -1347,13 +1325,6 @@ class MainWindow(FluentWindow):
 
     def _onStartTask(self, command):
         """处理任务启动信号"""
-        if self._desktop_twin_hosting:
-            # 快捷方式或其他实例转来的任务请求不能静默丢弃
-            show_notice(
-                NoticeLevel.WARNING, tr('主界面暂停期间无法启动任务，请在分身内的小助手中运行'),
-                title=tr('桌面分身运行中'), position=InfoBarPosition.BOTTOM, duration=5000, parent=self,
-            )
-            return
         if self.accountModel.binding_blocked() and not self.accountModel.refresh(require_sync=True):
             show_notice(
                 NoticeLevel.WARNING, tr('读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试'),
@@ -1468,43 +1439,41 @@ class MainWindow(FluentWindow):
                 or MainWindow._game_launch_in_progress(self)):
             raise RuntimeError(tr("请先结束主桌面的任务再连接分身"))
 
+    def setDesktopTwinSession(self, session):
+        """绑定或解除已连接的桌面分身子会话，供任务与启动游戏定向控制。"""
+        self._desktop_twin_session = session
+        if session is not None:
+            self._desktop_twin_hosting = True
+        if hasattr(self, 'runController'):
+            set_session = getattr(self.runController, 'setDesktopTwinSession', None)
+            if callable(set_session):
+                set_session(session)
+        overview = getattr(self, 'overviewModel', None)
+        if overview is not None and callable(getattr(overview, 'request_refresh', None)):
+            overview.request_refresh()
+        self._refreshDesktopTwinIndicators()
+
     def setDesktopTwinHosting(self, active):
-        """把定时和共享设置的写入权交给分身 GUI，注销后恢复主界面。"""
+        """记录桌面分身是否占用子会话；主界面保持完全可用，仅提示并限制主桌面游戏窗工具。"""
         self._desktop_twin_hosting = active
-        cfg.writes_suspended = active
-        if active:
-            self._prewarm_timer.stop()
-            self._stopAccountBindingRetry(reset_exhausted=True)
-        self._cancelTaskExit()
-        self.runController.setDesktopTwinHosting(active)
-        self.accountNavCard.setDisabled(active)
-        for page in (self.homeInterface, self.builtPage('taskInterface'), self.builtPage('settingInterface'),
-                     self.builtPage('workflowInterface'), self.builtPage('warpInterface'),
-                     self.builtPage('specialInterface'), self.accountsInterface):
-            if page is not None:
-                page.setDisabled(active)
-        self.logInterface.setDesktopTwinHosting(active)
-        MainWindow._sync_start_game_button(self)
-        for action in self._tray_actions[1:3]:
-            action.setDisabled(active)
-        # 页面整体变灰时要说明原因，并给出回到分身窗口的入口
+        if hasattr(self, 'runController'):
+            set_hosting = getattr(self.runController, 'setDesktopTwinHosting', None)
+            if callable(set_hosting):
+                set_hosting(active)
+        if not active:
+            self.setDesktopTwinSession(None)
+            from utils.temporary_graphics import recover_temporary_graphics, restore_temporary_display
+            restore_temporary_display(final=True)
+            recover_temporary_graphics(log)
         notice = self._ensureDesktopTwinNotice() if active else self._desktop_twin_notice
         if notice is not None:
             notice.setVisible(active)
+        overview = getattr(self, 'overviewModel', None)
+        if overview is not None and callable(getattr(overview, 'request_refresh', None)):
+            overview.request_refresh()
         self._refreshDesktopTwinIndicators()
-        if not active:
-            from utils.temporary_graphics import recover_temporary_graphics
-            recover_temporary_graphics(log)
-            if cfg.is_config_changed():
-                self._on_config_file_changed()
-            if not self.accountModel.refresh(require_sync=True):
-                self._startAccountBindingRetry(force=True)
-            else:
-                self._stopAccountBindingRetry(reset_exhausted=True)
-        self._syncAccountBindingUi()
         self.toolsInterface.setDesktopTwinHosting(active)
-        if not active:
-            self._schedulePrewarm(self.PREWARM_INITIAL_DELAY_MS)
+        MainWindow._sync_start_game_button(self)
 
     def _ensureNoticeColumn(self):
         if self._notice_column is not None:
@@ -1565,7 +1534,7 @@ class MainWindow(FluentWindow):
         notice.retryButton.setText(tr("重试"))
 
     def _startAccountBindingRetry(self, *, force=False):
-        if self._desktop_twin_hosting or self._quitting:
+        if self._quitting:
             return
         if not force and (self._account_binding_retry_timer.isActive() or self._account_binding_retry_exhausted):
             return
@@ -1580,7 +1549,7 @@ class MainWindow(FluentWindow):
             self._account_binding_retry_exhausted = False
 
     def _retryAccountBinding(self, *, manual=False):
-        if self._desktop_twin_hosting or self._quitting:
+        if self._quitting:
             self._stopAccountBindingRetry()
             return
         if not self.accountModel.binding_blocked():
@@ -1640,8 +1609,7 @@ class MainWindow(FluentWindow):
         start_game = nav.widget('startGameButton') if nav is not None else None
         if start_game is not None:
             enabled = not (
-                getattr(window, "_desktop_twin_hosting", False) is True
-                or MainWindow._binding_blocked_state(window)
+                MainWindow._binding_blocked_state(window)
                 or MainWindow._game_launch_in_progress(window)
             )
             start_game.setEnabled(enabled)
@@ -1651,11 +1619,6 @@ class MainWindow(FluentWindow):
         MainWindow._sync_start_game_button(self)
 
     def _syncAccountBindingUi(self):
-        if self._desktop_twin_hosting:
-            if self._account_binding_notice is not None:
-                self._account_binding_notice.setVisible(False)
-            MainWindow._sync_start_game_button(self)
-            return
         blocked = self.accountModel.binding_blocked()
         if not blocked:
             self._stopAccountBindingRetry(reset_exhausted=True)
@@ -1692,7 +1655,7 @@ class MainWindow(FluentWindow):
         notice = self._desktop_twin_notice
         if notice is not None:
             notice.setTitle(tr("桌面分身运行中"))
-            notice.setContent(tr("任务、定时和设置已交给分身内的小助手。为避免冲突，主界面暂停操作，注销分身后自动恢复。"))
+            notice.setContent(tr("任务和「启动游戏」将自动控制分身中的游戏窗口，主界面其他功能不受影响。"))
             notice.openButton.setText(tr("打开分身窗口"))
         self._refreshAccountBindingNotice()
 
@@ -1718,7 +1681,7 @@ class MainWindow(FluentWindow):
         was_current = self.stackedWidget.currentWidget() is old
         replacement.setProperty('isStackedTransparent', False)
         replacement.resize(old.size())
-        replacement.setDisabled(self._desktop_twin_hosting)
+        replacement.setDisabled(False)
         animation_enabled = self.stackedWidget.isAnimationEnabled()
         try:
             with QSignalBlocker(self.stackedWidget):
@@ -1930,8 +1893,6 @@ class MainWindow(FluentWindow):
 
     def _on_config_file_changed(self):
         """重新加载配置文件并刷新界面"""
-        if self._desktop_twin_hosting:
-            return
         replacement = None
         try:
             if self._setup_dialog is not None:
@@ -2126,13 +2087,55 @@ class MainWindow(FluentWindow):
             )
 
     def startGame(self):
-        if self._desktop_twin_hosting:
-            return
         if MainWindow._game_launch_in_progress(self):
             return
         if MainWindow._binding_blocked_state(self) and not self.accountModel.refresh(require_sync=True):
             show_notice(NoticeLevel.WARNING, tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"),
                         title=tr("现在无法运行"), position=InfoBarPosition.TOP, duration=5000, parent=self)
+            return
+        twin_hosting = bool(getattr(self, "_desktop_twin_hosting", False))
+        twin_session = getattr(self, "_desktop_twin_session", None) if twin_hosting else None
+        if twin_hosting and twin_session is None:
+            show_notice(NoticeLevel.WARNING, tr("桌面分身尚未连接或已断开，请先完成连接后再运行"),
+                        title=tr("现在无法运行"), position=InfoBarPosition.TOP, duration=5000, parent=self)
+            return
+        if twin_session is not None:
+            from utils.desktop_twin import launch_game_in_session
+            account = self.accountModel.editing()
+            launch_path = None
+            if account:
+                from utils.registry import gameaccount
+                path = account.game_path or cfg.game_path
+                if gameaccount.server_for_path(path) != account.server:
+                    show_notice(NoticeLevel.WARNING, tr("请为这个账号设置同一服务器的游戏路径"),
+                                title=tr("现在无法运行"), duration=5000, parent=self)
+                    return
+                launch_path = path
+                if str(gameaccount.gamereg_uid(path)) != account.uid:
+                    if account.switch_method == "game":
+                        show_notice(NoticeLevel.INFO, tr("这个账号在游戏登录框里切换，请在游戏里登出后选择它"),
+                                    title=tr("切换账号"), position=InfoBarPosition.TOP, duration=5000, parent=self)
+                    else:
+                        outcome = self.accountModel.prepare_login(account.uid, after=self.startGame)
+                        if not outcome.ok:
+                            show_notice(NoticeLevel.WARNING, outcome.text, title=tr("现在无法运行"), duration=5000, parent=self)
+                        return
+            try:
+                launched = launch_game_in_session(
+                    twin_session, cfg, game_path=launch_path,
+                    uid=account.uid if account else None, logger=log,
+                )
+            except Exception as error:
+                show_notice(NoticeLevel.WARNING, str(error), title=tr("现在无法运行"),
+                            position=InfoBarPosition.TOP, duration=5000, parent=self)
+                return
+            if launched:
+                QTimer.singleShot(15000, self, self._restoreDesktopTwinDisplay)
+                show_notice(NoticeEvent.COMPLETED.level, "", title=tr('启动成功(＾∀＾●)'),
+                            position=InfoBarPosition.TOP, duration=2000, parent=self)
+            else:
+                show_notice(NoticeLevel.INFO, tr('无需重复启动游戏'), title=tr('游戏已在运行'),
+                            position=InfoBarPosition.TOP, duration=5000, parent=self)
             return
         connection = display_connection(cfg)
         if connection.error:
@@ -2198,15 +2201,6 @@ class MainWindow(FluentWindow):
                 starrail = StarRailController(cfg=cfg, logger=log)
                 if launch_path:
                     starrail.game_path = os.path.normpath(launch_path)
-                if in_desktop_twin():
-                    from utils.desktop_twin import DesktopTwinError, check_game_config
-                    from utils.windows_session import process_session_id
-                    try:
-                        check_game_config(cfg, process_session_id(), game_path=starrail.game_path)
-                    except DesktopTwinError as error:
-                        show_notice(NoticeLevel.WARNING, str(error), title=tr("现在无法运行"),
-                                    position=InfoBarPosition.TOP, duration=5000, parent=self)
-                        return
                 if game_option_enabled(cfg, "auto_battle_detect_enable"):
                     starrail.change_auto_battle(True, uid=account.uid if account else None)
 
@@ -2226,6 +2220,11 @@ class MainWindow(FluentWindow):
             if not started:
                 self._game_launch_active = False
                 MainWindow._sync_start_game_button(self)
+
+    def _restoreDesktopTwinDisplay(self):
+        from utils.temporary_graphics import restore_temporary_display
+
+        restore_temporary_display(final=False)
 
     def on_game_launched(self, result):
         if result == GameStartStatus.SUCCESS:

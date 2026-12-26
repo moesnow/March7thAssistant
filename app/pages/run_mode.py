@@ -9,7 +9,6 @@ from app.content.settings_state import config_events
 from app.overview.style import brand, text_color, tone, with_alpha
 from app.overview.widgets import Pill
 from module.localization import tr
-from utils.desktop_twin import in_desktop_twin
 from .style import solid
 from .common import border_color, icon_of, is_evernight, secondary, surface_color
 
@@ -123,7 +122,6 @@ class RunModeChooser(QWidget):
         super().__init__(parent)
         self.window_ = window
         self.cards = {}
-        self.setDisabled(in_desktop_twin())
         row = QHBoxLayout()
         row.setSpacing(10)
         for option in backend.options():

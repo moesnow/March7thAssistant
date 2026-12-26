@@ -1,6 +1,7 @@
 """游戏内的只读日志悬浮窗。"""
 
 import ctypes
+from ctypes import wintypes
 import re
 import sys
 from collections import deque
@@ -16,15 +17,46 @@ from module.config import cfg
 from module.localization import tr
 
 GWL_EXSTYLE = -20
+GWLP_HWNDPARENT = -8
 WS_EX_LAYERED = 0x00080000
 WS_EX_TRANSPARENT = 0x00000020
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
 HWND_TOPMOST = -1
+HWND_NOTOPMOST = -2
+HWND_TOP = 0
+GW_HWNDPREV = 3
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOACTIVATE = 0x0010
 SWP_SHOWWINDOW = 0x0040
+
+
+def _win32_user32():
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+    user32.GetWindowLongW.restype = wintypes.LONG
+    user32.SetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int, wintypes.LONG)
+    user32.SetWindowLongW.restype = wintypes.LONG
+    if ctypes.sizeof(ctypes.c_void_p) == 8:
+        user32.SetWindowLongPtrW.argtypes = (wintypes.HWND, ctypes.c_int, ctypes.c_void_p)
+        user32.SetWindowLongPtrW.restype = ctypes.c_void_p
+    user32.SetWindowPos.argtypes = (
+        wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, wintypes.UINT,
+    )
+    user32.SetWindowPos.restype = wintypes.BOOL
+    user32.GetWindow.argtypes = (wintypes.HWND, wintypes.UINT)
+    user32.GetWindow.restype = wintypes.HWND
+    return user32
+
+
+def _set_win32_owner(hwnd: int, owner_hwnd: int) -> None:
+    user32 = _win32_user32()
+    if ctypes.sizeof(ctypes.c_void_p) == 8:
+        user32.SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner_hwnd)
+    else:
+        user32.SetWindowLongW(hwnd, GWLP_HWNDPARENT, owner_hwnd)
 
 
 class GameLogOverlay(QWidget):
@@ -37,6 +69,7 @@ class GameLogOverlay(QWidget):
         self._pending_line = ""
         self._ansi_escape_re = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
         self._margin = 14
+        self._owner_hwnd: int | None = None
 
         self._initWidget()
 
@@ -212,24 +245,49 @@ class GameLogOverlay(QWidget):
         super().showEvent(event)
         self._apply_click_through()
 
+    def set_owner_hwnd(self, owner_hwnd: int | None):
+        target = int(owner_hwnd) if owner_hwnd else None
+        if target == self._owner_hwnd:
+            return
+        self._owner_hwnd = target
+        if sys.platform == 'win32' and self.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
+            try:
+                _set_win32_owner(int(self.winId()), target or 0)
+            except Exception:
+                pass
+
     def _apply_click_through(self):
         if sys.platform != 'win32':
             return
         try:
             hwnd = int(self.winId())
-            user32 = ctypes.windll.user32
+            user32 = _win32_user32()
             ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
             ex_style |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
             user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style)
-            user32.SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            )
+            if self._owner_hwnd:
+                _set_win32_owner(hwnd, self._owner_hwnd)
+                user32.SetWindowPos(
+                    hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                )
+                prev = user32.GetWindow(self._owner_hwnd, GW_HWNDPREV)
+                if prev != hwnd:
+                    user32.SetWindowPos(
+                        hwnd, prev if prev else HWND_TOP, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    )
+            else:
+                _set_win32_owner(hwnd, 0)
+                user32.SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                )
         except Exception:
             pass
 
@@ -285,11 +343,26 @@ class GameLogOverlay(QWidget):
         if self.x() != x or self.y() != y:
             self.move(x, y)
 
+    def update_logical_geometry(self, left: int, top: int, width: int, height: int):
+        """按 Qt 逻辑坐标将悬浮窗贴靠到指定视口（如桌面分身画面）左下角。"""
+        avail_w = max(1, int(width) - 2 * self._margin)
+        avail_h = max(1, int(height) - 2 * self._margin)
+        w = min(avail_w, max(min(420, avail_w), int(width * 0.34)))
+        h = min(avail_h, max(min(188, avail_h), int(height * 0.26)))
+        if self.width() != w or self.height() != h:
+            self.resize(w, h)
+        x = int(left) + self._margin
+        y = max(int(top) + self._margin, int(top) + int(height) - self.height() - self._margin)
+        if self.x() != x or self.y() != y:
+            self.move(x, y)
+
     def show_overlay(self):
-        self._apply_click_through()
         if not self.isVisible():
             self.show()
+        self._apply_click_through()
 
     def hide_overlay(self):
         if self.isVisible():
             self.hide()
+        if self._owner_hwnd is not None:
+            self.set_owner_hwnd(None)

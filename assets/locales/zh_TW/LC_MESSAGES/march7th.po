@@ -14912,3 +14912,77 @@ msgstr "跳過劇情"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "開啟後自動跳過活動過場、劇情對話與趣聞；預設關閉，遇到劇情時等待看完後自動繼續。本期劇情挺有意思的，不建議跳過"
+
+
+#: app/main_window.py:1643
+msgid "任务和「启动游戏」将自动控制分身中的游戏窗口，主界面其他功能不受影响。"
+msgstr "任務和「啟動遊戲」將自動控制分身中的遊戲視窗，主介面其他功能不受影響。"
+
+#: app/tools/desktop_twin.py:847
+msgid "在独立的 Windows 子会话中仅运行游戏全屏画面，不启动桌面和多余应用，由主界面小助手直接控制。"
+msgstr "在獨立的 Windows 子工作階段中僅執行遊戲全螢幕畫面，不啟動桌面和多餘應用程式，由主介面小助手直接控制。"
+
+#: app/tools/desktop_twin.py:849
+msgid "分身不加载资源管理器和任务栏，只保持极轻量外壳并直接显示游戏画面"
+msgstr "分身不載入檔案總管和工作列，只保持極輕量外殼並直接顯示遊戲畫面"
+
+#: app/tools/desktop_twin.py:850
+msgid "通过“自动登录”保存 Windows 密码至本地凭证，后续启动无需输入密码"
+msgstr "透過「自動登入」將 Windows 密碼儲存至本機認證，後續啟動無須輸入密碼"
+
+#: app/tools/desktop_twin.py:851
+msgid "连接后自动启动游戏；同一时间游戏只能在一个会话运行，请先关闭主桌面中的游戏"
+msgstr "連線後自動啟動遊戲；同一時間遊戲只能在一個工作階段執行，請先關閉主桌面中的遊戲"
+
+#: app/tools/desktop_twin.py:852
+msgid "不再打开第二个小助手，主界面所有任务、定时、设置与抽卡记录均可正常使用"
+msgstr "不再開啟第二個小助手，主介面所有任務、排程、設定與躍遷紀錄皆可正常使用"
+
+#: app/tools/desktop_twin.py:853
+msgid "注销分身会先停止分身任务，再关闭其中的游戏和会话"
+msgstr "登出分身會先停止分身任務，再關閉其中的遊戲和工作階段"
+
+#: app/tools/desktop_twin.py:887
+msgid "在分身中以 1920×1080 全屏启动游戏（已在运行则复用）"
+msgstr "在分身中以 1920×1080 全螢幕啟動遊戲（已在執行則沿用）"
+
+#: app/tools/desktop_twin.py:888
+msgid "重启或关闭分身中的游戏"
+msgstr "重新啟動或關閉分身中的遊戲"
+
+#: app/tools/desktop_twin.py:889
+msgid "重启游戏"
+msgstr "重新啟動遊戲"
+
+#: app/tools/desktop_twin.py:890
+msgid "关闭游戏"
+msgstr "關閉遊戲"
+
+#: app/tools/desktop_twin.py:906
+msgid "停止分身任务并注销分身，其中的游戏会随之关闭"
+msgstr "停止分身任務並登出分身，其中的遊戲會隨之關閉"
+
+#: app/tools/desktop_twin.py:917
+msgid "正在启动游戏…"
+msgstr "正在啟動遊戲…"
+
+#: app/tools/desktop_twin.py:1409
+msgid "正在运行的分身任务会先停止，随后注销分身并关闭其中的游戏。只是不想看到这个窗口的话，可以选择“隐藏窗口”，分身会在后台继续运行。"
+msgstr "正在執行的分身任務會先停止，隨後登出分身並關閉其中的遊戲。只是不想看到這個視窗的話，可以選擇「隱藏視窗」，分身會在背景繼續執行。"
+
+#: app/tools_interface.py:146
+msgid "分身正在运行，打开窗口可查看游戏画面或注销分身"
+msgstr "分身正在執行，開啟視窗可檢視遊戲畫面或登出分身"
+
+#: app/tools_interface.py:146
+msgid "在无桌面的独立子会话中仅运行游戏窗口，由主界面控制"
+msgstr "在無桌面的獨立子工作階段中僅執行遊戲視窗，由主介面控制"
+
+
+#: app/common/schedule.py:107
+msgid "桌面分身尚未连接或已断开，请先完成连接后再运行"
+msgstr "桌面分身尚未連線或已中斷連線，請先完成連線後再執行"
+
+#: app/tools/desktop_twin.py:1303
+msgid "未能关闭分身中的游戏，请手动关闭后重试"
+msgstr "未能關閉分身中的遊戲，請手動關閉後重試"

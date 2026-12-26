@@ -104,7 +104,8 @@ class OverviewModel(QObject):
             log.warning(f"总览读取运行页状态失败：{exc}")
             live = None
         account = getattr(self.config, "bound_account", None)
-        self.snapshot = build_snapshot(self.config, now=self.clock(), live=live,
+        effective_cfg = self._effective_config()
+        self.snapshot = build_snapshot(effective_cfg, now=self.clock(), live=live,
                                        dismissed_result=self._dismissed_results.get(account))
         greeting = self.snapshot.greeting
         if greeting and any(button.id == "retry_run" for button in greeting.buttons):
@@ -113,7 +114,15 @@ class OverviewModel(QObject):
                             (history and (entry := history.entry(button.target)) and history.retry_text(entry)))
             self.snapshot = replace(self.snapshot, greeting=replace(greeting, buttons=buttons))
         accounts = getattr(self.window, "accountModel", None)
-        if (accounts and self.snapshot.greeting and self.snapshot.greeting.state == "ready" and accounts.active()
+        twin_active = getattr(self.window, "_desktop_twin_session", None) is not None
+        accounts_active = bool(accounts) and (
+            accounts.active() or (
+                twin_active and not accounts.binding_blocked()
+                and bool(getattr(accounts, "_index", {}).get("enabled"))
+                and bool(accounts.accounts())
+            )
+        )
+        if (accounts and self.snapshot.greeting and self.snapshot.greeting.state == "ready" and accounts_active
                 and sum(a.rotate for a in accounts.accounts()) >= 2):
             from module.overview.types import Button
             greeting = self.snapshot.greeting
@@ -141,9 +150,17 @@ class OverviewModel(QObject):
         signalBus.startTaskSignal.emit(task_id)
         return True
 
+    def _effective_config(self):
+        from utils.desktop_twin import desktop_twin_effective_config
+        return desktop_twin_effective_config(
+            self.config,
+            active=getattr(self.window, "_desktop_twin_session", None) is not None,
+        )
+
     def launch_shortcut(self, action_id):
         from module.overview.shortcuts import HOME_EXTRA_TASKS, available_actions
-        if action_id not in available_actions(self.config) or getattr(self.window, "_desktop_twin_hosting", False):
+        effective_cfg = self._effective_config()
+        if action_id not in available_actions(effective_cfg):
             return False
         if action_id == "autoplot":
             self.window.toolsInterface.toggleAutoPlot()
@@ -151,7 +168,7 @@ class OverviewModel(QObject):
             self.window.toolsInterface.gameScreenshotCard.clicked.emit()
         elif action_id in HOME_EXTRA_TASKS:
             from app.common.home_actions import run_home_extra
-            return run_home_extra(self.window, self.config, action_id)
+            return run_home_extra(self.window, effective_cfg, action_id)
         else:
             return self.start_task(action_id)
         return True

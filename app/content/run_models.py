@@ -175,7 +175,7 @@ class RunHistory(QObject):
     def _retry_command(self, entry):
         record = self.raw(entry.id)
         controller = self.parent().runController
-        if not record or controller.isTaskRunning() or getattr(controller, "_desktop_twin_hosting", False) or entry.status == "running":
+        if not record or controller.isTaskRunning() or entry.status == "running":
             return None
         account = "all" if entry.accounts else entry.account.uid if entry.account else None
         if (entry.page_task or entry.retry_step) and not entry.accounts and "account" not in record:
@@ -219,7 +219,12 @@ class RunHistory(QObject):
         else:
             return None
         command["account"] = account
-        return None if task_launch_block_reason(command, cfg) else command
+        parent = self.parent()
+        return None if task_launch_block_reason(
+            command, cfg,
+            desktop_twin_active=getattr(parent, "_desktop_twin_session", None) is not None,
+            desktop_twin_hosting=bool(getattr(parent, "_desktop_twin_hosting", False)),
+        ) else command
 
     def retry_text(self, entry):
         command = self._retry_command(entry)

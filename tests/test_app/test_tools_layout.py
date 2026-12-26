@@ -17,7 +17,6 @@ from tools.i18n import LOCALES
 def toolbox(qtbot, monkeypatch):
     connection = SimpleNamespace(control_backend="local", ui_profile="pc_1080", error=None)
     monkeypatch.setattr(tools, "display_connection", lambda _: connection)
-    monkeypatch.setattr(tools, "in_desktop_twin", lambda: False)
     monkeypatch.setattr(tools.tool, "start", Mock())
     monkeypatch.setattr(tools.tool, "stop_plot", Mock())
     page = tools.ToolsInterface()
@@ -156,14 +155,12 @@ def test_screenshot_buttons_and_overview_shortcut(toolbox, monkeypatch):
     assert read_file.call_count == 4
 
 
-def test_desktop_twin_hides_its_own_group(qtbot, monkeypatch):
+def test_windows_tools_keep_desktop_twin_card_visible(qtbot, monkeypatch):
     monkeypatch.setattr(tools, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(tools, "in_desktop_twin", lambda: True)
     monkeypatch.setattr(tools.tool, "start", Mock())
     page = tools.ToolsInterface()
     qtbot.addWidget(page)
-    assert page.desktopTwinCard.isHidden() and page.groupLabels[-1].isHidden()
-    assert page.grid.grid.indexOf(page.desktopTwinCard) == -1
+    assert not page.desktopTwinCard.isHidden()
 
 
 def test_windows_tools_stay_disabled_after_hosting_on_other_platforms(qtbot, monkeypatch):
