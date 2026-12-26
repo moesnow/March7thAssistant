@@ -17,7 +17,6 @@ from tools.i18n import LOCALES
 def toolbox(qtbot, monkeypatch):
     connection = SimpleNamespace(control_backend="local", ui_profile="pc_1080", error=None)
     monkeypatch.setattr(tools, "display_connection", lambda _: connection)
-    monkeypatch.setattr(tools, "in_desktop_twin", lambda: False)
     monkeypatch.setattr(tools.tool, "start", Mock())
     monkeypatch.setattr(tools.tool, "stop_plot", Mock())
     page = tools.ToolsInterface()

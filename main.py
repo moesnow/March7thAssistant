@@ -223,6 +223,20 @@ def parse_args():
         parser.error("--retry-step 必须是当前任务支持重试的步骤")
     if args.retry_step and (args.task != "routine" or args.workflow_name):
         parser.error("--retry-step 只能与 routine 一起使用")
+    if sys.platform == "win32" and getattr(args, "desktop_twin_session", None):
+        from utils.desktop_twin import SESSION_ENV, SessionContext
+        from utils.desktop_twin_diagnostics import record_startup_error
+
+        try:
+            _ctx = SessionContext.from_args(args.desktop_twin_session)
+            _ctx.check()
+        except Exception as error:
+            record_startup_error(args, "校验分身任务会话", error)
+            print(f"桌面分身校验失败：{error}", flush=True)
+            sys.exit(1)
+        os.environ[SESSION_ENV] = " ".join(_ctx.as_args())
+        os.environ["MARCH7TH_NON_INTERACTIVE"] = "1"
+        os.environ["MARCH7TH_GUI_STARTED"] = "true"
     from utils import paths
     from utils.data_migration import initialize
     initialize(override=args.data_dir, session=args.data_session)

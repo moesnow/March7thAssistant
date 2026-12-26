@@ -308,9 +308,10 @@ def _short_path(path: str) -> str:
 
 
 def shell_start_command() -> tuple[str, str]:
-    """返回传给 RDP SecuredSettings2 的 (work_dir, start_program)。
+    """返回传给自定义外壳及 RDP SecuredSettings2 的 (work_dir, start_program)。
 
     必须指向非提权可执行文件（userinit.exe 不支持触发 UAC，否则会导致会话立即注销），
+    使用完整绝对路径（Policies\\System\\Shell 没有独立 WorkDir），
     并控制在 StartProgram 的 MAX_PATH - 1（255）字符限制内。
     """
     work_dir = str(paths.executable_dir())
@@ -318,17 +319,23 @@ def shell_start_command() -> tuple[str, str]:
         shell_exe = Path(work_dir) / "m7a.exe"
         if not shell_exe.is_file():
             raise DesktopTwinError("找不到分身外壳入口 m7a.exe，请重新解压完整程序包")
-        command = f"m7a.exe {SHELL_ARG}"
+        exe = str(shell_exe)
+        command = f'"{exe}" {SHELL_ARG}'
+        if "," in exe or len(command) >= _RDP_START_PROGRAM_MAX_LEN:
+            exe = _short_path(exe)
+            command = f'"{exe}" {SHELL_ARG}'
     else:
         entry = Path(work_dir) / "main.py"
         if not entry.is_file():
             raise DesktopTwinError("找不到分身外壳入口 main.py")
         pythonw = Path(sys.executable).with_name("pythonw.exe")
         exe = str(pythonw if pythonw.is_file() else Path(sys.executable))
-        command = f'"{exe}" main.py {SHELL_ARG}'
-        if len(command) >= _RDP_START_PROGRAM_MAX_LEN:
+        script = str(entry)
+        command = f'"{exe}" "{script}" {SHELL_ARG}'
+        if "," in exe or "," in script or len(command) >= _RDP_START_PROGRAM_MAX_LEN:
             exe = _short_path(exe)
-            command = f'"{exe}" main.py {SHELL_ARG}'
+            script = _short_path(script)
+            command = f'"{exe}" "{script}" {SHELL_ARG}'
     if len(command) >= _RDP_START_PROGRAM_MAX_LEN:
         raise DesktopTwinError("分身外壳启动命令过长，请将小助手移至较短路径")
     return work_dir, command
@@ -524,7 +531,7 @@ def _prepare_fullscreen_game_settings(game_path, config, *, uid=None, logger=Non
         logger.warning(f"桌面分身：临时关闭自动 HDR 失败：{error}")
 
     try:
-        from module.accounts.options import game_option_enabled
+        from utils.game_options import game_option_enabled
         if game_option_enabled(config, "auto_battle_detect_enable"):
             from tasks.game.starrailcontroller import StarRailController
             controller = StarRailController(cfg=config, logger=logger)

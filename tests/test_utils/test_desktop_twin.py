@@ -203,8 +203,152 @@ def test_shell_start_command_and_event_names(monkeypatch, tmp_path):
     (tmp_path / "main.py").touch()
     work_dir, cmd = desktop_twin.shell_start_command()
     assert work_dir == str(tmp_path)
-    assert "main.py --desktop-twin-shell" in cmd
+    assert f'"{tmp_path / "main.py"}" --desktop-twin-shell' in cmd
     assert len(cmd) < 255
+
+    monkeypatch.setattr(desktop_twin.sys, "frozen", True, raising=False)
+    (tmp_path / "m7a.exe").touch()
+    work_dir_frozen, cmd_frozen = desktop_twin.shell_start_command()
+    assert work_dir_frozen == str(tmp_path)
+    assert cmd_frozen == f'"{tmp_path / "m7a.exe"}" --desktop-twin-shell'
+    assert len(cmd_frozen) < 255
+
+
+def _make_fake_winreg(store):
+    class FakeKey:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    fake = SimpleNamespace(
+        HKEY_CURRENT_USER="HKCU",
+        KEY_QUERY_VALUE=1,
+        KEY_SET_VALUE=2,
+        KEY_WOW64_64KEY=0x0100,
+        REG_SZ=1,
+        REG_EXPAND_SZ=2,
+    )
+
+    def create_key(hive, subkey, reserved, access):
+        store.setdefault((hive, subkey), {})
+        return FakeKey()
+
+    def open_key(hive, subkey, reserved, access):
+        if (hive, subkey) not in store:
+            raise FileNotFoundError(subkey)
+        return FakeKey()
+
+    def query_value(key, name):
+        values = store[("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Policies\System")]
+        if name not in values:
+            raise FileNotFoundError(name)
+        return values[name]
+
+    def set_value(key, name, reserved, kind, value):
+        values = store.setdefault(("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Policies\System"), {})
+        values[name] = (value, kind)
+
+    def delete_value(key, name):
+        values = store[("HKCU", r"Software\Microsoft\Windows\CurrentVersion\Policies\System")]
+        if name not in values:
+            raise FileNotFoundError(name)
+        del values[name]
+
+    fake.CreateKeyEx = create_key
+    fake.OpenKey = open_key
+    fake.QueryValueEx = query_value
+    fake.SetValueEx = set_value
+    fake.DeleteValue = delete_value
+    return fake
+
+
+def test_custom_shell_override_lifecycle(monkeypatch, tmp_path):
+    from utils import desktop_twin_shell as dts
+
+    monkeypatch.setattr(dts.sys, "platform", "win32")
+    store = {}
+    fake_winreg = _make_fake_winreg(store)
+    monkeypatch.setitem(sys.modules, "winreg", fake_winreg)
+    record = tmp_path / "override.json"
+    key_id = ("HKCU", dts.POLICIES_SYSTEM_KEY)
+
+    # 1. 原先不存在 Shell 时，activate 写入，restore 删除并清理记录。
+    ov = dts.CustomShellOverride(record)
+    assert ov.activate('"C:\\app\\m7a.exe" --desktop-twin-shell') is True
+    assert ov.active is True
+    assert store[key_id]["Shell"] == ('"C:\\app\\m7a.exe" --desktop-twin-shell', fake_winreg.REG_SZ)
+    assert record.is_file()
+    assert ov.restore() is True
+    assert ov.active is False
+    assert "Shell" not in store[key_id]
+    assert not record.exists()
+
+    # 2. 原先存在 Shell（含类型）时，双次 activate 仍保留最原始值，restore 精确还原。
+    store[key_id]["Shell"] = ("%SystemRoot%\\custom.exe", fake_winreg.REG_EXPAND_SZ)
+    assert ov.activate("cmd1") is True
+    assert ov.activate("cmd2") is True
+    assert store[key_id]["Shell"] == ("cmd2", fake_winreg.REG_SZ)
+    assert ov.restore() is True
+    assert store[key_id]["Shell"] == ("%SystemRoot%\\custom.exe", fake_winreg.REG_EXPAND_SZ)
+    assert not record.exists()
+
+    # 3. 外部已修改 Shell 时，restore 不覆盖外部值。
+    assert ov.activate("cmd3") is True
+    store[key_id]["Shell"] = ("external.exe", fake_winreg.REG_SZ)
+    assert ov.restore() is True
+    assert store[key_id]["Shell"] == ("external.exe", fake_winreg.REG_SZ)
+    assert not record.exists()
+
+    # 4. recover_stale_shell_override 遇 PermissionError 静默返回 False。
+    assert ov.activate("cmd4") is True
+    def deny(*args, **kwargs):
+        raise PermissionError("access denied")
+    monkeypatch.setattr(fake_winreg, "OpenKey", deny)
+    assert dts.recover_stale_shell_override(record) is False
+
+
+def test_run_shell_host_console_failsafe(monkeypatch):
+    from utils import desktop_twin_shell as dts
+
+    monkeypatch.setattr(dts.sys, "platform", "win32")
+    monkeypatch.delenv(dts._TEST_BYPASS_ENV, raising=False)
+    monkeypatch.setattr(dts, "_hide_console_window", lambda: None)
+    monkeypatch.setattr(dts, "recover_stale_shell_override", lambda: False)
+    monkeypatch.setattr(dts, "current_session_id", lambda: 1)
+    monkeypatch.setattr(dts, "is_rdp_child_session", lambda sid=None: False)
+
+    launched = []
+    monkeypatch.setattr(dts, "_launch_fallback_explorer", lambda: launched.append(True))
+
+    monkeypatch.setattr(dts, "_taskbar_exists", lambda: False)
+    assert dts.run_shell_host() == 0
+    assert launched == [True]
+
+    launched.clear()
+    monkeypatch.setattr(dts, "_taskbar_exists", lambda: True)
+    assert dts.run_shell_host() == 0
+    assert launched == []
+
+
+def test_prepare_fullscreen_game_settings_uses_utils_game_options(monkeypatch, tmp_path):
+    import utils.game_options as game_options
+    import utils.registry.game_auto_hdr as auto_hdr
+    import utils.registry.star_rail_setting as srs
+
+    monkeypatch.setattr(srs, "get_registry_key_path", lambda game_path: "")
+    monkeypatch.setattr(auto_hdr, "get_game_auto_hdr", lambda game_path: "disable")
+    called = []
+    monkeypatch.setattr(
+        game_options,
+        "game_option_enabled",
+        lambda config, name: (called.append(name), False)[1],
+    )
+    logger = Mock()
+    desktop_twin._prepare_fullscreen_game_settings(str(tmp_path / "StarRail.exe"), Mock(), logger=logger)
+    assert called == ["auto_battle_detect_enable"]
+    logger.warning.assert_not_called()
 
 
 def test_managed_gui_has_distinct_local_instance_keys():

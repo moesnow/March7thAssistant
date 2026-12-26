@@ -802,6 +802,7 @@ def test_open_recovery_window_updates_when_child_disconnects(qtbot, monkeypatch)
 
 
 def test_desktop_twin_process_streams_logs_and_finishes(qtbot, tmp_path, monkeypatch):
+    from pathlib import Path
     from PySide6.QtCore import QProcess
     from app.tools.desktop_twin_process import DesktopTwinProcess
     from utils import runs
@@ -825,7 +826,9 @@ def test_desktop_twin_process_streams_logs_and_finishes(qtbot, tmp_path, monkeyp
     launcher.start_program.assert_called_once()
     launcher.remove_registration.assert_called_once()
 
-    Path(runs.run_file(rid, ".log")).write_text("任务开始\n", encoding="utf-8")
+    log_path = Path(runs.run_file(rid, ".log"))
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text("任务开始\n", encoding="utf-8", newline="\n")
     Path(runs.run_file(rid, ".json")).write_text(
         '{"run_id": "%s", "status": "success", "exit_code": 0, "pid": 1234, "pid_create_time": 100.0}' % rid,
         encoding="utf-8",
@@ -2629,3 +2632,95 @@ def test_start_game_button_stays_locked_across_refresh_duplicate_click_and_block
     window.accountModel.changed.emit()
     assert start_btn.isEnabled()
     window.hide()
+
+
+def test_shell_override_handshake_and_delayed_explorer_warning(qtbot, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+    from app.tools import desktop_twin as ui
+    from utils.windows_session import SessionIdentity
+
+    class FakeShellOverride:
+        def __init__(self):
+            self.active = False
+            self.commands = []
+            self.restores = 0
+
+        def activate(self, command):
+            self.active = True
+            self.commands.append(command)
+            return True
+
+        def restore(self):
+            self.active = False
+            self.restores += 1
+            return True
+
+    fake_override = FakeShellOverride()
+    monkeypatch.setattr(ui, "CustomShellOverride", lambda: fake_override)
+    monkeypatch.setattr(ui, "check_parent_session", lambda: None)
+    monkeypatch.setattr(ui, "check_child_available", lambda: None)
+    monkeypatch.setattr(ui, "reserve_connection", lambda *args: Mock())
+    monkeypatch.setattr(ui, "child_sessions_enabled", lambda: True)
+    monkeypatch.setattr(ui, "process_session_id", lambda: 1)
+    monkeypatch.setattr(ui, "session_info", lambda _: SimpleNamespace(current_time=100))
+    monkeypatch.setattr(ui, "shell_start_command", lambda: ("C:\\app", '"C:\\app\\m7a.exe" --desktop-twin-shell'))
+    monkeypatch.setattr(ui, "disconnected_child_session", lambda: None)
+    monkeypatch.setattr(ui, "connection_reserved", lambda *args: False)
+    monkeypatch.setattr(ui, "claim_child_session", lambda _: SessionIdentity(2, 200))
+    ready = {"value": False}
+    explorer = {"value": False}
+    monkeypatch.setattr(ui, "shell_host_ready", lambda sid: ready["value"])
+    monkeypatch.setattr(ui, "explorer_running_in_session", lambda sid: explorer["value"])
+    warnings = []
+    monkeypatch.setattr(ui, "record_error", lambda stage, error=None, details="": warnings.append((stage, details)))
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    dialog = ui.DesktopTwinDialog(parent, Mock())
+    dialog._rdp.prepare = Mock()
+    dialog._rdp.connect_child = Mock()
+    dialog._rdp.dispose = Mock()
+    dialog._start_game = Mock()
+    dialog._timer.stop()
+
+    # 1. 新建连接时激活覆盖；登录完成瞬间尚未就绪时不能立即恢复。
+    import time as _time
+
+    dialog._toggle_connection()
+    assert fake_override.commands == ['"C:\\app\\m7a.exe" --desktop-twin-shell']
+    assert fake_override.active is True
+    dialog._rdp._events.logged_on = True
+    dialog._poll_connection(_time.monotonic())
+    assert fake_override.active is True
+
+    # 2. 外壳就绪后才恢复注册表覆盖。
+    dialog._poll()
+    assert fake_override.active is True
+    ready["value"] = True
+    dialog._poll()
+    assert fake_override.active is False
+
+    # 3. 延迟出现的 explorer.exe 会触发告警。
+    explorer["value"] = True
+    dialog._poll()
+    assert any("explorer.exe" in details for _, details in warnings)
+
+    # 4. 取消/出错时立即恢复覆盖。
+    dialog._session = None
+    dialog._connected = False
+    dialog._toggle_connection()
+    assert fake_override.active is True
+    dialog._cancel_connection()
+    assert fake_override.active is False
+
+    # 5. 恢复已断开子会话时不激活覆盖。
+    fake_override.commands.clear()
+    dialog._recovery_session = SessionIdentity(6, 200)
+    monkeypatch.setattr(ui, "reserve_disconnected_child", lambda _: Mock())
+    dialog._toggle_connection()
+    assert fake_override.commands == []
+    assert fake_override.active is False
+    dialog._connect_until = None
+    dialog._session = None
+    dialog._recovery_session = None
+    dialog.close()

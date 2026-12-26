@@ -15834,3 +15834,68 @@ msgstr "Skip Story"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "Automatically skips event cutscenes, dialogue, and anecdotes when enabled. Off by default (pauses passively until you finish watching). The story is genuinely fun, so skipping is not recommended"
+
+
+#: app/main_window.py:1643
+msgid "任务和「启动游戏」将自动控制分身中的游戏窗口，主界面其他功能不受影响。"
+msgstr "Tasks and 'Start Game' will automatically control the game window in the twin session; other main-window features remain unaffected."
+
+#: app/tools/desktop_twin.py:847
+msgid "在独立的 Windows 子会话中仅运行游戏全屏画面，不启动桌面和多余应用，由主界面小助手直接控制。"
+msgstr "Runs only the fullscreen game in an isolated Windows child session without a desktop or extra apps, controlled directly from the main assistant."
+
+#: app/tools/desktop_twin.py:849
+msgid "分身不加载资源管理器和任务栏，只保持极轻量外壳并直接显示游戏画面"
+msgstr "Skips Explorer and the taskbar, keeping only a minimal shell and showing the game directly"
+
+#: app/tools/desktop_twin.py:850
+msgid "通过“自动登录”保存 Windows 密码至本地凭证，后续启动无需输入密码"
+msgstr "Save your Windows password locally via Auto Sign-In to skip entering it on future launches"
+
+#: app/tools/desktop_twin.py:851
+msgid "连接后自动启动游戏；同一时间游戏只能在一个会话运行，请先关闭主桌面中的游戏"
+msgstr "Launches the game automatically on connect; close the game on your main desktop first since only one session can run it at a time"
+
+#: app/tools/desktop_twin.py:852
+msgid "不再打开第二个小助手，主界面所有任务、定时、设置与抽卡记录均可正常使用"
+msgstr "No second assistant window is opened; tasks, schedules, settings, and warp records remain fully usable in the main window"
+
+#: app/tools/desktop_twin.py:853
+msgid "注销分身会先停止分身任务，再关闭其中的游戏和会话"
+msgstr "Signing out stops any running twin task first, then closes the game and ends the session"
+
+#: app/tools/desktop_twin.py:887
+msgid "在分身中以 1920×1080 全屏启动游戏（已在运行则复用）"
+msgstr "Launch the game in 1920×1080 fullscreen inside the twin session (reuses it if already running)"
+
+#: app/tools/desktop_twin.py:888
+msgid "重启或关闭分身中的游戏"
+msgstr "Restart or close the game in the twin session"
+
+#: app/tools/desktop_twin.py:889
+msgid "重启游戏"
+msgstr "Restart Game"
+
+#: app/tools/desktop_twin.py:890
+msgid "关闭游戏"
+msgstr "Close Game"
+
+#: app/tools/desktop_twin.py:906
+msgid "停止分身任务并注销分身，其中的游戏会随之关闭"
+msgstr "Stop running twin tasks and sign out of the twin session, closing the game inside it"
+
+#: app/tools/desktop_twin.py:917
+msgid "正在启动游戏…"
+msgstr "Starting game…"
+
+#: app/tools/desktop_twin.py:1409
+msgid "正在运行的分身任务会先停止，随后注销分身并关闭其中的游戏。只是不想看到这个窗口的话，可以选择“隐藏窗口”，分身会在后台继续运行。"
+msgstr "Any running twin task will stop first, then the twin session will sign out and close the game. If you only want this window out of the way, choose 'Hide Window' to keep it running in the background."
+
+#: app/tools_interface.py:146
+msgid "分身正在运行，打开窗口可查看游戏画面或注销分身"
+msgstr "Twin session is running; open the window to view the game or sign out"
+
+#: app/tools_interface.py:146
+msgid "在无桌面的独立子会话中仅运行游戏窗口，由主界面控制"
+msgstr "Runs only the game window in a desktop-free child session, controlled from the main window"

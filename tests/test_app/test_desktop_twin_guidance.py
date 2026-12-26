@@ -18,8 +18,10 @@ def guidance_dialog(qtbot, monkeypatch):
         error = None
         logged_on = False
 
-        def prepare(self):
+        def prepare(self, *, start_program=None, work_dir=None):
             self.error = None
+            self.start_program = start_program
+            self.work_dir = work_dir
 
         def connect_child(self):
             pass
@@ -57,6 +59,25 @@ def guidance_dialog(qtbot, monkeypatch):
     monkeypatch.setattr(ui.DesktopTwinDialog, "_show_in_taskbar", lambda self: None)
     monkeypatch.setattr(ui, "connection_reserved", lambda *args: False)
     monkeypatch.setattr(ui, "disconnected_child_session", lambda: None)
+    monkeypatch.setattr(ui, "shell_host_ready", lambda _: True)
+
+    class FakeShellOverride:
+        def __init__(self):
+            self.active = False
+            self.calls = []
+
+        def activate(self, command):
+            self.active = True
+            self.calls.append(("activate", command))
+            return True
+
+        def restore(self):
+            was_active = self.active
+            self.active = False
+            self.calls.append(("restore",))
+            return was_active
+
+    monkeypatch.setattr(ui, "CustomShellOverride", FakeShellOverride)
     policy = Mock(restore_available=False)
     policy.guest_only.return_value = False
     monkeypatch.setattr(ui, "TwinAuthPolicy", lambda: policy)
@@ -68,6 +89,7 @@ def guidance_dialog(qtbot, monkeypatch):
     dialog.show()
     qtbot.wait(1)
     yield dialog, ui
+    dialog._session = None
     load_language(language)
 
 
@@ -254,6 +276,7 @@ def test_launch_error_includes_code_and_location_without_arguments(guidance_dial
     assert "在分身中启动游戏" in output and "0x80070005" in output
     assert "desktop_twin.py:" in output and "_start_game" in output
     assert "errno=13" in output and "private" not in output
+    dialog._session = None
 
 
 @pytest.fixture

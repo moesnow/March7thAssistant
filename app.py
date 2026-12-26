@@ -156,6 +156,14 @@ if sys.platform == 'win32':
             sys.exit(0)
         except Exception:
             sys.exit(1)
+    try:
+        from utils.desktop_twin import connection_reserved
+        from utils.desktop_twin_shell import recover_stale_shell_override
+
+        if not connection_reserved():
+            recover_stale_shell_override()
+    except Exception:
+        pass
 
 
 from utils import data_migration

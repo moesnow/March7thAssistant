@@ -38,7 +38,7 @@ from utils.desktop_twin import (
     launch_game_in_session, logoff_owned_session, owned_session_info, reserve_connection,
     reserve_disconnected_child, session_exists, shell_start_command, terminate_game_in_session,
 )
-from utils.desktop_twin_shell import signal_shell_exit
+from utils.desktop_twin_shell import CustomShellOverride, shell_host_ready, signal_shell_exit
 from utils.desktop_twin_diagnostics import record_error
 from utils.windows_session import child_sessions_enabled, enable_child_sessions, process_session_id, session_info
 
@@ -349,6 +349,11 @@ class DesktopTwinDialog(QDialog):
         self._error_doc_section = None
         self._auth_policy = TwinAuthPolicy()
         self._force_guest_available = False
+        self._shell_override = CustomShellOverride()
+        self._shell_override_deadline = None
+        self._explorer_check_until = None
+        self._explorer_warned = False
+        self._restore_shell_override()
         # 分身的声音由本进程里的 RDP 控件播放，窗口看不见时静音
         self._audio = ProcessAudioMuter(marker=os.path.abspath(os.path.join(paths.cache_dir(), "desktop_twin_muted")))
         self._audio_check_at = 0.0
@@ -1106,11 +1111,26 @@ class DesktopTwinDialog(QDialog):
                 self._login_started_at = session_info(process_session_id()).current_time
             self._set_screen_visible(True)
             self._connect_until = time.monotonic() + 90
+            if self._session is None and self._recovery_session is None:
+                self._activate_shell_override(start_program)
             self._rdp.connect_child()
         except Exception as error:
             self._cancel_connection()
             self._report(error, stage=stage)
         self.retranslateUi()
+
+    def _activate_shell_override(self, command):
+        try:
+            self._shell_override.activate(command)
+        except OSError as exc:
+            log.warning(f"桌面分身：无法临时设置自定义外壳（{exc}），将继续使用默认连接")
+
+    def _restore_shell_override(self):
+        self._shell_override_deadline = None
+        try:
+            self._shell_override.restore()
+        except OSError as exc:
+            log.warning(f"桌面分身：恢复自定义外壳设置失败（{exc}）")
 
     def _cancel_connection(self):
         was_connected = self._connected
@@ -1118,6 +1138,9 @@ class DesktopTwinDialog(QDialog):
         self._connected = False
         self._game_starting_until = None
         self._force_guest_available = False
+        self._explorer_check_until = None
+        self._explorer_warned = False
+        self._restore_shell_override()
         if was_connected:
             self.sessionChanged.emit(None)
         try:
@@ -1173,12 +1196,10 @@ class DesktopTwinDialog(QDialog):
                 self._connect_until = None
                 self._connected = True
                 self.sessionChanged.emit(identity)
-                try:
-                    if explorer_running_in_session(identity.session_id):
-                        record_error("分身外壳检查", details="explorer.exe 仍在子会话中运行，系统策略可能忽略了 StartProgram")
-                        log.warning("桌面分身：检测到子会话中仍在运行 explorer.exe，系统策略可能忽略了 StartProgram")
-                except Exception:
-                    pass
+                if self._shell_override.active:
+                    self._shell_override_deadline = now + 8.0
+                self._explorer_check_until = now + 5.0
+                self._explorer_warned = False
                 if auto_launch:
                     self._start_game(silent_if_running=True)
                 self.retranslateUi()
@@ -1253,6 +1274,30 @@ class DesktopTwinDialog(QDialog):
                 if not self._stop_task_until:
                     record_error("运行中分身连接断开", details=self._rdp.error_details())
                 self._cancel_connection()
+            if self._connected and self._session is not None:
+                if self._shell_override.active:
+                    try:
+                        ready = shell_host_ready(self._session.session_id)
+                        explorer_up = explorer_running_in_session(self._session.session_id)
+                    except Exception:
+                        ready = False
+                        explorer_up = False
+                    if ready or explorer_up or (
+                        self._shell_override_deadline is not None and now >= self._shell_override_deadline
+                    ):
+                        self._restore_shell_override()
+                if self._explorer_check_until is not None:
+                    try:
+                        explorer_up = explorer_running_in_session(self._session.session_id)
+                    except Exception:
+                        explorer_up = False
+                    if not self._explorer_warned and explorer_up:
+                        self._explorer_warned = True
+                        self._explorer_check_until = None
+                        record_error("分身外壳检查", details="explorer.exe 仍在子会话中运行，自定义外壳可能未生效")
+                        log.warning("桌面分身：检测到子会话中仍在运行 explorer.exe，自定义外壳可能未生效")
+                    elif now >= self._explorer_check_until:
+                        self._explorer_check_until = None
             if self._game_starting_until and not self._stop_task_until:
                 if (self._session and self._game_process_name
                         and game_running_in_session(self._game_process_name, self._session.session_id)):
@@ -1298,16 +1343,17 @@ class DesktopTwinDialog(QDialog):
     def _start_logoff(self):
         self._stop_task_until = None
         self._display_restore_timer.stop()
+        self._restore_shell_override()
         self._error = ""
         try:
             identity = self._session or self._recovery_session
+            if not logoff_owned_session(identity) and session_exists(identity):
+                raise RuntimeError(tr("会话身份已变化，请在 Windows 中检查分身"))
             if identity is not None:
                 try:
                     signal_shell_exit(identity.session_id)
                 except Exception:
                     pass
-            if not logoff_owned_session(identity) and session_exists(identity):
-                raise RuntimeError(tr("会话身份已变化，请在 Windows 中检查分身"))
             self._logoff_until = time.monotonic() + 20
         except Exception as error:
             self._release_logoff_lease()
