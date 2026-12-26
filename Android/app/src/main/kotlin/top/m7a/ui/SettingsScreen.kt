@@ -286,6 +286,16 @@ internal fun SettingsScreen(
             )
         }
 
+        SectionLabel(tr(R.string.schedule_title))
+        PanelCard(padding = PaddingValues(0.dp)) {
+            SettingRow(
+                tr(R.string.schedule_title),
+                icon = M7Icons.Alarm,
+                summary = tr(R.string.schedule_settings_summary),
+                onClick = { navigator.open(SubPage.SCHEDULE) },
+            )
+        }
+
         SectionLabel(tr(R.string.settings_about))
         PanelCard(padding = PaddingValues(0.dp)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {

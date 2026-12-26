@@ -100,6 +100,11 @@ internal class AppActions(
     val openOplusGameAssistant: () -> Unit,
     val openDeveloperSettings: () -> Unit,
     val openLocaleSettings: () -> Unit,
+    /** 定时任务调度环境需要的系统设置入口。 */
+    val requestIgnoreBatteryOptimization: () -> Unit,
+    val requestNotificationPermission: () -> Unit,
+    val openExactAlarmSettings: () -> Unit,
+    val openOverlaySettings: () -> Unit,
     /** 关闭荣耀「智能分辨率」提示弹窗；参数为 true 表示用户明确确认已关闭，以后不再弹出。 */
     val dismissHonorSmartResolutionPrompt: (Boolean) -> Unit,
     /** 关闭 OPPO / 一加 / 真我「禁止权限监控」提示弹窗；参数为 true 表示用户明确确认已开启，以后不再弹出。 */
@@ -170,7 +175,7 @@ internal enum class Tab(val label: Int, val icon: ImageVector) {
     SETTINGS(R.string.tab_settings, M7Icons.Settings),
 }
 
-internal enum class SubPage { GUIDE, STATUS, POWER_PLAN, TEAM_RULES, UPDATE, FEEDBACK, RUN_MODE, WEB_LOGIN, TASK, TEAM, STATIONS }
+internal enum class SubPage { GUIDE, STATUS, POWER_PLAN, TEAM_RULES, UPDATE, FEEDBACK, RUN_MODE, WEB_LOGIN, TASK, TEAM, STATIONS, SCHEDULE, SCHEDULE_EDIT, SCHEDULE_LOGS, SCHEDULE_UNLOCK }
 
 /** 打开的二级页。TASK 的参数是任务页（见 taskPageArg），TEAM 的参数是队伍（见 TeamSlot.key）。 */
 internal data class Route(val page: SubPage, val arg: String? = null) {
@@ -377,6 +382,10 @@ internal fun App(
                             SubPage.TASK -> TaskPageScreen(currentPage?.arg, state, catalog, device, actions, navigator)
                             SubPage.TEAM -> TeamScreen(currentPage?.arg, state, catalog, actions, navigator)
                             SubPage.STATIONS -> StationsScreen(state, actions, navigator)
+                            SubPage.SCHEDULE -> ScheduleListScreen(state, device, actions, navigator)
+                            SubPage.SCHEDULE_EDIT -> ScheduleEditScreen(currentPage?.arg, state, actions, navigator)
+                            SubPage.SCHEDULE_LOGS -> ScheduleLogScreen(navigator)
+                            SubPage.SCHEDULE_UNLOCK -> ScheduleUnlockScreen(state, navigator)
                             null -> when (currentTab) {
                                 Tab.HOME -> HomeScreen(
                                     state, latestTaskLog, actions, navigator, appearance,
