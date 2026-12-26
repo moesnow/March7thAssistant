@@ -114,7 +114,7 @@ def test_daily_synthesizes_only_when_the_card_is_pending(monkeypatch):
     synthesize = Mock(return_value=True)
     monkeypatch.setattr(synthesis, "material", synthesize)
 
-    assert daily.run(complete_training=True)
+    assert daily.run(complete_training=True) is False
     synthesize.assert_called_once_with()
     assert scan.call_args_list == [call(300, True, read_tasks=True), call(400, True, read_tasks=False)]
 

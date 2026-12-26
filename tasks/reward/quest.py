@@ -188,6 +188,8 @@ class Quest(RewardTemplate):
             from module.localization import tr
 
             on_summary(tr("每日实训活跃度 {activity}/{maximum}").format(activity=activity, maximum=TARGET_ACTIVITY))
+        if complete and collect:
+            return success and activity == TARGET_ACTIVITY
         return success and not (action_failed and needs_action(activity, tasks))
 
     def run(self):
