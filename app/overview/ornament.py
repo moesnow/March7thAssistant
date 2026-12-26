@@ -2,7 +2,7 @@
 import math
 from functools import lru_cache
 
-from PySide6.QtCore import QRect, QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import QRect, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QImage, QPainter, QRegion, QTransform
 from PySide6.QtWidgets import QAbstractButton
 
@@ -22,6 +22,8 @@ class ChristmasOrnament(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._art = None
+        self._flash = QTimer(self, singleShot=True, interval=100)
+        self._flash.timeout.connect(self.update)
         self._angle = self._start = 0.
         self.animation = QVariantAnimation(self)
         self.animation.setDuration(900)
@@ -39,6 +41,11 @@ class ChristmasOrnament(QAbstractButton):
         if self._art is not art:
             self._reset()
             self._art = art
+            # 与 Android 一致，只给挂饰叠加 24% 白色，保留原图的透明轮廓。
+            self._highlighted = art.copy()
+            with QPainter(self._highlighted) as painter:
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceAtop)
+                painter.fillRect(art.rect(), QColor.fromRgbF(1, 1, 1, .24))
         self.setAccessibleName(tr("摇一摇圣诞挂饰"))
         width = self.parentWidget().width()
         scale = star_track.christmas_width(width, fade_from) / 404
@@ -55,7 +62,11 @@ class ChristmasOrnament(QAbstractButton):
 
     def _swing(self):
         if not style.animations_enabled():
+            self._reset()
+            self._flash.start()
+            self._position()
             return
+        self._flash.stop()
         self._start = self._angle
         self.animation.stop()
         self.animation.start()
@@ -73,11 +84,12 @@ class ChristmasOrnament(QAbstractButton):
         self.update()
 
     def _reset(self):
+        self._flash.stop()
         self.animation.stop()
         self._angle = self._start = 0.
 
     def hideEvent(self, event):
-        if self.animation.state() != QVariantAnimation.State.Stopped:
+        if self._flash.isActive() or self.animation.state() != QVariantAnimation.State.Stopped:
             self._reset()
             self._position()
         super().hideEvent(event)
@@ -89,6 +101,5 @@ class ChristmasOrnament(QAbstractButton):
         if self.hasFocus():
             painter.setPen(QColor("#fff2b8"))
             painter.drawEllipse(QRectF(-26, 17, 52, 52))
-        if self.isDown():
-            painter.setOpacity(.68)
-        painter.drawImage(QRectF(-30, -1, 60, 78), self._art)
+        art = self._highlighted if self.isDown() or self._flash.isActive() else self._art
+        painter.drawImage(QRectF(-30, -1, 60, 78), art)

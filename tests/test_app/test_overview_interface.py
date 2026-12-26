@@ -460,7 +460,15 @@ def test_christmas_ornament_swings_independently_and_returns_to_rest(page, qtbot
     if mode == "evernight":
         assert card.childAt(card.themeButton.geometry().center()) is card.themeButton
     before = card.grab(button.geometry()).toImage()
-    qtbot.mouseClick(button, Qt.LeftButton, pos=button.mapFromParent(center))
+    pos = button.mapFromParent(center)
+    qtbot.mousePress(button, Qt.LeftButton, pos=pos)
+    assert button.isDown()
+    pressed = card.grab(button.geometry()).toImage()
+    # 白色高光只提亮挂饰，深色背景不应透过来。
+    delta = np.frombuffer(pressed.constBits(), np.uint8).astype(np.int16) - np.frombuffer(before.constBits(), np.uint8)
+    assert delta.min() >= -1 and delta.max() > 20
+    qtbot.mouseRelease(button, Qt.LeftButton, pos=pos)
+    assert card.grab(button.geometry()).toImage() == before
     animation = button.animation
     animation.setCurrentTime(100)
     assert button._angle == pytest.approx(14, abs=.1)
@@ -489,10 +497,16 @@ def test_christmas_ornament_respects_reduced_motion(page, qtbot, monkeypatch, ch
     button = page.greeting.ornament
     before = button.grab().toImage()
     qtbot.mousePress(button, Qt.LeftButton)
-    assert button.grab().toImage() != before
+    assert button.isDown()
+    pressed = button.grab().toImage()
+    assert pressed != before
     qtbot.mouseRelease(button, Qt.LeftButton)
     assert button.animation.state() == button.animation.State.Stopped
-    assert button.grab().toImage() == before
+    assert button._flash.interval() == 100 and button.grab().toImage() == pressed
+    qtbot.waitUntil(lambda: button.grab().toImage() == before)
+    button.click()
+    christmas_day(28)
+    assert not button._flash.isActive()
 
 
 def test_christmas_keeps_custom_cover_and_hidden_mascot(page, christmas_day, tmp_path):
