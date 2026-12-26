@@ -2,6 +2,7 @@
 
 import ctypes
 import hashlib
+import logging
 import os
 import sys
 from ctypes import wintypes
@@ -213,6 +214,88 @@ def _normalized_exe_names(process_name, executable=None):
     return targets
 
 
+def _integrity_level():
+    import win32api
+    import win32con
+    import win32security
+
+    token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+    try:
+        sid, _ = win32security.GetTokenInformation(token, win32security.TokenIntegrityLevel)
+        return sid.GetSubAuthority(0)  # S-1-16-<RID>
+    finally:
+        token.Close()
+
+
+def _probe_directory(directory):
+    # Windows 上 tempfile 可能将拒绝访问当作重名反复重试。只重试真实冲突。
+    for attempt in range(3):
+        path = directory / f".preflight_{uuid4().hex}"
+        try:
+            probe = path.open("xb")
+        except FileExistsError:
+            if attempt == 2:
+                raise
+            continue
+        try:
+            with probe:
+                probe.write(b"1")
+        finally:
+            path.unlink()
+        return
+
+
+def check_write_access(game_path=None):
+    """在分身进程内实际创建、写入和删除临时文件，避免仅凭令牌级别推断权限。"""
+    try:
+        rid = _integrity_level()
+    except Exception:
+        # 无法查询令牌时仍以实际写入结果为准。
+        level = "未知"
+    else:
+        if rid < 0x2000:
+            level = "低（Low IL）" if rid >= 0x1000 else "不受信任"
+        else:
+            level = "中" if rid < 0x3000 else "高或以上"
+
+    # 消息推送等任务只依赖运行目录。实际启动游戏时才知道游戏路径。
+    runs = Path(paths.runs_dir())
+    errors = []
+    try:
+        runs.mkdir(parents=True, exist_ok=True)
+        _probe_directory(runs)
+    except OSError as error:
+        errors.append(f"{runs}：{error}")
+    if game_path:
+        from utils.temporary_graphics import backup_path
+
+        persistent = Path(game_path).parent / "StarRail_Data" / "Persistent"
+        try:
+            _probe_directory(persistent)
+        except FileNotFoundError:
+            pass  # 不代替游戏创建尚不存在的目录。
+        except OSError as error:
+            errors.append(f"{persistent}：{error}")
+
+        # 备份失败时画质模块会跳过修改，不应因此阻止其他任务。
+        backup = backup_path().parent
+        try:
+            backup.mkdir(parents=True, exist_ok=True)
+            _probe_directory(backup)
+        except OSError as error:
+            warning = f"画质备份目录不可写：{backup}：{error}"
+            if errors:
+                errors.append(warning)
+            else:
+                logging.getLogger(__name__).warning(warning)
+    if errors:
+        raise DesktopTwinError(
+            f"桌面分身写入预检失败（进程完整性级别：{level}）\n" + "\n".join(errors)
+            + "\n请检查目录的写入和删除权限。低完整性进程可能无法写入普通目录，"
+              "请备份配置后将官方完整包解压到未被沙盒标记的新目录再试。"
+        )
+
+
 def check_game_config(config, session_id, *, game_path=None):
     if config.get_value("game_launch_method", "direct") != "direct":
         raise DesktopTwinError("桌面分身需要直接启动本地游戏")
@@ -220,6 +303,7 @@ def check_game_config(config, session_id, *, game_path=None):
     path = Path(raw_path)
     if not path.is_absolute() or path.suffix.lower() != ".exe" or not path.is_file():
         raise DesktopTwinError("请先在设置中填写本地游戏路径")
+    check_write_access(path)
     for proc in psutil.process_iter(["name"]):
         if (proc.info["name"] or "").casefold() == path.name.casefold():
             try:

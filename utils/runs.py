@@ -407,7 +407,10 @@ def acquire_run_lock(info: dict, force: bool = False):
     holder = _read_json(path)
     if isinstance(holder, dict) and is_process_alive(holder.get("pid"), holder.get("pid_create_time")):
         return False, holder
-    raise RunLockUnavailable(f"{path}：{last_error or '多次尝试仍未能写入'}")
+    detail = last_error or "多次尝试仍未能写入"
+    if isinstance(last_error, PermissionError) and getattr(last_error, "winerror", None) not in (32, 33):
+        detail = f"请检查目录写入权限或进程完整性级别（{last_error}）"
+    raise RunLockUnavailable(f"{path}：{detail}") from last_error
 
 
 def release_run_lock(run_id: str):

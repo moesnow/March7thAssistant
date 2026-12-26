@@ -24,6 +24,8 @@ AI 助手会从 GitHub 下载最新正式版，核对官方 SHA-256 后解压到
 
 在安装目录中直接启动 AI 助手时，它会读取根目录的 `AGENTS.md`，自动找到这份说明。
 
+Windows 用户请避免将安装目录设为沙盒可写工作区。沙盒可能改变启动器的完整性标签，导致桌面分身无法写入日志或游戏数据。建议在其他目录使用「复制提示词」或安装 Skill。
+
 ### 把 Skill 装进 AI 助手
 
 支持 Skill（技能）的 AI 助手，可以把安装目录下的 `assets\agent\skills\march7th-assistant` 文件夹复制到它会加载的用户级技能目录（支持 `~/.agents/skills/` 时优先放这里，其他如 `~/.qwenworkcn/skills/`、`~/.claude/skills/` 以你所用 AI 助手的说明为准）。macOS 安装版的这个文件夹在 `/Applications/March7th Assistant.app/Contents/Resources/assets/agent/skills/march7th-assistant`。
