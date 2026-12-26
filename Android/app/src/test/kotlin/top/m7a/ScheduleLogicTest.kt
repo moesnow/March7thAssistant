@@ -9,6 +9,7 @@ import top.m7a.schedule.GesturePoint
 import top.m7a.schedule.ScheduleHealthIssue
 import top.m7a.schedule.ScheduleHealthLogic
 import top.m7a.schedule.ScheduleHealthSnapshot
+import top.m7a.schedule.ScheduleRetryLogic
 import top.m7a.schedule.ScheduleStore
 import top.m7a.schedule.ScheduleStrategy
 import top.m7a.schedule.ScheduleType
@@ -32,6 +33,8 @@ class ScheduleLogicTest {
             exactAlarmAllowed = false,
             keepAliveGranted = false,
             keepAliveNeeded = true,
+            overlayAllowed = false,
+            overlayNeeded = true,
         )
         assertEquals(
             listOf(
@@ -39,6 +42,7 @@ class ScheduleLogicTest {
                 ScheduleHealthIssue.BATTERY,
                 ScheduleHealthIssue.EXACT_ALARM,
                 ScheduleHealthIssue.NOTIFICATION,
+                ScheduleHealthIssue.OVERLAY,
                 ScheduleHealthIssue.KEEP_ALIVE,
             ),
             ScheduleHealthLogic.failingIssues(snapshot),
@@ -48,6 +52,7 @@ class ScheduleLogicTest {
                 ScheduleHealthIssue.BATTERY,
                 ScheduleHealthIssue.EXACT_ALARM,
                 ScheduleHealthIssue.NOTIFICATION,
+                ScheduleHealthIssue.OVERLAY,
             ),
             ScheduleHealthLogic.wizardItems(snapshot),
         )
@@ -64,7 +69,9 @@ class ScheduleLogicTest {
             executionTimes = listOf(LocalTime.of(6, 30), LocalTime.of(21, 0)),
             task = TaskId.ROUTINE,
             forceStart = true,
-            unlockRetry = true,
+            unlockRetryCount = 3,
+            autoScreenSaver = true,
+            autoSleepAfterTask = true,
             createdAt = 123L,
             lastExecutedAt = 456L,
             lastResult = ExecutionResult.STARTED,
@@ -147,5 +154,29 @@ class ScheduleLogicTest {
         val device = TouchDeviceInfo("/dev/input/event1", "touch", 0, 999, 0, 1999)
         val screen = ScreenGeometry(2000, 1000, 1)
         assertEquals(0 to 999, TouchCoordMapper.mapPoint(0, 0, device, screen))
+    }
+
+    @Test
+    fun unlockRetryCountIsClampedAndLegacyBooleanIsMigrated() {
+        assertEquals(0, ScheduleStore.decode("""[{"name":"旧","unlockRetry":false}]""").single().unlockRetryCount)
+        assertEquals(1, ScheduleStore.decode("""[{"name":"旧","unlockRetry":true}]""").single().unlockRetryCount)
+        assertEquals(10, ScheduleStore.decode("""[{"name":"超限","unlockRetryCount":99}]""").single().unlockRetryCount)
+        assertEquals(0, ScheduleStore.decode("""[{"name":"负数","unlockRetryCount":-2}]""").single().unlockRetryCount)
+    }
+
+    @Test
+    fun retryLogicStopsAtConfiguredCountAndOverlayNeedsEnabledScreenSaver() {
+        assertTrue(ScheduleRetryLogic.shouldRetryUnlock(0, 1))
+        assertEquals(false, ScheduleRetryLogic.shouldRetryUnlock(1, 1))
+        assertEquals(false, ScheduleRetryLogic.shouldRetryUnlock(0, 0))
+        assertTrue(ScheduleRetryLogic.shouldRetryUnlock(9, 10))
+        assertEquals(false, ScheduleRetryLogic.shouldRetryUnlock(10, 10))
+        assertTrue(ScheduleRetryLogic.shouldRetryUnlock(0, 99))
+        assertEquals(false, ScheduleRetryLogic.shouldRetryUnlock(10, 99))
+
+        val saver = ScheduleStrategy(name = "屏保", autoScreenSaver = true)
+        val disabledSaver = ScheduleStrategy(name = "停用", enabled = false, autoScreenSaver = true)
+        assertTrue(ScheduleHealthLogic.overlayNeeded(listOf(saver)))
+        assertEquals(false, ScheduleHealthLogic.overlayNeeded(listOf(disabledSaver)))
     }
 }

@@ -90,6 +90,7 @@ import top.m7a.ui.reportServerFrom
 import top.m7a.ui.unknownApkSourcesIntent
 import top.m7a.schedule.BatteryOptimization
 import top.m7a.schedule.ExactAlarmSettings
+import top.m7a.schedule.OverlaySettings
 import top.m7a.schedule.ScheduleManager
 
 /** 正式界面的宿主。任务状态和操作都走 TaskController，这里只处理系统权限、文件选择和外部跳转。 */
@@ -414,6 +415,7 @@ class MainActivity : ComponentActivity() {
         requestIgnoreBatteryOptimization = { BatteryOptimization.openRequest(this) },
         requestNotificationPermission = ::requestScheduleNotificationPermission,
         openExactAlarmSettings = { ExactAlarmSettings.open(this) },
+        openOverlaySettings = { OverlaySettings.open(this) },
         dismissHonorSmartResolutionPrompt = { confirmedClosed ->
             if (demoMode) demoHonorPrompt = false
             else controller.dismissHonorSmartResolutionPrompt(confirmedClosed)

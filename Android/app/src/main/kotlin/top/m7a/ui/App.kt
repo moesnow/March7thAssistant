@@ -104,6 +104,7 @@ internal class AppActions(
     val requestIgnoreBatteryOptimization: () -> Unit,
     val requestNotificationPermission: () -> Unit,
     val openExactAlarmSettings: () -> Unit,
+    val openOverlaySettings: () -> Unit,
     /** 关闭荣耀「智能分辨率」提示弹窗；参数为 true 表示用户明确确认已关闭，以后不再弹出。 */
     val dismissHonorSmartResolutionPrompt: (Boolean) -> Unit,
     /** 关闭 OPPO / 一加 / 真我「禁止权限监控」提示弹窗；参数为 true 表示用户明确确认已开启，以后不再弹出。 */

@@ -56,6 +56,20 @@ object ExactAlarmSettings {
         sdkInt < Build.VERSION_CODES.S || canScheduleExactAlarms
 }
 
+/** 运行期间屏保使用的悬浮窗权限。 */
+object OverlaySettings {
+    fun isAllowed(context: Context): Boolean = runCatching { Settings.canDrawOverlays(context) }
+        .getOrDefault(false)
+
+    fun open(context: Context) {
+        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+}
+
 /** 请求忽略电池优化；没有权限或页面打不开时退回系统电池优化列表。 */
 object BatteryOptimization {
     fun isIgnoring(context: Context): Boolean = runCatching {

@@ -15,13 +15,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import top.m7a.PermissionState
 import top.m7a.R
 import top.m7a.RunMode
 import top.m7a.ServiceState
 import top.m7a.TaskController
+import top.m7a.TaskPhase
 import top.m7a.isSupportedIn
 import top.m7a.tr
 
@@ -31,6 +34,7 @@ class ScheduleExecutionService : Service() {
     private val controller by lazy { TaskController.get(this) }
     private val manager by lazy { ScheduleManager.get(this) }
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+    private val screenSaver by lazy { ScheduleScreenSaver(this) }
 
     private var inFlight = 0
     private var latestStartId = 0
@@ -51,7 +55,7 @@ class ScheduleExecutionService : Service() {
         startAsForeground(buildPreparingNotification())
 
         val scheduledTime = intent.getLongExtra(ScheduleAlarmManager.EXTRA_SCHEDULED_TIME, 0L)
-        val unlockRetry = intent.getBooleanExtra(ScheduleAlarmManager.EXTRA_UNLOCK_RETRY, false)
+        val retryCount = intent.getIntExtra(ScheduleAlarmManager.EXTRA_UNLOCK_RETRY_COUNT, 0)
         // 在主线程初始化 TaskController，避免后台线程里首次注册 Shizuku 监听。
         controller.state.value.config.runMode
         val wakeLock = ScheduleWakeLock.acquire(this, STARTUP_WAKE_TIMEOUT_MS)
@@ -59,7 +63,7 @@ class ScheduleExecutionService : Service() {
         inFlight++
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { handle(strategyId, scheduledTime, unlockRetry) }
+                withContext(Dispatchers.IO) { handle(strategyId, scheduledTime, retryCount) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -82,7 +86,7 @@ class ScheduleExecutionService : Service() {
     private suspend fun handle(
         strategyId: String,
         scheduledTimeMs: Long,
-        unlockRetry: Boolean,
+        retryCount: Int,
     ) {
         val strategy = manager.store.get(strategyId)
         if (strategy == null) {
@@ -96,12 +100,13 @@ class ScheduleExecutionService : Service() {
 
         // 先排下一次，避免本轮启动失败导致后续不再触发。
         // 解锁重试只补这一次触发，不动已经排好的常规闹钟。
-        if (!unlockRetry) manager.alarm.scheduleNext(strategy, scheduledTimeMs)
+        if (retryCount == 0) manager.alarm.scheduleNext(strategy, scheduledTimeMs)
 
         val session = manager.logger.open(strategyId, strategy.name, scheduledTimeMs, runMode())
         session.append(getString(R.string.schedule_log_received, strategy.name))
         var result = ExecutionResult.FAILED_START
         var message: String? = null
+        var saverEngaged = false
         try {
             // 上次运行被中断时，TaskController 初始化会先做音频恢复；等它收尾再判断是否占用。
             if (controller.state.value.service == ServiceState.RECOVERING) {
@@ -128,35 +133,39 @@ class ScheduleExecutionService : Service() {
                 }
             }
 
-            if (message == null) {
-                val locked = runCatching {
-                    getSystemService(KeyguardManager::class.java).isKeyguardLocked
-                }.getOrDefault(false)
-                if (locked) {
-                    if (controller.state.value.permission != PermissionState.READY) {
-                        waitUntil(UNLOCK_AUTH_WAIT_MS) { controller.state.value.permission == PermissionState.READY }
+            val power = runCatching { getSystemService(PowerManager::class.java) }.getOrNull()
+            val locked = runCatching {
+                getSystemService(KeyguardManager::class.java).isKeyguardLocked
+            }.getOrDefault(false)
+            // 触发前设备处于熄屏或锁屏，视为无人使用；屏保只在这种状态下启用。
+            val tookOverIdleDevice = power?.isInteractive == false || locked
+            if (message == null && locked) {
+                if (controller.state.value.permission != PermissionState.READY) {
+                    waitUntil(UNLOCK_AUTH_WAIT_MS) { controller.state.value.permission == PermissionState.READY }
+                }
+                val current = controller.state.value
+                val unlockResult = ScheduleUnlocker(this@ScheduleExecutionService)
+                    .unlock(current.privilege, current.permission)
+                when (unlockResult) {
+                    UnlockResult.UNLOCKED,
+                    UnlockResult.ALREADY_UNLOCKED -> {
+                        session.append(getString(R.string.schedule_log_unlock_ok))
                     }
-                    val current = controller.state.value
-                    val unlockResult = ScheduleUnlocker(this@ScheduleExecutionService)
-                        .unlock(current.privilege, current.permission)
-                    when (unlockResult) {
-                        UnlockResult.UNLOCKED,
-                        UnlockResult.ALREADY_UNLOCKED -> {
-                            session.append(getString(R.string.schedule_log_unlock_ok))
-                        }
 
-                        else -> {
-                            val reason = unlockFailureReason(unlockResult)
-                            val canRetry = strategy.unlockRetry && !unlockRetry
-                            if (canRetry) {
-                                manager.alarm.scheduleUnlockRetry(strategyId, scheduledTimeMs)
-                                message = getString(R.string.schedule_log_unlock_failed_retry, reason)
-                            } else {
-                                message = getString(R.string.schedule_log_unlock_failed, reason)
-                            }
-                            result = ExecutionResult.SKIPPED_LOCKED
-                            session.append(message)
+                    else -> {
+                        val reason = unlockFailureReason(unlockResult)
+                        val maxRetries = strategy.unlockRetryCount.coerceIn(0, ScheduleRetryLogic.MAX_UNLOCK_RETRY)
+                        if (ScheduleRetryLogic.shouldRetryUnlock(retryCount, maxRetries)) {
+                            val nextRetry = retryCount + 1
+                            manager.alarm.scheduleUnlockRetry(strategyId, scheduledTimeMs, nextRetry)
+                            message = getString(
+                                R.string.schedule_log_unlock_failed_retry, reason, nextRetry, maxRetries,
+                            )
+                        } else {
+                            message = getString(R.string.schedule_log_unlock_failed, reason)
                         }
+                        result = ExecutionResult.SKIPPED_LOCKED
+                        session.append(message)
                     }
                 }
             }
@@ -176,21 +185,47 @@ class ScheduleExecutionService : Service() {
                 }
             }
 
+            if (message == null && strategy.autoScreenSaver && tookOverIdleDevice) {
+                saverEngaged = withContext(Dispatchers.Main.immediate) { screenSaver.show() }
+                session.append(
+                    getString(
+                        if (saverEngaged) R.string.schedule_log_screen_saver_on
+                        else R.string.schedule_log_screen_saver_failed
+                    )
+                )
+            }
+
             if (message == null) {
                 val selected = withContext(Dispatchers.Main.immediate) { controller.selectTask(strategy.task) }
                 if (!selected) {
                     result = ExecutionResult.FAILED_VALIDATION
                     message = getString(R.string.schedule_log_task_select_failed, strategy.task.name)
                     session.append(message)
-                } else if (withContext(Dispatchers.Main.immediate) { controller.start() }) {
-                    result = ExecutionResult.STARTED
-                    message = null
-                    session.append(getString(R.string.schedule_log_starting_task, strategy.task.name))
                 } else {
-                    result = ExecutionResult.FAILED_START
-                    val code = controller.state.value.errorCode
-                    message = getString(R.string.schedule_log_start_failed, code ?: "unknown")
-                    session.append(message)
+                    val started = withContext(Dispatchers.Main.immediate) { controller.start() }
+                    if (started) {
+                        result = ExecutionResult.STARTED
+                        message = null
+                        session.append(getString(R.string.schedule_log_starting_task, strategy.task.name))
+                        if (strategy.autoSleepAfterTask || saverEngaged) {
+                            withContext(Dispatchers.Main.immediate) {
+                                inFlight++
+                                scope.launch {
+                                    try {
+                                        watchTaskEnd(strategy, saverEngaged)
+                                    } finally {
+                                        inFlight--
+                                        stopIfIdle()
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        result = ExecutionResult.FAILED_START
+                        val code = controller.state.value.errorCode
+                        message = getString(R.string.schedule_log_start_failed, code ?: "unknown")
+                        session.append(message)
+                    }
                 }
             }
         } catch (e: CancellationException) {
@@ -200,11 +235,37 @@ class ScheduleExecutionService : Service() {
             message = getString(R.string.schedule_log_exception, e.message ?: e.javaClass.simpleName)
             session.append(message)
         } finally {
+            if (saverEngaged && result != ExecutionResult.STARTED) {
+                runCatching { withContext(Dispatchers.Main.immediate) { screenSaver.hide() } }
+            }
             session.end(result, message)
             manager.recordExecution(strategyId, result, message)
             if (result != ExecutionResult.STARTED && result != ExecutionResult.CANCELLED) {
                 notifyResult(strategy.name, message)
             }
+        }
+    }
+
+    /** 启动成功后等待任务进入终态，再关闭屏保并按需自动熄屏。 */
+    private suspend fun watchTaskEnd(strategy: ScheduleStrategy, saverEngaged: Boolean) {
+        try {
+            runCatching { notifications.notify(NOTIFICATION_ID, buildRunningNotification()) }
+            val ended = withTimeoutOrNull(TASK_END_TIMEOUT_MS) {
+                controller.state.first { it.phase in TASK_END_PHASES && !it.busy }
+            } != null
+            if (!ended) return
+            val finalState = controller.state.value
+            // 新任务已开始时不收尾，避免关掉新任务的屏保或把正在使用的屏幕熄掉。
+            if (finalState.busy) return
+            if (saverEngaged) screenSaver.hide()
+            if (strategy.autoSleepAfterTask) {
+                withContext(Dispatchers.IO) {
+                    ScheduleUnlocker(this@ScheduleExecutionService)
+                        .lockScreen(finalState.privilege, finalState.permission)
+                }
+            }
+        } finally {
+            runCatching { screenSaver.hide() }
         }
     }
 
@@ -267,6 +328,16 @@ class ScheduleExecutionService : Service() {
             .setOnlyAlertOnce(true)
             .build()
 
+    private fun buildRunningNotification(): Notification =
+        Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_task)
+            .setContentTitle(tr(R.string.notification_schedule_title))
+            .setContentText(tr(R.string.notification_schedule_task_running))
+            .setContentIntent(mainActivityPendingIntent(this))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+
     private fun notifyResult(strategyName: String, message: String?) {
         if (message.isNullOrBlank()) return
         val notification = Notification.Builder(this, RESULT_CHANNEL)
@@ -280,6 +351,7 @@ class ScheduleExecutionService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { screenSaver.hide() }
         wakeLocks.forEach(ScheduleWakeLock::release)
         wakeLocks.clear()
         scope.cancel()
@@ -297,5 +369,9 @@ class ScheduleExecutionService : Service() {
         private const val AUTH_WAIT_TIMEOUT_MS = 30_000L
         private const val UNLOCK_AUTH_WAIT_MS = 10_000L
         private const val POLL_INTERVAL_MS = 500L
+        private const val TASK_END_TIMEOUT_MS = 6 * 60 * 60 * 1000L
+        private val TASK_END_PHASES = setOf(
+            TaskPhase.SUCCEEDED, TaskPhase.STOPPED, TaskPhase.FAILED, TaskPhase.IDLE,
+        )
     }
 }

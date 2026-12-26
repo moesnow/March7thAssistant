@@ -22,7 +22,10 @@ class ScheduleReceiver : BroadcastReceiver() {
             action = ScheduleAlarmManager.ACTION_SCHEDULE_TRIGGER
             putExtra(ScheduleAlarmManager.EXTRA_STRATEGY_ID, strategyId)
             putExtra(ScheduleAlarmManager.EXTRA_SCHEDULED_TIME, scheduledTime)
-            putExtra(ScheduleAlarmManager.EXTRA_UNLOCK_RETRY, intent.getBooleanExtra(ScheduleAlarmManager.EXTRA_UNLOCK_RETRY, false))
+            putExtra(
+                ScheduleAlarmManager.EXTRA_UNLOCK_RETRY_COUNT,
+                intent.getIntExtra(ScheduleAlarmManager.EXTRA_UNLOCK_RETRY_COUNT, 0),
+            )
         }
 
         // onStartCommand 与 onReceive 同在主线程，返回前 Service 拿不到自己的锁，

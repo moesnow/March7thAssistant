@@ -79,11 +79,13 @@ import top.m7a.schedule.GestureRecordResult
 import top.m7a.schedule.GestureRecorder
 import top.m7a.schedule.OemPowerHint
 import top.m7a.schedule.OemPowerHints
+import top.m7a.schedule.OverlaySettings
 import top.m7a.schedule.ScheduleHealthIssue
 import top.m7a.schedule.ScheduleHealthLogic
 import top.m7a.schedule.ScheduleHealthSnapshot
 import top.m7a.schedule.ScheduleKeeper
 import top.m7a.schedule.ScheduleManager
+import top.m7a.schedule.ScheduleRetryLogic
 import top.m7a.schedule.ScheduleStrategy
 import top.m7a.schedule.ScheduleTriggerLogger
 import top.m7a.schedule.ScheduleType
@@ -149,6 +151,9 @@ private fun scheduleHealthIssueText(issue: ScheduleHealthIssue): Pair<String, St
     ScheduleHealthIssue.NOTIFICATION ->
         tr(R.string.schedule_health_notification) to tr(R.string.schedule_health_notification_desc)
 
+    ScheduleHealthIssue.OVERLAY ->
+        tr(R.string.schedule_health_overlay) to tr(R.string.schedule_health_overlay_desc)
+
     ScheduleHealthIssue.KEEP_ALIVE ->
         tr(R.string.schedule_health_keepalive) to tr(R.string.schedule_health_keepalive_desc)
 }
@@ -163,6 +168,9 @@ private fun schedulePermissionActionText(issue: ScheduleHealthIssue): Pair<Strin
 
     ScheduleHealthIssue.NOTIFICATION ->
         tr(R.string.schedule_permission_tip_notification) to tr(R.string.schedule_health_notification_desc)
+
+    ScheduleHealthIssue.OVERLAY ->
+        tr(R.string.schedule_permission_tip_overlay) to tr(R.string.schedule_permission_overlay_desc)
 
     ScheduleHealthIssue.BACKEND,
     ScheduleHealthIssue.KEEP_ALIVE -> scheduleHealthIssueText(issue)
@@ -260,6 +268,7 @@ internal fun ScheduleListScreen(
     }
 
     val exactAlarmAllowed = remember(tick) { manager.canScheduleExact() }
+    val overlayAllowed = remember(tick) { OverlaySettings.isAllowed(context) }
     val backendReady = if (state.config.runMode == RunMode.WEBVIEW_CLOUD) {
         state.webLogin == WebLoginState.LOGGED_IN || device.webLoginRemembered
     } else {
@@ -273,6 +282,8 @@ internal fun ScheduleListScreen(
             exactAlarmAllowed = exactAlarmAllowed,
             keepAliveGranted = keepAlive,
             keepAliveNeeded = ScheduleHealthLogic.keepAliveNeeded(strategies),
+            overlayAllowed = overlayAllowed,
+            overlayNeeded = ScheduleHealthLogic.overlayNeeded(strategies),
         )
     )
     val unlockSettings = remember(tick) { ScheduleUnlockSettings(context).get() }
@@ -290,6 +301,7 @@ internal fun ScheduleListScreen(
             ScheduleHealthIssue.BATTERY -> actions.requestIgnoreBatteryOptimization()
             ScheduleHealthIssue.EXACT_ALARM -> actions.openExactAlarmSettings()
             ScheduleHealthIssue.NOTIFICATION -> actions.requestNotificationPermission()
+            ScheduleHealthIssue.OVERLAY -> actions.openOverlaySettings()
             ScheduleHealthIssue.KEEP_ALIVE -> {
                 ScheduleKeeper.sync(context)
                 tick++
@@ -499,7 +511,9 @@ internal fun ScheduleEditScreen(
         mutableStateOf((existing?.task ?: TaskId.ROUTINE).takeIf { it in supportedTasks }?.name ?: TaskId.ROUTINE.name)
     }
     var forceStart by rememberSaveable { mutableStateOf(existing?.forceStart ?: false) }
-    var unlockRetry by rememberSaveable { mutableStateOf(existing?.unlockRetry ?: false) }
+    var unlockRetryCount by rememberSaveable { mutableStateOf(existing?.unlockRetryCount ?: 0) }
+    var autoScreenSaver by rememberSaveable { mutableStateOf(existing?.autoScreenSaver ?: false) }
+    var autoSleepAfterTask by rememberSaveable { mutableStateOf(existing?.autoSleepAfterTask ?: false) }
     var error by remember { mutableStateOf<String?>(null) }
     var errorLevel by remember { mutableStateOf(NoticeLevel.WARNING) }
 
@@ -524,6 +538,8 @@ internal fun ScheduleEditScreen(
                 exactAlarmAllowed = manager.canScheduleExact(),
                 keepAliveGranted = true,
                 keepAliveNeeded = true,
+                overlayAllowed = OverlaySettings.isAllowed(context),
+                overlayNeeded = autoScreenSaver,
             )
         )
     }
@@ -570,7 +586,9 @@ internal fun ScheduleEditScreen(
             intervalMinutes = if (scheduleType == ScheduleType.INTERVAL) intervalMinutes else null,
             task = selectedTask,
             forceStart = forceStart,
-            unlockRetry = unlockRetry,
+            unlockRetryCount = unlockRetryCount.coerceIn(0, ScheduleRetryLogic.MAX_UNLOCK_RETRY),
+            autoScreenSaver = autoScreenSaver,
+            autoSleepAfterTask = autoSleepAfterTask,
         )
         runCatching {
             if (existing == null) manager.add(strategy) else manager.update(strategy)
@@ -777,11 +795,51 @@ internal fun ScheduleEditScreen(
                 summary = tr(R.string.schedule_force_start_tip),
             )
             RowDivider()
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr(R.string.schedule_unlock_retry), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        tr(R.string.schedule_unlock_retry_summary),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                IconButton(
+                    onClick = { unlockRetryCount = (unlockRetryCount - 1).coerceAtLeast(0) },
+                    enabled = unlockRetryCount > 0,
+                ) {
+                    Icon(M7Icons.Remove, tr(R.string.schedule_unlock_retry), Modifier.size(20.dp))
+                }
+                Text(
+                    tr(R.string.schedule_unlock_retry_count_value, unlockRetryCount),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                IconButton(
+                    onClick = {
+                        unlockRetryCount = (unlockRetryCount + 1).coerceAtMost(ScheduleRetryLogic.MAX_UNLOCK_RETRY)
+                    },
+                    enabled = unlockRetryCount < ScheduleRetryLogic.MAX_UNLOCK_RETRY,
+                ) {
+                    Icon(M7Icons.Add, tr(R.string.schedule_unlock_retry), Modifier.size(20.dp))
+                }
+            }
+            RowDivider()
             SwitchRow(
-                tr(R.string.schedule_unlock_retry),
-                unlockRetry,
-                { unlockRetry = it },
-                summary = tr(R.string.schedule_unlock_retry_summary),
+                tr(R.string.schedule_auto_screen_saver),
+                autoScreenSaver,
+                { autoScreenSaver = it },
+                summary = tr(R.string.schedule_auto_screen_saver_summary),
+            )
+            RowDivider()
+            SwitchRow(
+                tr(R.string.schedule_auto_sleep_after_task),
+                autoSleepAfterTask,
+                { autoSleepAfterTask = it },
+                summary = tr(R.string.schedule_auto_sleep_after_task_summary),
             )
         }
     }
@@ -853,6 +911,7 @@ internal fun ScheduleEditScreen(
                     ScheduleHealthIssue.BATTERY -> actions.requestIgnoreBatteryOptimization()
                     ScheduleHealthIssue.EXACT_ALARM -> actions.openExactAlarmSettings()
                     ScheduleHealthIssue.NOTIFICATION -> actions.requestNotificationPermission()
+                    ScheduleHealthIssue.OVERLAY -> actions.openOverlaySettings()
                     ScheduleHealthIssue.BACKEND,
                     ScheduleHealthIssue.KEEP_ALIVE -> Unit
                 }

@@ -21,12 +21,13 @@ class ScheduleAlarmManager(private val context: Context) {
         return register(strategy.id, scheduledTimeMs, scheduledTimeMs)
     }
 
-    /** 解锁锁屏失败后，5 分钟后再试一次；与下一次常规触发分开，不覆盖常规闹钟。 */
-    fun scheduleUnlockRetry(strategyId: String, scheduledTimeMs: Long): Boolean = register(
+    /** 解锁锁屏失败后，5 分钟后再试一次；[retryCount] 为第几次重试（1 起）。与常规触发分开，不覆盖常规闹钟。 */
+    fun scheduleUnlockRetry(strategyId: String, scheduledTimeMs: Long, retryCount: Int): Boolean = register(
         strategyId,
         scheduledTimeMs,
         System.currentTimeMillis() + UNLOCK_RETRY_DELAY_MS,
         kind = KIND_UNLOCK_RETRY,
+        retryCount = retryCount,
     )
 
     private fun register(
@@ -34,13 +35,14 @@ class ScheduleAlarmManager(private val context: Context) {
         scheduledTimeMs: Long,
         triggerMs: Long,
         kind: Int = KIND_REGULAR,
+        retryCount: Int = 0,
     ): Boolean {
         if (!canScheduleExact()) return false
         return try {
             // setAlarmClock 强制脱 Doze 准时投递，代价是状态栏常驻闹钟图标。
             alarmManager.setAlarmClock(
                 AlarmManager.AlarmClockInfo(triggerMs, showIntent),
-                buildPendingIntent(strategyId, scheduledTimeMs, kind),
+                buildPendingIntent(strategyId, scheduledTimeMs, kind, retryCount),
             )
             true
         } catch (_: SecurityException) {
@@ -118,12 +120,13 @@ class ScheduleAlarmManager(private val context: Context) {
         strategyId: String,
         scheduledTimeMs: Long,
         kind: Int = KIND_REGULAR,
+        retryCount: Int = 0,
     ): PendingIntent {
         val intent = Intent(context, ScheduleReceiver::class.java).apply {
             action = ACTION_SCHEDULE_TRIGGER
             putExtra(EXTRA_STRATEGY_ID, strategyId)
             putExtra(EXTRA_SCHEDULED_TIME, scheduledTimeMs)
-            putExtra(EXTRA_UNLOCK_RETRY, kind == KIND_UNLOCK_RETRY)
+            putExtra(EXTRA_UNLOCK_RETRY_COUNT, if (kind == KIND_UNLOCK_RETRY) retryCount else 0)
         }
         return PendingIntent.getBroadcast(
             context,
@@ -142,7 +145,7 @@ class ScheduleAlarmManager(private val context: Context) {
         const val ACTION_SCHEDULE_TRIGGER = "top.m7a.action.SCHEDULE_TRIGGER"
         const val EXTRA_STRATEGY_ID = "strategy_id"
         const val EXTRA_SCHEDULED_TIME = "scheduled_time"
-        const val EXTRA_UNLOCK_RETRY = "unlock_retry"
+        const val EXTRA_UNLOCK_RETRY_COUNT = "unlock_retry_count"
 
         private const val KIND_REGULAR = 0
         private const val KIND_UNLOCK_RETRY = 1

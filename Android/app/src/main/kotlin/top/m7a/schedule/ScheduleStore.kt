@@ -96,7 +96,9 @@ class ScheduleStore private constructor(context: Context) {
             strategy.intervalMinutes?.let { put("intervalMinutes", it) }
             put("task", strategy.task.name)
             put("forceStart", strategy.forceStart)
-            put("unlockRetry", strategy.unlockRetry)
+            put("unlockRetryCount", strategy.unlockRetryCount)
+            put("autoScreenSaver", strategy.autoScreenSaver)
+            put("autoSleepAfterTask", strategy.autoSleepAfterTask)
             put("createdAt", strategy.createdAt)
             strategy.lastExecutedAt?.let { put("lastExecutedAt", it) }
             strategy.lastResult?.let { put("lastResult", it.name) }
@@ -123,7 +125,12 @@ class ScheduleStore private constructor(context: Context) {
                 intervalMinutes = (map["intervalMinutes"] as? Number)?.toInt()?.takeIf { it > 0 },
                 task = enumOrNull<TaskId>(map["task"] as? String) ?: TaskId.ROUTINE,
                 forceStart = (map["forceStart"] as? Boolean) ?: false,
-                unlockRetry = (map["unlockRetry"] as? Boolean) ?: false,
+                unlockRetryCount = (
+                    (map["unlockRetryCount"] as? Number)?.toInt()
+                        ?: if ((map["unlockRetry"] as? Boolean) == true) 1 else 0
+                    ).coerceIn(0, ScheduleRetryLogic.MAX_UNLOCK_RETRY),
+                autoScreenSaver = (map["autoScreenSaver"] as? Boolean) ?: false,
+                autoSleepAfterTask = (map["autoSleepAfterTask"] as? Boolean) ?: false,
                 createdAt = (map["createdAt"] as? Number)?.toLong() ?: System.currentTimeMillis(),
                 lastExecutedAt = (map["lastExecutedAt"] as? Number)?.toLong()?.takeIf { it > 0 },
                 lastResult = enumOrNull<ExecutionResult>(map["lastResult"] as? String),

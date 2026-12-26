@@ -39,8 +39,12 @@ data class ScheduleStrategy(
     val task: TaskId = TaskId.ROUTINE,
     /** 有任务在跑时强制停再启 */
     val forceStart: Boolean = false,
-    /** 解锁锁屏失败后，5 分钟再试一次 */
-    val unlockRetry: Boolean = false,
+    /** 解锁锁屏失败后，每隔 5 分钟重试一次的最大次数（0-10） */
+    val unlockRetryCount: Int = 0,
+    /** 任务执行期间显示低亮度屏保（需要悬浮窗权限） */
+    val autoScreenSaver: Boolean = false,
+    /** 任务结束后自动熄屏 */
+    val autoSleepAfterTask: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val lastExecutedAt: Long? = null,
     val lastResult: ExecutionResult? = null,
@@ -61,6 +65,9 @@ enum class ScheduleHealthIssue {
     /** 通知权限未授予：定时执行与失败提醒的通知不可见 */
     NOTIFICATION,
 
+    /** 已启用的策略开启屏保，但未授予悬浮窗权限 */
+    OVERLAY,
+
     /** 定时任务使用前台服务保活，但保活服务未运行 */
     KEEP_ALIVE,
 }
@@ -73,11 +80,18 @@ data class ScheduleHealthSnapshot(
     val keepAliveGranted: Boolean,
     /** 是否存在启用的定时策略 */
     val keepAliveNeeded: Boolean,
+    /** 是否已授予悬浮窗权限 */
+    val overlayAllowed: Boolean = true,
+    /** 是否有启用的策略开启运行期间屏保 */
+    val overlayNeeded: Boolean = false,
 )
 
 object ScheduleHealthLogic {
 
     fun keepAliveNeeded(strategies: List<ScheduleStrategy>): Boolean = strategies.any { it.enabled }
+
+    fun overlayNeeded(strategies: List<ScheduleStrategy>): Boolean =
+        strategies.any { it.enabled && it.autoScreenSaver }
 
     /** 推导未通过项；空列表 = 全部通过（健康卡应隐藏、向导无需弹出） */
     fun failingIssues(snapshot: ScheduleHealthSnapshot): List<ScheduleHealthIssue> = buildList {
@@ -85,6 +99,7 @@ object ScheduleHealthLogic {
         if (!snapshot.batteryWhitelist) add(ScheduleHealthIssue.BATTERY)
         if (!snapshot.exactAlarmAllowed) add(ScheduleHealthIssue.EXACT_ALARM)
         if (!snapshot.notification) add(ScheduleHealthIssue.NOTIFICATION)
+        if (snapshot.overlayNeeded && !snapshot.overlayAllowed) add(ScheduleHealthIssue.OVERLAY)
         if (snapshot.keepAliveNeeded && !snapshot.keepAliveGranted) add(ScheduleHealthIssue.KEEP_ALIVE)
     }
 
@@ -93,6 +108,14 @@ object ScheduleHealthLogic {
         failingIssues(snapshot).filterNot {
             it == ScheduleHealthIssue.BACKEND || it == ScheduleHealthIssue.KEEP_ALIVE
         }
+}
+
+object ScheduleRetryLogic {
+    const val MAX_UNLOCK_RETRY = 10
+
+    /** 当前已重试 [completedRetries] 次后，是否还应再排一次解锁重试。 */
+    fun shouldRetryUnlock(completedRetries: Int, maxRetries: Int): Boolean =
+        completedRetries < maxRetries.coerceIn(0, MAX_UNLOCK_RETRY)
 }
 
 sealed class TriggerLogEntry {
