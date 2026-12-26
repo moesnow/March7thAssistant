@@ -1,7 +1,7 @@
 import logging
 import ssl
 import sys
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -245,3 +245,66 @@ def test_enable_degrades_when_detection_raises(monkeypatch):
 
     monkeypatch.setattr(tls_compat, "detect_watt_acceleration", boom)
     assert tls_compat.enable_system_trust_if_needed() is False
+
+
+class _FakeTruststoreContext:
+    pass
+
+
+def _fail_injection_with_truststore(monkeypatch, inject):
+    fake = SimpleNamespace(inject_into_ssl=inject)
+    monkeypatch.setattr(tls_compat, "detect_watt_acceleration", lambda: True)
+    monkeypatch.setitem(sys.modules, "truststore", fake)
+
+
+def test_enable_restores_ssl_when_injection_fails_before_urllib3_import(monkeypatch, caplog):
+    monkeypatch.delitem(sys.modules, "urllib3.util.ssl_", raising=False)
+    original = ssl.SSLContext
+
+    def inject():
+        monkeypatch.setattr(ssl, "SSLContext", _FakeTruststoreContext)
+        raise RuntimeError("urllib3 import failed")
+
+    _fail_injection_with_truststore(monkeypatch, inject)
+    caplog.set_level(logging.WARNING, logger="module.tls_compat")
+    assert tls_compat.enable_system_trust_if_needed() is False
+    assert ssl.SSLContext is original
+    assert "urllib3.util.ssl_" not in sys.modules
+    assert any("系统根证书" in record.getMessage() for record in caplog.records)
+
+
+def test_enable_restores_newly_loaded_urllib3_context_when_injection_fails(monkeypatch):
+    monkeypatch.delitem(sys.modules, "urllib3.util.ssl_", raising=False)
+    original = ssl.SSLContext
+    loaded = {}
+
+    def inject():
+        monkeypatch.setattr(ssl, "SSLContext", _FakeTruststoreContext)
+        module = ModuleType("urllib3.util.ssl_")
+        module.SSLContext = _FakeTruststoreContext
+        monkeypatch.setitem(sys.modules, "urllib3.util.ssl_", module)
+        loaded["module"] = module
+        raise RuntimeError("requests import failed")
+
+    _fail_injection_with_truststore(monkeypatch, inject)
+    assert tls_compat.enable_system_trust_if_needed() is False
+    assert ssl.SSLContext is original
+    assert loaded["module"].SSLContext is original
+
+
+def test_enable_restores_preloaded_urllib3_context_when_injection_fails(monkeypatch):
+    preloaded_context = type("PreloadedSSLContext", (), {})
+    module = ModuleType("urllib3.util.ssl_")
+    module.SSLContext = preloaded_context
+    monkeypatch.setitem(sys.modules, "urllib3.util.ssl_", module)
+    original = ssl.SSLContext
+
+    def inject():
+        monkeypatch.setattr(ssl, "SSLContext", _FakeTruststoreContext)
+        monkeypatch.setattr(module, "SSLContext", _FakeTruststoreContext)
+        raise RuntimeError("requests import failed")
+
+    _fail_injection_with_truststore(monkeypatch, inject)
+    assert tls_compat.enable_system_trust_if_needed() is False
+    assert ssl.SSLContext is original
+    assert module.SSLContext is preloaded_context

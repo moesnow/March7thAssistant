@@ -132,9 +132,18 @@ def enable_system_trust_if_needed() -> bool:
         logger.warning("加载 truststore 失败，无法使用系统根证书", exc_info=True)
         return False
 
+    original_ssl_context = ssl.SSLContext
+    original_urllib3_context = getattr(
+        sys.modules.get("urllib3.util.ssl_"), "SSLContext", original_ssl_context
+    )
     try:
         truststore.inject_into_ssl()
     except Exception:
+        # 失败前 truststore 可能已写过全局 ssl 引用，直接用 sys.modules 恢复，不重新导入。
+        ssl.SSLContext = original_ssl_context
+        loaded_urllib3_ssl = sys.modules.get("urllib3.util.ssl_")
+        if loaded_urllib3_ssl is not None:
+            loaded_urllib3_ssl.SSLContext = original_urllib3_context
         logger.warning("注入系统根证书失败，继续使用默认证书校验", exc_info=True)
         return False
 
