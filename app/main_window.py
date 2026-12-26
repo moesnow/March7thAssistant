@@ -11,6 +11,7 @@ from .components.window_frame import publish_brand_with_theme
 from .components.window_sidebar import COMPACT_WIDTH, EXPANDED_WIDTH, WindowSidebar
 from .common.accent import default_accent_color, set_accent_color
 from .common.christmas import christmas_clock
+from .common.desktop_shortcut import sync_desktop_shortcuts
 
 from qfluentwidgets import NavigationItemPosition, FluentWindow, SplashScreen, Theme, isDarkTheme, setThemeColor, themeColor, qconfig
 from qfluentwidgets import FluentIcon as FIF
@@ -634,6 +635,8 @@ class MainWindow(FluentWindow):
         easter_egg_click = EasterEggClickFilter(self.titleBar.iconLabel)
         easter_egg_click.clicked.connect(self._on_logo_clicked)
         self._window_icon_path = None
+        # macOS 首次访问桌面可能需要系统授权。静默启动、启动任务期间先只更新 Dock。
+        self._defer_finder_alias = sys.platform == 'darwin'
         christmas_clock().changed.connect(self._publish_window_brand)
         self._publish_window_brand()
         # 分离系统窗口标题与应用内标题栏文本
@@ -695,6 +698,8 @@ class MainWindow(FluentWindow):
         if self._window_icon_path != path:
             set_application_icon(self, path, name)
             self._window_icon_path = path
+            if not self._defer_finder_alias:
+                sync_desktop_shortcuts(self._evernight_active, path)
         self._refresh_title_logo()
 
     def _refreshDesktopTwinBadge(self):
@@ -836,6 +841,8 @@ class MainWindow(FluentWindow):
         if active != self._evernight_active:
             self._evernight_active = active
             self._refresh_title_logo()
+            if self.isVisible():
+                self._defer_finder_alias = False
             publish_brand_with_theme(self, self._publish_window_brand)
         self._evey_title_decoration.setActive(active)
         self.settingInterface.themeCard.setEvernightMode(active)
@@ -1277,6 +1284,10 @@ class MainWindow(FluentWindow):
         """主窗口显示时补做静默启动推迟的启动检查（检查更新/公告）与页面预热"""
         super().showEvent(event)
         christmas_clock().refresh()
+        # 带任务启动也可能在 initWindow 中显示窗口。此时托盘尚未创建，等用户重新打开。
+        if self._defer_finder_alias and (not self.startup_task or hasattr(self, 'tray_icon')):
+            self._defer_finder_alias = False
+            sync_desktop_shortcuts(self._evernight_active, self._window_icon_path)
         if self._defer_startup_checks:
             self._defer_startup_checks = False
             self._scheduleStartupChecks()

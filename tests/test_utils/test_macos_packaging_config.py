@@ -110,6 +110,7 @@ def test_build_info_plist_contract():
     assert plist["LSHasLocalizedDisplayName"] is True
     assert plist["LSMinimumSystemVersion"] == "15.0"
     assert plist["NSHighResolutionCapable"] is True
+    assert "existing Desktop aliases" in plist["NSDesktopFolderUsageDescription"]
     assert "LSBackgroundOnly" not in plist
 
 
@@ -137,6 +138,8 @@ def test_stage_bundle_localizations_chinese_only_display_name(tmp_path):
         content = strings_file.read_text(encoding="utf-8")
         assert f'"CFBundleDisplayName" = "{expected_name}";' in content
         assert f'"CFBundleName" = "{expected_name}";' in content
+        if lproj_name.startswith("zh-"):
+            assert '"NSDesktopFolderUsageDescription"' in content and '替身' in content
         if plutil:
             res = subprocess.run(
                 [plutil, "-convert", "json", "-o", "-", str(strings_file)],
@@ -146,6 +149,8 @@ def test_stage_bundle_localizations_chinese_only_display_name(tmp_path):
                 encoding="utf-8",
             )
             parsed = json.loads(res.stdout)
+            if lproj_name.startswith("zh-"):
+                assert '替身' in parsed.pop("NSDesktopFolderUsageDescription")
             assert parsed == {"CFBundleDisplayName": expected_name, "CFBundleName": expected_name}
 
 

@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -75,6 +76,7 @@ import top.m7a.ui.FeedbackFrameSelection
 import top.m7a.ui.FeedbackNotice
 import top.m7a.ui.GitHubUpdateReleases
 import top.m7a.ui.HOME_TASKS
+import top.m7a.ui.LocalChristmas
 import top.m7a.ui.M7ATheme
 import top.m7a.ui.Notice
 import top.m7a.ui.NoticeEvent
@@ -83,6 +85,7 @@ import top.m7a.ui.ThemeMode
 import top.m7a.ui.UpdateCheckController
 import top.m7a.ui.UpdateApkStore
 import top.m7a.ui.apkInstallIntent
+import top.m7a.ui.brandLogoResource
 import top.m7a.ui.demoFrom
 import top.m7a.ui.rememberDemoUpdater
 import top.m7a.ui.rememberedWebLogin
@@ -92,6 +95,13 @@ import top.m7a.ui.unknownApkSourcesIntent
 /** 正式界面的宿主。任务状态和操作都走 TaskController，这里只处理系统权限、文件选择和外部跳转。 */
 internal fun shouldKeepScreenOn(state: TaskState, demoMode: Boolean): Boolean =
     !demoMode && state.busy && !state.panelOff
+
+/** 退到后台时首次动画可能提前结束。直接观察角色，避免最近任务等到界面下一帧才更新。 */
+internal fun Appearance.recentTaskBrand(christmas: Boolean) = snapshotFlow {
+    val night = evernightActive
+    val label = if (night) R.string.evernight_app_name else R.string.app_name
+    label to brandLogoResource(night, christmas)
+}
 
 /** 需要跨应用或对话框显示的系统提示，使用文字标明级别。 */
 internal enum class SystemNotice(val level: NoticeLevel, @param:StringRes val text: Int) {
@@ -189,7 +199,8 @@ class MainActivity : ComponentActivity() {
         demoOplusPrompt = demo?.state?.oplusPermissionMonitoringPrompt == true
         demoDisplayScalePrompt = demo?.state?.displayScalePrompt == true
         reportServerFrom(intent)?.let { reporter.server = it }
-        appearance = ViewModelProvider(this)[AppearanceViewModel::class.java].load(demo != null, demo?.theme)
+        val appearanceModel = ViewModelProvider(this)[AppearanceViewModel::class.java]
+        appearance = appearanceModel.load(demo != null, demo?.theme)
         val actions = actions()
         setContent {
             val dark = when (appearance.mode) {
@@ -242,15 +253,19 @@ class MainActivity : ComponentActivity() {
                     homeTask = homeTask,
                 )
             }
-            val evernight = appearance.evernightActive
-            LaunchedEffect(evernight) {
-                val name = tr(if (evernight) R.string.evernight_app_name else R.string.app_name)
-                title = name
-                val icon = if (evernight) R.drawable.evernight_logo else R.drawable.brand_logo
-                @Suppress("DEPRECATION")
-                setTaskDescription(ActivityManager.TaskDescription(name, BitmapFactory.decodeResource(resources, icon)))
-            }
             M7ATheme(dark, appearance) {
+                val christmas = LocalChristmas.current
+                LaunchedEffect(christmas) {
+                    appearance.recentTaskBrand(christmas).collect { (label, icon) ->
+                        val name = tr(label)
+                        title = name
+                        @Suppress("DEPRECATION")
+                        setTaskDescription(ActivityManager.TaskDescription(name, BitmapFactory.decodeResource(resources, icon)))
+                    }
+                }
+                LaunchedEffect(christmas) {
+                    if (demo == null) appearanceModel.refreshLauncher()
+                }
                 Box(Modifier.fillMaxSize()) {
                     if (demo != null) {
                         val preview = rememberDemoUpdater(intent, updatePreferences)
@@ -704,8 +719,12 @@ internal class AppearanceViewModel(private val app: Application) : AndroidViewMo
                         val previous = prefs.getString("theme", null)
                         val wasUnlocked = prefs.getBoolean("evernight_unlocked", false)
                         val ok = prefs.edit().putString("theme", theme.name).putBoolean("evernight_unlocked", unlocked).commit()
-                        // commit 失败时 SharedPreferences 也会改内存值，须一起还原。
-                        if (!ok) prefs.edit().putString("theme", previous).putBoolean("evernight_unlocked", wasUnlocked).apply()
+                        if (ok) {
+                            syncLauncherIcon(app, theme)
+                        } else {
+                            // commit 失败时 SharedPreferences 也会改内存值，须一起还原。
+                            prefs.edit().putString("theme", previous).putBoolean("evernight_unlocked", wasUnlocked).apply()
+                        }
                         ok
                     }
                     done(saved)
@@ -714,6 +733,12 @@ internal class AppearanceViewModel(private val app: Application) : AndroidViewMo
         },
         saveShortcutUsed = { if (!preview) prefs.edit().putBoolean("evernight_shortcut_used", true).apply() },
     ).also { appearance = it }
+
+    // 启动或跨越节日边界时，等待主题保存完成，按最终选择同步，避免受解锁动画影响。
+    suspend fun refreshLauncher() = writes.withLock {
+        val theme = checkNotNull(appearance).mode
+        withContext(Dispatchers.IO) { syncLauncherIcon(app, theme) }
+    }
 }
 
 internal class AndroidUpdateViewModel(application: Application) : AndroidViewModel(application) {

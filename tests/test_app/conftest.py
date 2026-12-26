@@ -30,6 +30,12 @@ def _use_compiled_locales(compiled_locales):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_desktop_shortcuts(monkeypatch):
+    """整窗测试不访问真实桌面，快捷方式测试会单独指定临时目录。"""
+    monkeypatch.setattr('app.common.desktop_shortcut._desktop_directory', lambda: '')
+
+
+@pytest.fixture(autouse=True)
 def christmas_day(monkeypatch):
     """常规界面断言固定用普通日。跨日测试用 christmas_day(24) 手动推进同一计时器。"""
     from datetime import datetime

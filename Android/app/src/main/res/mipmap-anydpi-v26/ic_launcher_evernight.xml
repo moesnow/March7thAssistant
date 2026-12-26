@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/launcher_evernight_background" />
+    <foreground>
+        <!-- 复用无外圈留白的头像，缩到与三月七图标相近的 72 dp。 -->
+        <inset
+            android:drawable="@drawable/evernight_logo"
+            android:inset="15%" />
+    </foreground>
+</adaptive-icon>

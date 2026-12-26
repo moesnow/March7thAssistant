@@ -83,6 +83,7 @@ def test_standalone_theme_card_saves_and_applies_regular_themes(qtbot, monkeypat
         setTheme(previous)
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize('window', [
     {'test_tray': True, 'ui_theme': 'light'},
     {'test_tray': True, 'ui_theme': 'evernight', 'evernight_unlocked': True},
@@ -102,7 +103,7 @@ def test_christmas_icons_roll_over_while_hidden(window, christmas_day):
     for day in (23, 24, 25, 26, 27, 28):
         christmas_day(day)
         holiday = 24 <= day <= 27
-        expected_path = path if holiday and sys.platform == 'win32' else original
+        expected_path = path if holiday else original
         expected = QIcon(str(expected_path)).pixmap(32, 32).toImage()
         for icon in window.windowIcon(), QApplication.windowIcon(), tray.icon():
             assert icon.pixmap(32, 32).toImage() == expected
@@ -121,7 +122,6 @@ def test_christmas_icons_roll_over_while_hidden(window, christmas_day):
         assert icons[True] != icons[False]
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Windows 运行图标')
 def test_christmas_icon_falls_back_for_missing_and_broken_ico(qtbot, christmas_day, tmp_path, monkeypatch):
     from app.common import window_icon
 

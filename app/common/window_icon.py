@@ -205,8 +205,8 @@ def in_app_icon_path(evernight=False):
 
 
 def runtime_icon_path(evernight=False):
-    """仅 Windows 的运行窗口和托盘跟随应用内头像，保留其他平台的原生图标。"""
-    return in_app_icon_path(evernight) if sys.platform == 'win32' else application_icon_path(evernight)
+    """窗口、托盘、Dock 和桌面快捷方式共用当前角色的完整头像。"""
+    return in_app_icon_path(evernight)
 
 
 def set_application_icon(window, icon_path, display_name):
