@@ -109,7 +109,10 @@ class Quest(RewardTemplate):
 
         if not tasks.daily_tasks:
             raise DailyTrainingError("未识别到实训任务卡片的进度")
-        return activity, TrainingCards(tasks.daily_tasks, sum(tasks.claimable.values())), claimed
+        cards = TrainingCards(tasks.daily_tasks, sum(tasks.claimable.values()))
+        if len(tasks.power_progress) == 1:
+            cards.power_used = next(iter(tasks.power_progress))
+        return activity, cards, claimed
 
     @staticmethod
     def settle(*, complete=False, actions=(), on_summary=None):

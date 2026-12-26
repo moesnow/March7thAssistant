@@ -44,15 +44,22 @@ def build(host):
     host.useReservedTrailblazePowerEnableCard = SwitchSettingCard1(
         UiIcon.BATTERY_CHARGE,
         tr("使用后备开拓力"),
-        tr("每个副本项最多补充一次，数量以游戏弹窗为准"),
+        tr("默认每个副本取一次最大值。仅为每日实训补充时，按下一场的缺口取用"),
         "use_reserved_trailblaze_power",
         parent=host.card_parent,
     )
     host.useFuelEnableCard = SwitchSettingCard1(
         UiIcon.DROP,
         tr("使用燃料"),
-        tr("同时启用后备开拓力时，后备库存用完才使用燃料"),
+        tr("默认先用完已启用的后备。仅为每日实训补充时，后备不够一场就改用 1 份燃料"),
         "use_fuel",
+        parent=host.card_parent,
+    )
+    host.dailyRefillOnlyCard = SwitchSettingCard1(
+        UiIcon.BATTERY_CHARGE,
+        tr("仅为每日实训补充开拓力"),
+        tr("仅限 Windows 前台的默认凝滞虚影。开拓力不足 30 点时，按上方设置先取后备，再用燃料"),
+        "daily_refill_only",
         parent=host.card_parent,
     )
     host.preferFuelTicketsCard = SwitchSettingCard1(

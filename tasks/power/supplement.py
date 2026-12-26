@@ -61,19 +61,22 @@ def _check_input():
         raise PowerError("补充开拓力操作超时")
 
 
-def _click(auto, point):
+def _click(auto, point, order=None):
     if point:
         _check_input()
-        auto.click_element_with_pos(point)
+        if order is None:
+            auto.click_element_with_pos(point)
+        else:
+            order.click(auto, point)
 
 
-def _tap(auto, x, y):
-    _click(auto, auto.find_element(_crop((x, y, 0, 0)), "crop"))
+def _tap(auto, x, y, order=None):
+    _click(auto, auto.find_element(_crop((x, y, 0, 0)), "crop"), order)
 
 
-def _prepare_exchange(auto, screen, config, locate_entry, return_screen, desktop):
+def _prepare_exchange(auto, screen, config, locate_entry, return_screen, desktop, *, order=None):
     for _ in range(2):
-        _click(auto, locate_entry())
+        _click(auto, locate_entry(), order)
         if _find_text(auto, "开拓力补充", TITLE, retries=8):
             break
         # 只在新画面确认仍在入口页时补点，避免点到加载中的弹窗。
@@ -88,7 +91,7 @@ def _prepare_exchange(auto, screen, config, locate_entry, return_screen, desktop
         (config.use_reserved_trailblaze_power, "后备开拓力", "取出等量后备开拓力"),
         (config.use_fuel, "燃料", "兑换60开拓力"),
     ):
-        if not enabled:
+        if not enabled or order is not None and source != order.source:
             continue
         # 桌面和触屏都会隐藏已耗尽的资源并将剩余卡片居中，按图标定位当前资源。
         if source == "后备开拓力":
@@ -104,20 +107,30 @@ def _prepare_exchange(auto, screen, config, locate_entry, return_screen, desktop
             card = auto.find_element(f"{directory}/{template}_{state}.png", "image", 0.9,
                                      take_screenshot=False, relative=True)
         if not card:
+            if order is not None:
+                order.check_hidden(auto, directory, template)
             continue
         x = (card[0][0] + card[1][0]) * 640 / auto.screenshot.width
-        _tap(auto, x, 327)
-        if not _find_text(auto, label, DESCRIPTION, retries=6):
+        _tap(auto, x, 327, order=order)
+        if order is None and not _find_text(auto, label, DESCRIPTION, retries=6):
             raise PowerError("未确认开拓力补充方式")
-        stock = read_number(auto, _crop((x - 36, stock_y, 72, stock_height)), _number, "未识别到补充资源库存")
+        stock_crop = _crop((x - 36, stock_y, 72, stock_height))
+        stock = read_number(auto, stock_crop, _number, "未识别到补充资源库存")
+        if order is not None:
+            method_button = order.select(auto, stock_crop, stock)
+            if not method_button:
+                return None
+        else:
+            method_button = _find_text(auto, "确认", CONFIRM, retries=6)
         if stock == 0:
             continue
-        method_button = _find_text(auto, "确认", CONFIRM, retries=6)
         if not method_button:
             raise PowerError("无法确认补充方式")
-        _click(auto, method_button)
+        _click(auto, method_button, order)
         if not _find_text(auto, source, AMOUNT_TITLE, retries=8, include=True):
             raise PowerError("未确认补充数量弹窗")
+        if order is not None:
+            return order.amount_button(auto)
         _tap(auto, *max_buttons[source])
         confirm = _find_text(auto, "确认", CONFIRM, retries=6)
         if not confirm:
@@ -126,7 +139,7 @@ def _prepare_exchange(auto, screen, config, locate_entry, return_screen, desktop
     return None
 
 
-def _return_from_dialog(auto, screen, return_screen, *, exchange_sent, desktop=False):
+def _return_from_dialog(auto, screen, return_screen, *, exchange_sent, desktop=False, order=None):
     remaining_inputs = 4
     detail_closes = 0
     next_click = None
@@ -175,7 +188,7 @@ def _return_from_dialog(auto, screen, return_screen, *, exchange_sent, desktop=F
                     if point and fresh_frame():
                         remaining_inputs -= 1
                         detail_closes += crop_point == DETAIL_CLOSE
-                        _click(auto, point)
+                        _click(auto, point, order)
                         next_click = time.monotonic() + DIALOG_CLICK_COOLDOWN
         deadline = input_deadline.get()
         time.sleep(0.5 if deadline is None else min(0.5, max(0, deadline - time.monotonic())))
@@ -191,7 +204,7 @@ def supplement(auto, screen, config, balance, locate_entry, read_balance, *, ret
     recovered = False
 
     try:
-        if not (config.use_reserved_trailblaze_power or config.use_fuel):
+        if getattr(config, "daily_refill_only", False) is True or not (config.use_reserved_trailblaze_power or config.use_fuel):
             recovered = True
             return balance
         with screenshot_retry_timeout(5):
