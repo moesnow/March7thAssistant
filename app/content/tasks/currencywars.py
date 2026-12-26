@@ -75,6 +75,16 @@ def build(host):
         texts=choice_texts("currencywars_unfinished_match"),
         parent=host.card_parent,
     )
+    host.currencywarsLoopCountCard = SpinBoxSettingCard1(
+        "currencywars_loop_count",
+        UiIcon.REPEAT,
+        tr("循环运行次数"),
+        tr("仅对「循环运行」生效，0 表示不限次数"),
+        default=0,
+        minimum=0,
+        maximum=999,
+        parent=host.card_parent,
+    )
     host.currencywarsFastModeCard = SwitchSettingCard1(
         UiIcon.ROCKET,
         tr('启用速通模式'),

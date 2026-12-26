@@ -167,6 +167,7 @@ SETTINGS = (
     _plan('currencywarsInvestmentPriorityCard', '投资选项优先级', 'currencywars', 'strategy',
         ('currencywars_investment_priority',)),
     _plan('currencywarsUnfinishedMatchCard', '未完成对局', 'currencywars', 'strategy', ('currencywars_unfinished_match',)),
+    _plan('currencywarsLoopCountCard', '循环运行次数', 'currencywars', 'strategy', ('currencywars_loop_count',)),
     _plan('currencywarsFastModeCard', '启用速通模式', 'currencywars', 'advanced', ('currencywars_fast_mode',)),
     _plan('currencywarsTimeLimitCard', '总时限', 'currencywars', 'advanced', ('currencywars_time_limit',)),
 
@@ -186,6 +187,7 @@ SETTINGS = (
         ('divergent_station_priority_enable', 'divergent_station_priority', 'divergent_station_disabled')),
     _plan('weeklyDivergentStableModeCard', '启用低性能兼容模式', 'universe', 'points', ('weekly_divergent_stable_mode',)),
     _plan('divergentAutoSaveCard', '自动记录差分宇宙存档', 'universe', 'points', ('divergent_auto_save_enable',)),
+    _plan('divergentLoopCountCard', '循环运行次数', 'universe', 'points', ('divergent_loop_count',)),
     _plan('universeEnableCard', '启用模拟宇宙/差分宇宙 (Auto_Simulated_Universe)', 'universe', 'external',
         ('universe_enable',)),
     _plan('universeCategoryCard', '类别', 'universe', 'external', ('universe_category',)),

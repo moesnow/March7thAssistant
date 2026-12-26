@@ -15096,3 +15096,15 @@ msgstr "스토리 스킵"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "켜면 이벤트 컷신·대화·기지 일화를 자동으로 건너뜁니다. 기본값은 꺼짐이며 스토리를 다 본 뒤 자동으로 이어서 진행합니다. 이번 스토리가 꽤 재미있어 스킵은 권장하지 않습니다"
+
+#: app/content/tasks/currencywars.py:81 app/content/tasks/universe.py:124
+msgid "循环运行次数"
+msgstr "루프 실행 횟수"
+
+#: app/content/tasks/currencywars.py:82
+msgid "仅对「循环运行」生效，0 表示不限次数"
+msgstr "「루프 실행」에만 적용됩니다. 0이면 제한 없음"
+
+#: app/content/tasks/universe.py:125
+msgid "仅对「差分宇宙循环运行」生效，0 表示不限次数"
+msgstr "「차분 우주 루프 실행」에만 적용됩니다. 0이면 제한 없음"

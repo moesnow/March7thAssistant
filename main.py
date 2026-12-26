@@ -718,31 +718,63 @@ def run_sub_task(action, task_override=None):
         else:
             game.prepare_local_takeover()
 
-    def _run_loop_task_with_telemetry(task_id, task_fn):
+    def _resolve_loop_count(config_key):
+        raw = cfg.get_value(config_key, 0)
+        if isinstance(raw, bool):
+            return 0
+        if isinstance(raw, int):
+            return raw if raw > 0 else 0
+        if isinstance(raw, str):
+            try:
+                count = int(raw.strip())
+            except ValueError:
+                return 0
+            return count if count > 0 else 0
+        return 0
+
+    def _run_loop_task_with_telemetry(task_id, task_fn, max_runs=0):
         from utils.memory_diagnostics import reset_memory_context
-        while True:
+        task_label = AVAILABLE_TASKS.get(task_id, task_id)
+        completed = 0
+        succeeded = 0
+        while max_runs == 0 or completed < max_runs:
             reset_memory_context()
             pause_ctl.checkpoint()
+            if max_runs > 0:
+                log.info(f"{task_label}：第 {completed + 1} / {max_runs} 轮")
             telemetry.track_task_start(task_id)
             task_start_time = time.time()
             try:
-                success = bool(task_fn())
-                telemetry.track_task_complete(task_id, success, time.time() - task_start_time)
+                round_success = bool(task_fn())
+                telemetry.track_task_complete(task_id, round_success, time.time() - task_start_time)
             except Exception:
                 telemetry.track_task_complete(task_id, False, time.time() - task_start_time)
                 raise
+            completed += 1
+            if round_success:
+                succeeded += 1
+        log.info(f"{task_label}已完成设定次数：{completed} / {max_runs} 轮（成功 {succeeded} 轮）")
+        return succeeded > 0
 
     def currencywars(mode=None):
         war = CurrencyWars()
         if mode == "loop":
-            _run_loop_task_with_telemetry("currencywarsloop", lambda: war.start(loop=True))
+            return _run_loop_task_with_telemetry(
+                "currencywarsloop",
+                lambda: war.start(loop=True),
+                max_runs=_resolve_loop_count("currencywars_loop_count"),
+            )
         else:
             return war.start(resume=mode == "temp")
 
     def divergent(mode=None):
         universe = DivergentUniverse()
         if mode == "loop":
-            _run_loop_task_with_telemetry("divergentloop", universe.start)
+            return _run_loop_task_with_telemetry(
+                "divergentloop",
+                universe.start,
+                max_runs=_resolve_loop_count("divergent_loop_count"),
+            )
         elif mode == "temp":
             return universe.start(resume=True)
         else:
@@ -776,7 +808,8 @@ def run_sub_task(action, task_override=None):
         if action != "routine":
             task = observe_step(action, task)
         if action in ("currencywarsloop", "divergentloop"):
-            task()
+            result = task()
+            success = result is not False
         else:
             telemetry.track_task_start(action)
             task_start_time = time.time()

@@ -158,3 +158,42 @@ def test_currency_wars_quick_presets(open_currency):
         assert config.get_value("currencywars_timestamp") == 123
         assert config.get_value("currencywars_investment_priority") == "catalog"
         assert config.get_value("currencywars_unfinished_match") == "resume"
+
+
+@pytest.mark.parametrize(("saved_count", "expected"), [(None, 0), ("bad", 0), (5, 5)])
+def test_currency_wars_loop_count_saves_and_clamps(open_currency, saved_count, expected):
+    contents = "currencywars_strategy: s2_anaxa_high\n"
+    if saved_count is not None:
+        contents += f"currencywars_loop_count: {saved_count}\n"
+    config, page = open_currency(contents)
+    widget = page.host
+
+    card = widget.currencywarsLoopCountCard
+    assert page.views["strategy"].isAncestorOf(card)
+    assert card.spinBox.value() == expected
+    assert (card.spinBox.minimum(), card.spinBox.maximum()) == (0, 999)
+    card.spinBox.setValue(8)
+    assert config.yaml.load(Path(config.config_path).read_text(encoding="utf-8"))["currencywars_loop_count"] == 8
+    card.spinBox.setValue(0)
+    assert config.yaml.load(Path(config.config_path).read_text(encoding="utf-8"))["currencywars_loop_count"] == 0
+
+
+@pytest.mark.parametrize(("saved_count", "expected"), [(None, 0), ("bad", 0), (3, 3)])
+def test_divergent_loop_count_saves_and_clamps(qtbot, page_config, content_window, saved_count, expected):
+    from app.task_interface import TaskInterface
+
+    contents = f"divergent_loop_count: {saved_count}\n" if saved_count is not None else "{}\n"
+    config = page_config(contents)
+    interface = TaskInterface(content_window)
+    qtbot.addWidget(interface)
+    assert interface.showTask("universe")
+    page = interface.pages["universe"]
+    card = page.host.divergentLoopCountCard
+
+    assert page.views["points"].isAncestorOf(card)
+    assert card.spinBox.value() == expected
+    assert (card.spinBox.minimum(), card.spinBox.maximum()) == (0, 999)
+    card.spinBox.setValue(12)
+    assert config.yaml.load(Path(config.config_path).read_text(encoding="utf-8"))["divergent_loop_count"] == 12
+    card.spinBox.setValue(0)
+    assert config.yaml.load(Path(config.config_path).read_text(encoding="utf-8"))["divergent_loop_count"] == 0
