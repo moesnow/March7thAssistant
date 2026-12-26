@@ -145,8 +145,8 @@ def control_backend() -> str:
     backend = get_control_backend(cfg)
     if backend not in {"local", "cloud"} or get_ui_profile(cfg).name != "pc_1080":
         raise ValueError("二相乐园游梦记目前支持本地和云游戏的电脑界面")
-    if backend == "local" and sys.platform != "win32":
-        raise ValueError("本地游戏仅支持 Windows，其他平台请使用云游戏")
+    if backend == "local" and sys.platform not in ("win32", "linux"):
+        raise ValueError("本地游戏仅支持 Windows 和 Linux，其他平台请使用云游戏")
     return backend
 
 

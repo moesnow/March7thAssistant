@@ -43,10 +43,99 @@ def _hoyoplay_path():
         return None
 
 
+def _wine_prefix():
+    """Wine prefix 目录：优先 WINEPREFIX 环境变量，其次默认 ~/.wine。"""
+    prefix = os.environ.get("WINEPREFIX")
+    if prefix:
+        return os.path.abspath(os.path.expanduser(prefix))
+    default = os.path.join(os.path.expanduser("~"), ".wine")
+    return default if os.path.isdir(default) else None
+
+
+def _wine_path(win_path):
+    """把 Windows 路径（C:\\Foo\\Bar.exe）转换为 Wine prefix 内的实际路径。"""
+    prefix = _wine_prefix()
+    text = str(win_path or "").strip().strip('"')
+    if not text:
+        return None
+    if len(text) >= 2 and text[1] == ":" and text[0].isalpha():
+        if not prefix:
+            return None
+        drive = text[0].lower()
+        rest = text[2:].lstrip("\\/")
+        parts = [item for item in rest.replace("/", "\\").split("\\") if item]
+        return os.path.normpath(os.path.join(prefix, f"drive_{drive}", *parts))
+    if os.path.isabs(text):
+        return os.path.normpath(os.path.expanduser(text))
+    return None
+
+
+def _ini_game_path(ini_path):
+    """读取启动器 config.ini 中的 game_install_path 并转换为 prefix 内路径。"""
+    if not (ini_path and os.path.exists(ini_path)):
+        return None
+    try:
+        with open(ini_path, encoding="utf-8", errors="ignore") as stream:
+            for line in stream:
+                if line.startswith("game_install_path="):
+                    return _wine_path(line.split("=", 1)[1].strip())
+    except OSError:
+        return None
+    return None
+
+
+def _wine_game_paths():
+    """在 Wine prefix 内查找 StarRail.exe：启动器配置优先，其次有界扫描各盘符。"""
+    prefix = _wine_prefix()
+    if not prefix:
+        return []
+    candidates = []
+    # 启动器默认安装位置与 Windows 相同：Program Files\Star Rail。
+    configured = _ini_game_path(os.path.join(prefix, "drive_c", "Program Files", "Star Rail", "config.ini"))
+    if configured:
+        candidates.append(configured)
+    # 有界扫描：跳过 windows 等目录，深度不超过 3 层。
+    try:
+        drives = sorted(item for item in os.listdir(prefix) if item.startswith("drive_"))
+    except OSError:
+        drives = []
+    for drive in drives:
+        root = os.path.join(prefix, drive)
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            depth = dirpath[len(root):].count(os.sep)
+            dirnames[:] = [item for item in dirnames
+                           if item.lower() not in ("windows", "lost+found") and not item.startswith(".Trash")]
+            if depth >= 3:
+                # 不再向下展开，但当前层的文件仍参与匹配。
+                dirnames[:] = []
+            for name in filenames:
+                if name.lower() == "starrail.exe":
+                    candidates.append(os.path.join(dirpath, name))
+    seen = set()
+    found = []
+    for candidate in candidates:
+        key = os.path.normcase(os.path.normpath(candidate))
+        if key not in seen and os.path.isfile(candidate):
+            seen.add(key)
+            found.append(candidate)
+    return found
+
+
+def _wine_game_path():
+    paths = _wine_game_paths()
+    return paths[0] if paths else None
+
+
 def detect_game_path(config):
     """启动时沿用旧版判断：ini 中目录存在就保存，不额外探测其它来源。"""
     if not os.path.exists(config.game_path):
-        for detect in (_hoyoplay_path, _default_path, _start_menu_path):
+        if sys.platform == "win32":
+            detectors = (_hoyoplay_path, _default_path, _start_menu_path)
+        else:
+            detectors = (_wine_game_path,)
+        for detect in detectors:
             path = detect()
             if path:
                 config.set_value("game_path", os.path.abspath(path))
@@ -112,6 +201,14 @@ def _epic_paths(records):
 
 
 def search_games(configured) -> list[Found]:
+    if sys.platform == "linux":
+        found = {}
+        for source, path in (("configured", configured), ("wine", _wine_game_path())):
+            if path and os.path.isfile(path):
+                key = path_key(os.path.abspath(path))
+                if key not in found:
+                    found[key] = Found(os.path.abspath(path), source)
+        return list(found.values())
     if sys.platform != "win32":
         return []
     found = {}

@@ -15,8 +15,10 @@ CONFIG_PATH = paths.config_path()
 # - MARCH7TH_BROWSER_HEADLESS_RESTART_ON_NOT_LOGGED_IN -> browser_headless_restart_on_not_logged_in
 # Docker 环境和非 Windows 系统可通过设置这些环境变量来强制配置
 
-# 非 Windows 系统强制启用云游戏（通过设置环境变量实现）
-if sys.platform != 'win32':
+# 非 Windows 系统强制启用云游戏（通过设置环境变量实现）。
+# Linux 例外：本地客户端可经 Wine/Proton 运行，默认使用 local 后端；
+# 需要云游戏时显式设置 control_backend: cloud 或 cloud_game_enable: true。
+if sys.platform not in ('win32', 'linux'):
     os.environ.setdefault("MARCH7TH_CLOUD_GAME_ENABLE", "true")
     
 cfg = Config(VERSION_PATH, EXAMPLE_PATH, CONFIG_PATH)

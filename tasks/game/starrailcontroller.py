@@ -1,9 +1,9 @@
 import time
 from typing import Literal, Optional
 from module.config.config import Config
-from module.game.local import LocalGameController
 import sys
 if sys.platform == 'win32':
+    from module.game.local import LocalGameController
     import pywintypes
     import win32api
     import win32con
@@ -18,6 +18,10 @@ if sys.platform == 'win32':
     from utils.temporary_graphics import (
         begin_temporary_auto_hdr, begin_temporary_resolution, restore_temporary_display,
     )
+else:
+    # Linux（Wine/Proton）：窗口与进程接口由 module.game.linux 提供，
+    # 注册表类设置（分辨率、HDR、战斗开关）暂不支持，下方方法在 Linux 下跳过。
+    from module.game.linux import LinuxGameController as LocalGameController
 from utils.logger.logger import Logger
 from utils.pause import pause_ctl
 
@@ -39,6 +43,9 @@ class StarRailController(LocalGameController):
 
     def change_resolution(self, width: int, height: int):
         """通过注册表修改游戏分辨率"""
+        if sys.platform != 'win32':
+            self.log_debug("Linux 暂不支持通过注册表修改游戏分辨率，跳过")
+            return
         self.game_resolution = None
         self._resolution_registry_path = None
         self._resolution_backed_up = False
@@ -104,6 +111,9 @@ class StarRailController(LocalGameController):
 
     def change_auto_hdr(self, status: Literal["enable", "disable", "unset"] = "unset"):
         """通过注册表修改游戏自动 HDR 设置"""
+        if sys.platform != 'win32':
+            self.log_debug("Linux 暂不支持通过注册表修改游戏自动 HDR，跳过")
+            return
         status_map = {"enable": "启用", "disable": "禁用", "unset": "未设置"}
         self.game_auto_hdr = None
         self._auto_hdr_backed_up = False
@@ -152,6 +162,12 @@ class StarRailController(LocalGameController):
             hwnd = self.get_window_handle()
             if not hwnd:
                 return False
+            if sys.platform != "win32":
+                try:
+                    return self._resize_game_window_linux(width, height, deadline=deadline)
+                except Exception as e:
+                    self.log_warning(f"调整游戏窗口失败：{e}")
+                    return False
             style = win32gui.GetWindowLong(hwnd, win32con.GWL_STYLE)
             if style & (win32con.WS_MINIMIZE | win32con.WS_MAXIMIZE):
                 return False
@@ -181,6 +197,37 @@ class StarRailController(LocalGameController):
         except pywintypes.error as e:
             self.log_warning(f"调整游戏窗口失败：{e}")
             return False
+
+    def _resize_game_window_linux(self, width: int, height: int, *, deadline: Optional[float] = None) -> bool:
+        """Linux 下按窗口管理器的工作区调整客户区尺寸，与 Windows 分支语义一致。"""
+        from module.game import linux
+        hwnd = self.get_window_handle()
+        if linux.is_minimized(hwnd):
+            return False
+        geometry = linux.window_geometry(hwnd)
+        if geometry is None:
+            return False
+        # 使用当前窗口的边框尺寸，避免按屏幕尺寸计算。
+        outer_width = width + (geometry["width"] - geometry["client_width"])
+        outer_height = height + (geometry["height"] - geometry["client_height"])
+        work_left, work_top, work_width, work_height = linux.work_area()
+        if work_width > 0 and work_height > 0:
+            if outer_width > work_width or outer_height > work_height:
+                self.log_warning(f"游戏所在显示器的工作区无法容纳 {width}x{height} 的游戏窗口，请移动到更大的显示器或在游戏内切换全屏")
+                return False
+            x = min(max(geometry["left"], work_left), work_left + work_width - outer_width)
+            y = min(max(geometry["top"], work_top), work_top + work_height - outer_height)
+        else:
+            x = geometry["left"]
+            y = geometry["top"]
+        pause_ctl.check_stop()
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
+        if not linux.resize_window(hwnd, width, height, x=x, y=y):
+            self.log_warning("调整游戏窗口失败")
+            return False
+        self.log_info(f"已请求将游戏窗口调整为 {width}x{height}，正在重新检查")
+        return True
 
     def check_resolution(self, target_width: int, target_height: int, *, auto_resize: bool = False) -> None:
         """
@@ -270,6 +317,9 @@ class StarRailController(LocalGameController):
             self.log_debug(f"桌面分辨率: {screen_width}x{screen_height}")
 
     def change_auto_battle(self, status: bool, *, uid: Optional[str] = None) -> None:
+        if sys.platform != 'win32':
+            self.log_debug("Linux 暂不支持通过注册表修改战斗设置，跳过")
+            return
         try:
             game_path = self.game_path if isinstance(self.game_path, str) and self.game_path else None
             if game_path is not None:

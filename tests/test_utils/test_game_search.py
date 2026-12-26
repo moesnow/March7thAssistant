@@ -71,11 +71,13 @@ def test_manifest_conflict_and_non_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(search, "sys", SimpleNamespace(platform="linux"))
     reader = Mock(side_effect=AssertionError)
     monkeypatch.setattr(search, "installation_records", reader)
+    monkeypatch.setattr(search, "_wine_game_path", lambda: None)
     assert search.search_games(path) == [] and not search.epic_managed(path)
     reader.assert_not_called()
 
 
 def test_legacy_detection_accepts_ini_directory_and_keeps_order(tmp_path, monkeypatch):
+    monkeypatch.setattr(search, "sys", SimpleNamespace(platform="win32"))
     config = SimpleNamespace(game_path=str(tmp_path / "missing"), set_value=Mock())
     detected = tmp_path / "old-install"
     detected.mkdir()
@@ -91,6 +93,49 @@ def test_legacy_detection_accepts_ini_directory_and_keeps_order(tmp_path, monkey
     search.detect_game_path(config)
     search._hoyoplay_path.assert_called_once()
     search._start_menu_path.assert_not_called()
+
+
+def test_wine_detection_prefers_launcher_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(search, "sys", SimpleNamespace(platform="linux"))
+    prefix = tmp_path / ".wine"
+    game_dir = prefix / "drive_d" / "Star Rail"
+    game_dir.mkdir(parents=True)
+    (game_dir / "StarRail.exe").touch()
+    launcher_dir = prefix / "drive_c" / "Program Files" / "Star Rail"
+    launcher_dir.mkdir(parents=True)
+    (launcher_dir / "config.ini").write_text("game_install_path=D:\\Star Rail\\n", encoding="utf-8")
+    monkeypatch.setenv("WINEPREFIX", str(prefix))
+
+    config = SimpleNamespace(game_path=str(tmp_path / "missing"), set_value=Mock())
+    search.detect_game_path(config)
+    config.set_value.assert_called_once_with("game_path", str(game_dir / "StarRail.exe"))
+    assert search.search_games("") == [search.Found(str(game_dir / "StarRail.exe"), "wine")]
+
+
+def test_wine_detection_falls_back_to_bounded_scan(tmp_path, monkeypatch):
+    prefix = tmp_path / "wine"
+    deep = prefix / "drive_c" / "Games" / "Star Rail"
+    deep.mkdir(parents=True)
+    (deep / "StarRail.exe").touch()
+    # 超过扫描深度的目录不再展开，也不误报。
+    far = prefix / "drive_c" / "a" / "b" / "c" / "d"
+    far.mkdir(parents=True)
+    (far / "StarRail.exe").touch()
+    windows = prefix / "drive_c" / "windows"
+    windows.mkdir()
+    (windows / "StarRail.exe").touch()
+    monkeypatch.setenv("WINEPREFIX", str(prefix))
+
+    assert search._wine_game_paths() == [str(deep / "StarRail.exe")]
+    assert search._wine_game_path() == str(deep / "StarRail.exe")
+
+
+def test_wine_detection_without_prefix(tmp_path, monkeypatch):
+    monkeypatch.setenv("WINEPREFIX", str(tmp_path / "absent"))
+    assert search._wine_game_paths() == []
+    monkeypatch.delenv("WINEPREFIX")
+    monkeypatch.setattr(search.os.path, "isdir", lambda path: False)
+    assert search._wine_prefix() is None
 
 
 def test_shortcut_and_registry_adapters(tmp_path, monkeypatch):

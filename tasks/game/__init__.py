@@ -103,6 +103,9 @@ def _local_game_process_running(controller):
     try:
         if controller.is_game_running():
             return True
+        if sys.platform == "linux":
+            from module.game import linux
+            return linux.process_running(controller.process_name)
         return WindowsInputApi().process_running(controller.process_name, session_id=process_session_id())
     except Exception as error:
         log.debug(f"暂未确认本地游戏进程状态：{error}")
@@ -472,6 +475,15 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                         return psutil.Process(pid).exe()
             except Exception:
                 pass
+        if sys.platform == "linux":
+            # Wine 下进程名可能被截断，按命令行/可执行文件路径匹配。
+            from module.game import linux
+            for proc in linux.find_game_processes(name):
+                try:
+                    return proc.exe()
+                except Exception:
+                    continue
+            return None
         from module.game.local import LocalGameController
 
         expected_names = LocalGameController._expected_process_names(name)
@@ -1216,6 +1228,8 @@ def ensure_IME_lang_en():
     from module.automation.input_base import background_enabled
     if background_enabled(cfg):
         return True  # 后台文本使用 Unicode 消息，不改变用户前台窗口的输入法。
+    if sys.platform != "win32":
+        return True  # Linux 下 pyautogui 经 XTEST 直接发送按键，无需切换输入法语言。
     import win32api
     import win32gui
     from win32con import WM_INPUTLANGCHANGEREQUEST

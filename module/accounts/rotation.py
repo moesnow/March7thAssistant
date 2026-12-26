@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import threading
 import time
 
@@ -74,6 +75,9 @@ def join_parent(session):
     """只有父进程正在等的那次子运行可借用父锁。在加载游戏模块之前加入 Job。"""
     parent = os.getenv(PARENT_ENV)
     if not parent:
+        return False
+    if sys.platform != "win32":
+        # Job Object 是 Windows 机制；其他平台子进程独立运行，无需加入。
         return False
     import win32api
     import win32job
