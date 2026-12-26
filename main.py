@@ -323,7 +323,7 @@ configure_worker("workflow" if args.workflow_name else args.task or "main", args
 
 desktop_twin_context = None
 if sys.platform == "win32" and os.environ.get("MARCH7TH_DESKTOP_TWIN"):
-    from utils.desktop_twin import SessionContext
+    from utils.desktop_twin import DesktopTwinError, SessionContext, check_write_access
 
     try:
         desktop_twin_context = SessionContext.from_environment()
@@ -334,6 +334,11 @@ if sys.platform == "win32" and os.environ.get("MARCH7TH_DESKTOP_TWIN"):
     if args.force or args.task == "app_update":
         print("请在主桌面执行程序更新或强制运行", flush=True)
         sys.exit(2)
+    try:
+        check_write_access()
+    except DesktopTwinError as error:
+        print(error, flush=True)
+        sys.exit(1)
 
 # 仅本次运行生效的覆盖项：写入当前进程的环境变量，复用配置模块的环境变量覆盖机制，不改动 config.yaml
 if args.non_interactive:
@@ -576,7 +581,7 @@ def ensure_exclusive_run():
         sys.exit(EXIT_BUSY)
     if result.status == LOCK_UNAVAILABLE:
         if desktop_twin_context:
-            log.error(f"无法取得桌面分身运行锁：{result.error}")
+            log.error(f"桌面分身无法读写运行锁文件，本次未执行：{result.error}")
             sys.exit(EXIT_FAILED)
         # 锁文件读写失败只说明无法判断，不等于有任务在运行：照常执行（与引入运行锁之前一致），结果写入运行记录
         log.warning(f"运行锁不可用（{result.error}），无法确认是否已有其他任务在运行，本次照常执行")
