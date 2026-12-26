@@ -8,7 +8,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QObject, QRec
 from PySide6.QtGui import QIcon, QImage, QPainter, QPlatformSurfaceEvent
 from PySide6.QtWidgets import QApplication
 
-from app.common.christmas import is_christmas
+from app.common.holiday import current_holiday
 from app.common.theme_assets import application_icon_path
 from module.logger import log
 from utils.paths import is_macos_app_bundle, resource_dir
@@ -195,13 +195,12 @@ def _sync_macos_dock_icon(icon_path: str) -> None:
 
 
 def in_app_icon_path(evernight=False):
-    """圣诞头像是含帽子和背景的完整原画。缺图时还原同一角色的日常头像。"""
-    original = application_icon_path(evernight)
-    if is_christmas():
-        path = Path(original).with_name('christmas.ico').as_posix()
-        if not QIcon(path).pixmap(32, 32).isNull():
-            return path
-    return original
+    """节日头像使用完整原画，缺图或损坏时只回退到同一角色的头像。"""
+    if holiday := current_holiday():
+        for path in holiday.candidates('logo', 'evernight' if evernight else 'ordinary'):
+            if not QIcon(path.as_posix()).pixmap(32, 32).isNull():
+                return path.as_posix()
+    return application_icon_path(evernight)
 
 
 def runtime_icon_path(evernight=False):

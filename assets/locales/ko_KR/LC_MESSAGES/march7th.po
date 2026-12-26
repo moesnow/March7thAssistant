@@ -15025,7 +15025,7 @@ msgstr "아스트라 야오"
 msgid "爻光·时若浮光"
 msgstr "효광•세월은 흐르는 빛처럼"
 
-#: app/overview/ornament.py:42
+#: utils/christmas.py:5
 msgid "摇一摇圣诞挂饰"
 msgstr "크리스마스 장식 흔들기"
 

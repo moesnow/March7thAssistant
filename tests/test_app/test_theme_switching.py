@@ -121,16 +121,31 @@ def test_christmas_icons_roll_over_while_hidden(window, christmas_day):
         assert icons[True] != icons[False]
 
 
-@pytest.mark.skipif(sys.platform != 'win32', reason='Windows 运行图标')
-def test_christmas_icon_falls_back_for_missing_and_broken_ico(qtbot, christmas_day, tmp_path, monkeypatch):
+@pytest.mark.parametrize('evernight', [False, True])
+def test_holiday_icon_falls_back_for_missing_and_broken_ico(qtbot, evernight, tmp_path, monkeypatch):
     from app.common import window_icon
+    from utils.holiday import HolidayKey
 
-    christmas_day(24)
-    original = str(tmp_path / 'icon.ico')
-    monkeypatch.setattr(window_icon, 'application_icon_path', lambda _: original)
-    assert window_icon.runtime_icon_path(True) == original
-    (tmp_path / 'christmas.ico').write_bytes(b'broken')
-    assert window_icon.runtime_icon_path(True) == original
+    original = window_icon.application_icon_path(evernight)
+    base = Path(original).with_name('christmas.ico')
+    variant = base.with_name('christmas_example.ico')
+    image = base.read_bytes()
+    monkeypatch.setattr(window_icon, 'current_holiday', lambda: HolidayKey('christmas', 'example'))
+    monkeypatch.chdir(tmp_path)
+    base.parent.mkdir(parents=True)
+
+    def check(expected):
+        assert window_icon.in_app_icon_path(evernight) == expected
+        assert window_icon.runtime_icon_path(evernight) == (expected if sys.platform == 'win32' else original)
+
+    check(original)
+    variant.write_bytes(b'broken')
+    base.write_bytes(b'broken')
+    check(original)
+    base.write_bytes(image)
+    check(base.as_posix())
+    variant.write_bytes(image)
+    check(variant.as_posix())
 
 
 def test_theme_preferences_follow_system_only_in_auto_without_icon_refresh(window, qtbot, monkeypatch):
@@ -290,19 +305,19 @@ def test_hidden_christmas_art_rechecks_on_clock_change_resume_and_show(window, q
     from PySide6.QtWidgets import QApplication
     from shiboken6 import VoidPtr
     import win32con
-    from app.common import christmas
+    from app.common import holiday
 
     window.hide()
     pom = window._evey_settings_decoration
     assert pom.isHidden()
     for message, state, day in ((win32con.WM_TIMECHANGE, 0, 24),
                                 (win32con.WM_POWERBROADCAST, win32con.PBT_APMRESUMEAUTOMATIC, 28)):
-        monkeypatch.setattr(christmas, '_local_now', lambda day=day: datetime(2026, 12, day))
+        monkeypatch.setattr(holiday, '_local_now', lambda day=day: datetime(2026, 12, day))
         msg = MSG(hWnd=int(window.winId()), message=message, wParam=state)
         window.nativeEvent(b'windows_generic_MSG', VoidPtr(addressof(msg)))
         qtbot.waitUntil(lambda: pom.isHidden() == (day == 28))
         assert window.isHidden()
-    monkeypatch.setattr(christmas, '_local_now', lambda: datetime(2026, 12, 25))
+    monkeypatch.setattr(holiday, '_local_now', lambda: datetime(2026, 12, 25))
     window.show()
     QApplication.processEvents()
     assert pom.isVisible()

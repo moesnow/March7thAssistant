@@ -9,7 +9,7 @@ import threading
 from uuid import UUID, uuid4
 from xml.etree import ElementTree as ET
 
-from utils.christmas import notification_logo
+from utils.holiday import notification_logo
 
 
 APP_ID = "March7thAssistant"

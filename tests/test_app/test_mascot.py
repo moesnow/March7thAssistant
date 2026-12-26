@@ -136,6 +136,30 @@ def test_christmas_hats_cover_every_asset_without_changing_label_size(qapp, chri
         assert restored.toImage() == normal[path].toImage()
 
 
+def test_headwear_uses_actual_art_and_caches_each_variant(qapp, monkeypatch):
+    from app.common import mascot
+    from utils.holiday import HolidayKey
+
+    selected = []
+    load = mascot.holiday_image
+
+    def record(key, role, selector):
+        selected.append((key, role, selector))
+        return load(key, role, selector)
+
+    monkeypatch.setattr(mascot, "holiday_image", record)
+    monkeypatch.setattr(mascot, "current_holiday", lambda: active)
+    for variant in ("first", "second"):
+        active = HolidayKey("christmas", variant)
+        for pose, selector in ((Mascot.FULL, "evernight"), (Mascot.DIZZY, "default"),
+                               (Mascot.CLOUD, "default"), (Mascot.VIEWFINDER, "default")):
+            pixmap = load_mascot(pose, 120, evernight=True)
+            assert not pixmap.isNull()
+            assert load_mascot(pose, 120, evernight=True).cacheKey() == pixmap.cacheKey()
+            assert selected == [(active, "headwear", selector)]
+            selected.clear()
+
+
 def test_home_mascot_hat_keeps_feet_and_drag_position(qtbot, christmas_day):
     card = QWidget()
     qtbot.addWidget(card)
@@ -164,7 +188,7 @@ def test_home_mascot_hat_keeps_feet_and_drag_position(qtbot, christmas_day):
 
 @pytest.mark.parametrize("color", [MARCH7TH_PINK, EVERNIGHT_RED])
 def test_non_home_artwork_uses_current_date_on_repaint(qtbot, christmas_day, monkeypatch, color):
-    from app.common import christmas
+    from app.common import holiday
     from app.components.update_banner import UpdateBanner
     from app.help.search import EmptyState
     from app.help.side import SupportCard
@@ -179,7 +203,7 @@ def test_non_home_artwork_uses_current_date_on_repaint(qtbot, christmas_day, mon
             widget.resize(width, height)
             normal = widget.grab().toImage()
             # 休眠唤醒后可能先重绘，随后才收到跨日通知。
-            monkeypatch.setattr(christmas, "_local_now", lambda: datetime(2026, 12, 24))
+            monkeypatch.setattr(holiday, "_local_now", lambda: datetime(2026, 12, 24))
             dressed = widget.grab().toImage()
             assert dressed != normal, type(widget).__name__
             christmas_day(24)

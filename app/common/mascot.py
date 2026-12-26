@@ -8,7 +8,8 @@ from PySide6.QtGui import QPainter, QPixmap, QPixmapCache
 from PySide6.QtWidgets import QLabel
 
 from app.common.accent import is_evernight
-from app.common.christmas import christmas_clock, is_christmas
+from app.common.holiday import current_holiday, holiday_clock, holiday_image
+from utils.holiday import HolidayKey
 
 
 class Mascot(str, Enum):
@@ -79,12 +80,13 @@ def mascot_path(pose: Mascot, *, evernight: bool = False, overview: bool = False
     return f"{root}/{filename}"
 
 
-def with_mascot_hat(pixmap: QPixmap, path: str, *, expand=False) -> QPixmap:
+def with_mascot_hat(pixmap: QPixmap, path: str, key: HolidayKey, *, expand=False) -> QPixmap:
     """总览向上扩出帽尖的空间，固定布局的插画则在原框内按鞋底对齐。"""
-    placement = _HATS.get(path.removeprefix(_ROOT + "/").removesuffix(".webp"))
+    pose = path.removeprefix(_ROOT + "/").removesuffix(".webp")
+    placement = _HATS.get(pose)
     if pixmap.isNull() or not placement:
         return pixmap
-    hat = QPixmap("./assets/app/images/christmas/hat.webp")
+    hat = holiday_image(key, "headwear", "evernight" if pose.startswith("evernight/") else "default")
     if hat.isNull():
         return pixmap
     u, v, size, angle = placement
@@ -111,7 +113,7 @@ def load_mascot(pose: Mascot, height: int, dpr: float = 1.0, *, evernight: bool 
     path = mascot_path(pose, evernight=evernight, overview=overview)
     if height <= 0 or dpr <= 0:
         return QPixmap()
-    holiday = is_christmas()
+    holiday = current_holiday()
     key = f"mascot:{Path(path).absolute()}:{height}:{dpr}:{holiday}"
     cached = QPixmapCache.find(key)
     if cached is not None:
@@ -119,7 +121,7 @@ def load_mascot(pose: Mascot, height: int, dpr: float = 1.0, *, evernight: bool 
     pixmap = QPixmap(path)
     if not pixmap.isNull():
         if holiday:
-            pixmap = with_mascot_hat(pixmap, path)
+            pixmap = with_mascot_hat(pixmap, path, holiday)
         pixmap = pixmap.scaledToHeight(max(1, round(height * dpr)), Qt.SmoothTransformation)
         pixmap.setDevicePixelRatio(dpr)
         QPixmapCache.insert(key, pixmap)
@@ -133,7 +135,7 @@ class MascotLabel(QLabel):
         super().__init__(parent)
         self._pose = pose
         self._height = height
-        christmas_clock().changed.connect(self.refresh)
+        holiday_clock().changed.connect(self.refresh)
 
     def refresh(self):
         self.setPixmap(load_mascot(self._pose, self._height, self.devicePixelRatioF(), evernight=is_evernight()))

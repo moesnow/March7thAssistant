@@ -14999,7 +14999,7 @@ msgstr "アストラ・ヤオ"
 msgid "爻光·时若浮光"
 msgstr "爻光・うたかたの時"
 
-#: app/overview/ornament.py:42
+#: utils/christmas.py:5
 msgid "摇一摇圣诞挂饰"
 msgstr "クリスマスの飾りを揺らす"
 

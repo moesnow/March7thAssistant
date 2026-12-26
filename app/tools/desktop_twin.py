@@ -20,7 +20,7 @@ from utils import paths
 from app.common.icon import UiIcon
 from app.common.local_instance import notify_existing_instance
 from app.common.style_sheet import StyleSheet
-from app.common.christmas import christmas_clock
+from app.common.holiday import holiday_clock
 from app.common.theme_assets import application_name
 from app.common.window_icon import runtime_icon_path, set_window_icon
 from app.components.notice_bar import InfoBar, NoticeBar
@@ -432,7 +432,7 @@ class DesktopTwinDialog(QDialog):
         StyleSheet.DESKTOP_TWIN.apply(self)
         qconfig.themeChanged.connect(self._applyFrameTheme)
         qconfig.themeColorChanged.connect(self._updateBrandIcon)
-        christmas_clock().changed.connect(self._updateBrandIcon)
+        holiday_clock().changed.connect(self._updateBrandIcon)
         self._updateBrandIcon()
         self._timer = QTimer(self, interval=250)
         self._timer.timeout.connect(self._poll)
