@@ -1,0 +1,84 @@
+"""仅同步当前源码安装在 Linux 桌面上已有的标准启动器。"""
+import os
+from pathlib import Path
+import shlex
+import stat
+import sys
+
+from app.common.theme_assets import STANDARD_DESKTOP_NAMES, desktop_icon_paths, desktop_name
+from module.logger import log
+from utils.paths import gui_executable_path, resource_dir
+
+
+_STEMS = {'March7thAssistant', 'march7thassistant', *STANDARD_DESKTOP_NAMES}
+
+
+def _updated_entry(text, command, name, icons, icon):
+    # 只改主组中的名称和图标，保留注释、原始命令、换行和其他动作组。
+    lines = text.splitlines(keepends=True)
+    fields = {}
+    main = False
+    for index, line in enumerate(lines):
+        value = line.strip()
+        if value.startswith('['):
+            main = value == '[Desktop Entry]'
+            if main and fields:
+                return text
+        elif main and value and not value.startswith('#'):
+            key, sep, value = value.partition('=')
+            key = key.strip()
+            if not sep or key in fields or key.startswith('Icon['):
+                return text
+            fields[key] = index, value.strip()
+
+    if not {'Type', 'Exec', 'Name', 'Icon'} <= fields.keys():
+        return text
+    if fields['Type'][1] != 'Application' or fields['Icon'][1] not in icons:
+        return text
+    try:
+        if shlex.split(fields['Exec'][1]) != command:
+            return text
+    except ValueError:
+        return text
+    for key, (index, value) in fields.items():
+        if key == 'Name' or key.startswith('Name['):
+            if value not in STANDARD_DESKTOP_NAMES:
+                return text
+            replacement = name
+        elif key == 'Icon':
+            replacement = str(icon)
+        else:
+            continue
+        if replacement != value:
+            prefix, _, raw = lines[index].partition('=')
+            lines[index] = prefix + '=' + raw.replace(value, replacement, 1)
+    return ''.join(lines)
+
+
+def sync_linux_shortcuts(desktop: Path, evernight: bool, icon: Path):
+    if getattr(sys, 'frozen', False) or not icon.is_file():
+        return
+    root = resource_dir()
+    command = [gui_executable_path(), str(root / 'app.py')]
+    icons = {str(path) for path in desktop_icon_paths(root)}
+    name = desktop_name(evernight)
+    for stem in _STEMS:
+        path = desktop / (stem + '.desktop')
+        try:
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                continue
+            # 不重命名或替换文件，保留桌面入口 ID、权限和信任标记。
+            with path.open('r+b') as stream:
+                if not os.path.samestat(info, os.fstat(stream.fileno())):
+                    continue
+                text = stream.read().decode('utf-8')
+                updated = _updated_entry(text, command, name, icons, icon)
+                if updated != text:
+                    stream.seek(0)
+                    stream.write(updated.encode('utf-8'))
+                    stream.truncate()
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError) as error:
+            log.warning(f'桌面快捷方式 {path.name} 未能同步：{error}')

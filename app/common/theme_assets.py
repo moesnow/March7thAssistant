@@ -12,6 +12,23 @@ def application_name(evernight):
     return 'Evernight Assistant' if evernight else 'March7th Assistant'
 
 
+def desktop_name(evernight):
+    return '长夜月小助手' if evernight else '三月七小助手'
+
+
+# 英文名仅用于识别已有快捷方式。多个入口同名冲突时，优先同步原来的中文入口。
+STANDARD_DESKTOP_NAMES = (
+    desktop_name(False), desktop_name(True),
+    application_name(False), application_name(True),
+)
+
+
+def desktop_icon_paths(root):
+    """仅接管已使用本次安装内置头像的快捷方式。"""
+    regular = {root / application_icon_path(night) for night in (False, True)}
+    return regular | {path.with_name('christmas.ico') for path in regular}
+
+
 def sponsor_image_path(evernight, dark):
     if evernight:
         return './assets/app/images/sponsor_evernight.webp'
