@@ -9,6 +9,10 @@ os.environ["MARCH7TH_CONFIG_READONLY"] = "1"
 
 init_process_paths(__file__)
 
+from module.tls_compat import enable_system_trust_if_needed
+
+enable_system_trust_if_needed()
+
 from module.update.helper_app import main
 
 
