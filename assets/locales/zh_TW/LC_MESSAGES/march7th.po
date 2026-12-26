@@ -14912,3 +14912,23 @@ msgstr "跳過劇情"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "開啟後自動跳過活動過場、劇情對話與趣聞；預設關閉，遇到劇情時等待看完後自動繼續。本期劇情挺有意思的，不建議跳過"
+
+#: module/search/setting_text.py:3
+msgid "仅调整总览状态卡标题和说明中的纯汉字行，即时生效。混有数字等字符的行仍用原生显示。"
+msgstr "僅調整總覽狀態卡標題和說明中只含漢字的行，立即生效。混有數字等字元的行仍採用原生顯示方式。"
+
+#: module/search/setting_text.py:209
+msgid "原生"
+msgstr "原生"
+
+#: module/settings_registry.py:285
+msgid "总览小字"
+msgstr "總覽小字"
+
+#: module/search/setting_text.py:209
+msgid "柔和"
+msgstr "柔和"
+
+#: module/search/setting_text.py:209
+msgid "清晰"
+msgstr "清晰"

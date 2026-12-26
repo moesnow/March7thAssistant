@@ -282,6 +282,7 @@ SETTINGS = (
     _global('', '定时计划', 'run', 'schedule', ('scheduled_tasks',), role='action', doc='doc:Reference#定时计划'),
     _global('overviewBackgroundCard', '问候区背景图', 'appearance', 'appearance', ('banner_path',)),
     _global('overviewMascotCard', '显示 Q 版小人', 'appearance', 'appearance', ('overview_show_mascot',)),
+    _global('overviewTextRenderingCard', '总览小字', 'appearance', 'appearance', ('overview_text_rendering',)),
     _global('themeCard', '界面主题', 'appearance', 'appearance', ('ui_theme',)),
     _global('uiFontCard', '界面字体', 'appearance', 'appearance', ('ui_font',)),
     _global('codeFontCard', '代码字体', 'appearance', 'appearance', ('code_font',)),

@@ -15096,3 +15096,23 @@ msgstr "스토리 스킵"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "켜면 이벤트 컷신·대화·기지 일화를 자동으로 건너뜁니다. 기본값은 꺼짐이며 스토리를 다 본 뒤 자동으로 이어서 진행합니다. 이번 스토리가 꽤 재미있어 스킵은 권장하지 않습니다"
+
+#: module/search/setting_text.py:3
+msgid "仅调整总览状态卡标题和说明中的纯汉字行，即时生效。混有数字等字符的行仍用原生显示。"
+msgstr "개요 상태 카드의 제목과 설명에서 한자로만 된 줄에 즉시 적용됩니다. 숫자 등이 섞인 줄은 기본 표시 방식을 유지합니다."
+
+#: module/search/setting_text.py:209
+msgid "原生"
+msgstr "기본"
+
+#: module/settings_registry.py:285
+msgid "总览小字"
+msgstr "개요의 작은 글자"
+
+#: module/search/setting_text.py:209
+msgid "柔和"
+msgstr "부드럽게"
+
+#: module/search/setting_text.py:209
+msgid "清晰"
+msgstr "선명하게"

@@ -222,6 +222,36 @@ def test_external_reload_emits_actual_keys(pages):
     assert hosts["after_run"].playAudioCard.switchButton.isChecked() == data["play_audio"]
 
 
+def test_overview_text_rendering_is_saved_and_searchable(page_config, content_window):
+    from module.localization import tr
+    from module.overview.snapshot import build_snapshot
+    from module.search import SearchIndex
+
+    config = page_config()
+
+    def rendering():
+        return build_snapshot(config, history_reader=lambda now: None, shortcuts_reader=lambda cfg: (),
+                              connection=("local", False, None), is_file=lambda path: False).text_rendering
+
+    host = PageHost(content_window, content_window)
+    build_page("appearance", host)
+    item = find_setting("overview_text_rendering")
+    combo = card_for(item, host).comboBox
+    assert combo.currentData() == rendering() == "native"
+
+    index = SearchIndex(config)
+    try:
+        for mode, label in (("soft", "柔和"), ("crisp", "清晰"), ("native", "原生")):
+            combo.setCurrentIndex(combo.findData(mode))
+            assert config._read_file_config()[item.id] == rendering() == mode
+            result = index.query(f"总览小字 {label}", settings_only=True)[0]
+            assert result.link == item.link and result.value == combo.currentText() == tr(label)
+        config.config[item.id] = ["invalid"]
+        assert rendering() == "native"
+    finally:
+        index.close()
+
+
 def test_desktop_twin_after_finish_uses_shared_setting(qtbot, page_config, monkeypatch):
     monkeypatch.delenv("MARCH7TH_AFTER_FINISH", raising=False)
     config = page_config("after_finish: Exit\n")

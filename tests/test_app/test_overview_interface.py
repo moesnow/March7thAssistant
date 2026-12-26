@@ -391,6 +391,75 @@ def test_fold_and_breakpoint(page, qtbot):
             qtbot.waitUntil(lambda: page.sideWidget.geometry().bottom() < card.geometry().top())
 
 
+def test_stat_text_scope_cache_and_native_fallback(page, monkeypatch):
+    from app.overview import stat_text
+
+    snapshot = sample_snapshot("setup")
+    page.render(snapshot)
+    QApplication.processEvents()
+    cards = (page.powerCard, page.dailyCard, page.weeklyCard, page.scheduleCard)
+    native = [card.grab().toImage() for card in cards]
+    render = Mock(side_effect=RuntimeError("mask failed"))
+    monkeypatch.setattr(stat_text, "_render", render)
+    page.render(replace(snapshot, text_rendering="crisp"))
+    for _ in range(2):  # 失败也应缓存，避免每次重绘都报错。
+        for card, original in zip(cards, native):
+            assert card.grab().toImage() == original
+    texts = [c.args[0] for c in render.call_args_list]
+    for card in cards:
+        assert texts.count(card.titleLabel.text()) == 1
+        assert card.valueLabel.text() not in texts
+    assert page.powerCard.noteLabel.text() in texts
+
+    # 混排和已经省略的说明交还原控件，保留提示。切回原生后纯汉字也不再走文字层。
+    render.reset_mock()
+    card = page.dailyCard
+    long_note = "每日实训" * 20
+    for note in ("今天还差 20 活跃度", "Today", long_note):
+        card.setNote(note)
+        card.noteLabel.grab()
+    assert card.noteLabel.toolTip() == card.noteLabel.fullText() == long_note
+    page.render(snapshot)
+    for current, original in zip(cards, native):
+        assert current.grab().toImage() == original
+    render.assert_not_called()
+
+
+def test_stat_text_paints_transparent_glyphs_and_reuses_only_matching_rows(qtbot):
+    from app.overview.stat_text import StatText
+    from app.overview.widgets import ElidedLabel
+
+    label = ElidedLabel(size=12)
+    qtbot.addWidget(label)
+    label.resize(180, 36)
+    label.ensurePolished()
+    label.setFullText("运行一次清体力后显示")
+    if not all(label.fontMetrics().inFontUcs4(ord(c)) for c in label.text()):
+        pytest.skip("当前平台没有可用的中文字体")
+    layer = StatText(label)
+    native = label.grab().toImage()
+    layer.setMode("soft")
+    soft = label.grab().toImage()
+    cached = layer._image
+    assert cached is not None and cached.pixelColor(0, 0).alpha() == 0
+    assert label.grab().toImage() == soft and layer._image is cached
+    layer.setMode("crisp")
+    label.grab()
+    assert layer._image is not None and layer._image is not cached
+    previous = layer._image
+    label.setFullText("本周周常")
+    label.grab()
+    assert layer._image is not None and layer._image != previous
+    previous = layer._image
+    label.setTextColor(QColor("red"), QColor("red"))
+    label.grab()
+    assert layer._image is not None and layer._image != previous
+    label.setTextColor()
+    label.setFullText("运行一次清体力后显示")
+    layer.setMode("native")
+    assert label.grab().toImage() == native and layer._image is None
+
+
 def test_power_card_counts_up_between_readings(page):
     snapshot = sample_snapshot("ready")  # 17 分钟前为 186
     card = page.powerCard
