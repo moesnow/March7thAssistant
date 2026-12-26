@@ -1,7 +1,11 @@
+import os
 import sys
 
 from PySide6.QtCore import QEvent, QObject, QTimer
 from PySide6.QtWidgets import QApplication, QDialog
+
+from app.common.fonts import gdi_supports_saved_fonts
+from utils.dpi import is_fractional_scaling
 
 
 class MacOSDockActivateFilter(QObject):
@@ -118,6 +122,25 @@ def configure_application_fonts(app):
         app.setFont(font)
     elif sys.platform == "darwin":
         setFontFamilies(["PingFang SC"], save=False)
+
+
+def desktop_platform_arguments(argv):
+    """Prefer GDI for fractional Windows scaling without dropping a saved font."""
+    arguments = list(argv)
+    if sys.platform != "win32":
+        return arguments
+    for i, arg in enumerate(arguments[1:], 1):
+        if arg == "-platform":
+            return arguments
+        if arg.startswith("-platform="):
+            # Qt needs two tokens even though argparse accepts both spellings.
+            arguments[i:i + 1] = arg.split("=", 1)
+            return arguments
+    if os.environ.get("QT_QPA_PLATFORM"):
+        return arguments
+    if is_fractional_scaling() and gdi_supports_saved_fonts():
+        arguments.extend(("-platform", "windows:fontengine=gdi"))
+    return arguments
 
 
 def create_application(argv):

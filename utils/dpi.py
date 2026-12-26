@@ -8,6 +8,15 @@ DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = ctypes.c_void_p(-4)
 _dpi_awareness_configured = False
 
 
+def is_fractional_scaling() -> bool:
+    """Return whether Windows is using a non-integer display scale (125%, 175%, ...)."""
+    try:
+        dpi = ctypes.windll.user32.GetDpiForSystem()
+    except (AttributeError, OSError, TypeError, ValueError):
+        return False
+    return isinstance(dpi, int) and dpi > 0 and dpi % 96 != 0
+
+
 def configure_dpi_awareness(force: bool = False) -> bool:
     global _dpi_awareness_configured
 

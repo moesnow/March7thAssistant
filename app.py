@@ -100,7 +100,18 @@ def parse_args(argv=None):
 
     optional.add_argument("--data-dir", help="指定数据文件夹（直接使用，不迁移）")
     optional.add_argument("--data-session", help=argparse.SUPPRESS)
-    args = parser.parse_args(filter_launcher_argv(argv))
+    if sys.platform == "win32":
+        # 仅透传 Windows 字体引擎选项，不放开任意 Qt 插件或未知启动参数。
+        optional.add_argument(
+            "-platform", action="append", help=argparse.SUPPRESS,
+            choices=("windows", "windows:fontengine=directwrite", "windows:fontengine=gdi"),
+        )
+    launcher_argv = filter_launcher_argv(argv)
+    args = parser.parse_args(launcher_argv)
+    if sys.platform == "win32" and args.platform:
+        # argparse 还会接受 -plat 等缩写，Qt 却只识别完整选项。
+        if len(args.platform) != 1 or not any(arg.partition("=")[0] == "-platform" for arg in launcher_argv):
+            parser.error("请只指定一次完整的 -platform 参数")
     if args.no_silent or args.list:
         connect_launcher_console(create=args.no_silent)
     if args.desktop_twin_session and (sys.platform != "win32" or args.task or args.autostart):
@@ -205,7 +216,12 @@ if args.autostart:
 
 from PySide6.QtCore import Qt, QLocale, QTimer, qInstallMessageHandler, QtMsgType
 from PySide6.QtWidgets import QApplication
-from app.common.application import create_application, configure_application_fonts, install_macos_dock_activate_filter
+from app.common.application import (
+    configure_application_fonts,
+    create_application,
+    desktop_platform_arguments,
+    install_macos_dock_activate_filter,
+)
 from PySide6.QtNetwork import QLocalServer
 from app.common.local_instance import notify_existing_instance
 import json
@@ -310,7 +326,7 @@ if __name__ == "__main__":
         for _qt_key in ('QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QML2_IMPORT_PATH', 'QT_QPA_FONTDIR'):
             os.environ.pop(_qt_key, None)
 
-    app = create_application(sys.argv)
+    app = create_application(desktop_platform_arguments(sys.argv))
 
     # 单实例：尝试通知现有实例（若存在），若成功则退出；否则在本实例启动 server
     from utils.desktop_twin import connection_reserved, launcher_server_key
