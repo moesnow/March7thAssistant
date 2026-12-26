@@ -69,6 +69,11 @@ class RunController(QObject):
     autoplotToggleRequested = Signal()
     # 线程安全的日志信号（用于从后台线程发送日志）
     logMessage = Signal(str)
+    _desktop_twin_session = None
+    _desktop_twin_hosting = False
+    _desktop_twin_viewport = None
+    _pause_supported = False
+    _log_overlay = None
 
     def __init__(self, parent=None):
         super().__init__(parent=parent)
@@ -681,7 +686,7 @@ class RunController(QObject):
         )
 
     def _shouldUseDesktopTwin(self, task_id, *, is_workflow=False, is_external=False):
-        if self._desktop_twin_session is None or is_external:
+        if getattr(self, "_desktop_twin_session", None) is None or is_external:
             return False
         if is_workflow:
             return True
@@ -1018,8 +1023,14 @@ class RunController(QObject):
             self.clear_log()
             self.appendLog(f"========== 开始任务: {name} ==========\n")
 
-            use_twin = self._shouldUseDesktopTwin(None, is_workflow=workflow_launch, is_external=not workflow_launch)
-            proc = self._createTaskProcess(use_twin)
+            use_twin_fn = getattr(self, "_shouldUseDesktopTwin", None)
+            use_twin = (
+                use_twin_fn(None, is_workflow=workflow_launch, is_external=not workflow_launch)
+                if use_twin_fn is not None
+                else RunController._shouldUseDesktopTwin(self, None, is_workflow=workflow_launch, is_external=not workflow_launch)
+            )
+            create_proc_fn = getattr(self, "_createTaskProcess", None)
+            proc = create_proc_fn(use_twin) if create_proc_fn is not None else RunController._createTaskProcess(self, use_twin)
             self.process = proc
             # BetterGI（.NET 应用）启动时会调用 AllocateConsole 并将继承的标准
             # 句柄包装为同步 FileStream，与 QProcess 创建的 overlapped I/O 管道
@@ -1197,7 +1208,10 @@ class RunController(QObject):
         self._syncPauseUi()
 
         # 创建进程
-        self.process = self._createTaskProcess(self._shouldUseDesktopTwin(command))
+        use_twin_fn = getattr(self, "_shouldUseDesktopTwin", None)
+        use_twin = use_twin_fn(command) if use_twin_fn is not None else RunController._shouldUseDesktopTwin(self, command)
+        create_proc_fn = getattr(self, "_createTaskProcess", None)
+        self.process = create_proc_fn(use_twin) if create_proc_fn is not None else RunController._createTaskProcess(self, use_twin)
         self.process.setProcessChannelMode(QProcess.MergedChannels)
         self.process.readyReadStandardOutput.connect(self._onReadyRead)
         self.process.readyReadStandardError.connect(self._onReadyRead)

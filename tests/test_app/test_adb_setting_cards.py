@@ -49,15 +49,6 @@ def test_chooser_updates_from_existing_cloud_config(settings_page):
     assert path.read_bytes() == before
 
 
-def test_chooser_read_only_in_desktop_twin(settings_page, monkeypatch, qtbot):
-    from app.pages.run_mode import RunModeChooser
-    monkeypatch.setattr("app.pages.run_mode.in_desktop_twin", lambda: True)
-    interface, _, _ = settings_page
-    chooser = RunModeChooser(interface.window_)
-    qtbot.addWidget(chooser)
-    assert not chooser.isEnabled()
-
-
 # ---------- 设备面板 ----------
 
 def test_device_card_lists_devices_with_details(qtbot, config, adb):

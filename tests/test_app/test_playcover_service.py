@@ -175,7 +175,6 @@ def test_display_connection_reads_playcover_as_touch_device():
 
 def test_switch_backend_refuses_playcover_where_it_is_not_offered(monkeypatch):
     original, switched = backend.options, []
-    monkeypatch.setattr(backend, "in_desktop_twin", lambda: False)
     monkeypatch.setattr(backend, "cfg", SimpleNamespace(set_values=switched.append))
     monkeypatch.setattr(backend, "supported_platform", lambda: False)
     monkeypatch.setattr(backend, "options", lambda: original("darwin"))

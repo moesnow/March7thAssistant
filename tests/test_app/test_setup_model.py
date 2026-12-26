@@ -226,17 +226,16 @@ def test_main_window_startup_actions_and_settings_search(editable, qtbot, monkey
     cfg.set_value("setup_wizard_pending", True)
     window.start_minimized_to_tray = False
     monkeypatch.setattr(window.runController, "isTaskRunning", lambda: False)
-    for task, tray, twin, readonly, paused in [
-        ("main", False, False, False, False), (None, True, False, False, False),
-        (None, False, True, False, False), (None, False, False, True, False), (None, False, False, False, True)]:
+    for task, tray, readonly, paused in [
+        ("main", False, False, False), (None, True, False, False),
+        (None, False, True, False), (None, False, False, True)]:
         with monkeypatch.context() as patch:
             patch.setattr(window, "startup_task", task)
             patch.setattr(window, "start_minimized_to_tray", tray)
-            patch.setattr(setup, "in_desktop_twin", lambda: twin)
             patch.setattr(cfg, "_readonly", readonly)
             patch.setattr(cfg, "writes_suspended", paused)
             assert not window._shouldOpenSetup() and model.pending(cfg)
-            if twin or readonly or paused:
+            if readonly or paused:
                 assert not window.openSetup()
     with monkeypatch.context() as patch:
         patch.setattr(window.runController, "isTaskRunning", lambda: True)

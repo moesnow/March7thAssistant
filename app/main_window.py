@@ -279,6 +279,8 @@ class NavIconDecoration(EveyControlDecoration):
 
 class MainWindow(FluentWindow):
     TASK_EXIT_DELAY_MS = 5000
+    _desktop_twin_session = None
+    _desktop_twin_hosting = False
     ACCOUNT_BINDING_RETRY_LIMIT = 5
     ACCOUNT_BINDING_RETRY_INTERVAL_MS = 500
     PREWARM_INITIAL_DELAY_MS = 400
@@ -1440,6 +1442,8 @@ class MainWindow(FluentWindow):
     def setDesktopTwinSession(self, session):
         """绑定或解除已连接的桌面分身子会话，供任务与启动游戏定向控制。"""
         self._desktop_twin_session = session
+        if session is not None:
+            self._desktop_twin_hosting = True
         if hasattr(self, 'runController'):
             set_session = getattr(self.runController, 'setDesktopTwinSession', None)
             if callable(set_session):
@@ -2089,11 +2093,13 @@ class MainWindow(FluentWindow):
             show_notice(NoticeLevel.WARNING, tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"),
                         title=tr("现在无法运行"), position=InfoBarPosition.TOP, duration=5000, parent=self)
             return
-        if self._desktop_twin_hosting and self._desktop_twin_session is None:
+        twin_hosting = bool(getattr(self, "_desktop_twin_hosting", False))
+        twin_session = getattr(self, "_desktop_twin_session", None) if twin_hosting else None
+        if twin_hosting and twin_session is None:
             show_notice(NoticeLevel.WARNING, tr("桌面分身尚未连接或已断开，请先完成连接后再运行"),
                         title=tr("现在无法运行"), position=InfoBarPosition.TOP, duration=5000, parent=self)
             return
-        if self._desktop_twin_session is not None:
+        if twin_session is not None:
             from utils.desktop_twin import launch_game_in_session
             account = self.accountModel.editing()
             launch_path = None
@@ -2116,7 +2122,7 @@ class MainWindow(FluentWindow):
                         return
             try:
                 launched = launch_game_in_session(
-                    self._desktop_twin_session, cfg, game_path=launch_path,
+                    twin_session, cfg, game_path=launch_path,
                     uid=account.uid if account else None, logger=log,
                 )
             except Exception as error:

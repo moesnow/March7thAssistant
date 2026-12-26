@@ -16,7 +16,6 @@ def mac_chooser(qtbot, monkeypatch):
     connection = SimpleNamespace(control_backend="local", ui_profile="pc_1080", error=None)
     monkeypatch.setattr(backend, "options", lambda: original("darwin"))
     monkeypatch.setattr(backend, "current", lambda config=None: connection)
-    monkeypatch.setattr(run_mode, "in_desktop_twin", lambda: False)
 
     def make(apple=True):
         monkeypatch.setattr(backend, "supported_platform", lambda: apple)

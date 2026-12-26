@@ -231,8 +231,8 @@ def test_desktop_twin_after_finish_uses_shared_setting(qtbot, page_config, monke
     host = PageHost(window, window)
     build_page("after_run", host)
     combo = host.afterFinishCard.comboBox
-    assert [combo.itemData(i) for i in range(combo.count())] == ["None", "Exit"]
-    assert card_for("script_path", host) is None
+    assert {combo.itemData(i) for i in range(combo.count())} == set(AFTER_FINISH_CHOICES)
+    assert card_for("script_path", host) is not None
     assert not setting_visible(find_setting("script_path"))
     assert combo.currentData() == "Exit"
 

@@ -2,8 +2,8 @@ import os
 import sys
 
 # 桌面分身子会话入口：极轻量保活外壳直接驻留；任务执行器立即隐藏控制台窗口。
-if sys.platform == "win32":
-    if len(sys.argv) >= 2 and sys.argv[1] == "--desktop-twin-shell":
+if sys.platform == "win32" and len(sys.argv) >= 2:
+    if sys.argv[1] == "--desktop-twin-shell":
         from utils.desktop_twin_shell import run_shell_host
         sys.exit(run_shell_host())
     if "--desktop-twin-session" in sys.argv[1:]:
