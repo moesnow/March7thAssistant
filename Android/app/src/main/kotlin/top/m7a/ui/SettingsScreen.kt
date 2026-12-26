@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import top.m7a.CLOUD_SERVER_MODE_DEFAULT
+import top.m7a.CLOUD_SERVER_MODE_SHORTEST
 import top.m7a.CatalogItem
 import top.m7a.R
 import top.m7a.RunMode
@@ -130,6 +132,7 @@ internal fun SettingsScreen(
     val telemetryTitle = tr(R.string.settings_telemetry)
     var telemetryInfo by rememberSaveable { mutableStateOf(false) }
     var queuePicker by rememberSaveable { mutableStateOf(false) }
+    var serverPicker by rememberSaveable { mutableStateOf(false) }
     var paidConfirm by rememberSaveable { mutableStateOf(false) }
     var compatOffConfirm by rememberSaveable { mutableStateOf(false) }
     val config = state.config
@@ -179,6 +182,21 @@ internal fun SettingsScreen(
                     summary = tr(if (web) R.string.cloud_mobile_data_web_summary else R.string.cloud_mobile_data_summary),
                     enabled = !state.busy,
                 )
+                // 「排队最少」只在 ADB 云 App 的流程里生效；网页版走 android_cloud.py，不读这个配置。
+                if (!web && config.gameClient.cloud) {
+                    RowDivider()
+                    SettingRow(
+                        tr(R.string.cloud_server_mode),
+                        icon = M7Icons.Server,
+                        value = tr(
+                            if (config.cloudServerMode == CLOUD_SERVER_MODE_SHORTEST) R.string.cloud_server_shortest
+                            else R.string.cloud_server_default
+                        ),
+                        summary = tr(R.string.cloud_server_mode_summary),
+                        enabled = !state.busy,
+                        onClick = { serverPicker = true },
+                    )
+                }
             }
         }
 
@@ -352,6 +370,21 @@ internal fun SettingsScreen(
             },
             onDismiss = { queuePicker = false },
             searchable = false,
+        )
+    }
+    if (serverPicker) {
+        ChoiceDialog(
+            tr(R.string.cloud_server_mode),
+            listOf(
+                CatalogItem(CLOUD_SERVER_MODE_DEFAULT, tr(R.string.cloud_server_default)),
+                CatalogItem(CLOUD_SERVER_MODE_SHORTEST, tr(R.string.cloud_server_shortest)),
+            ),
+            config.cloudServerMode,
+            onSelect = { value ->
+                actions.updateConfig(config.copy(cloudServerMode = value))
+                serverPicker = false
+            },
+            onDismiss = { serverPicker = false },
         )
     }
     if (paidConfirm) {
