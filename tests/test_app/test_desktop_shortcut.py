@@ -121,6 +121,40 @@ def test_frozen_launcher_normalizes_old_names_even_when_icon_already_matches(des
     assert len(list(desktop.iterdir())) == 1
 
 
+def test_environment_paths_match_this_install_and_keep_raw_target(desktop, monkeypatch):
+    launcher = desktop.parent / 'March7th Launcher.exe'
+    launcher.touch()
+    monkeypatch.setenv('M7A_LINK_ROOT', str(launcher.parent))
+    raw_root = Path('%m7a_link_root%')
+    raw_target = raw_root / launcher.name
+    raw_icon = raw_root / application_icon_path(False)
+    source = desktop / '三月七小助手.lnk'
+    _create(source, target=raw_target, arguments='', icon=raw_icon)
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(sys, 'executable', str(launcher))
+    shortcuts._sync_windows_shortcuts(desktop, False, launcher.parent / application_icon_path(False))
+    _check(source, raw_icon, raw_target, '')
+    icon = launcher.parent / application_icon_path(True)
+    shortcuts._sync_windows_shortcuts(desktop, True, icon)
+    _check(desktop / '长夜月小助手.lnk', icon, raw_target, '')
+
+
+@pytest.mark.parametrize('target, icon', [
+    (r'%M7A_LINK_ROOT%\other\March7th Launcher.exe', None),
+    (r'%M7A_LINK_ROOT%\March7th Launcher.exe', r'%M7A_LINK_ROOT%\custom.ico'),
+    (r'$M7A_LINK_ROOT\March7th Launcher.exe', None),
+])
+def test_environment_paths_preserve_other_install_custom_icon_and_literal_dollar(desktop, monkeypatch, target, icon):
+    monkeypatch.setenv('M7A_LINK_ROOT', str(desktop.parent))
+    source = desktop / '三月七小助手.lnk'
+    _create(source, target=target, arguments='', icon=icon)
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(sys, 'executable', str(desktop.parent / 'March7th Launcher.exe'))
+    before = source.read_bytes()
+    shortcuts._sync_windows_shortcuts(desktop, True, desktop.parent / application_icon_path(True))
+    assert source.read_bytes() == before
+
+
 def test_no_new_shortcut_or_changes_to_other_commands_custom_names_and_icons(desktop):
     icon = ROOT / application_icon_path(True)
     shortcuts._sync_windows_shortcuts(desktop, True, icon)

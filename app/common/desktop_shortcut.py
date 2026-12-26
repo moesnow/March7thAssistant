@@ -92,6 +92,7 @@ def _is_gui_command(target: Path, arguments: str) -> bool:
 
 def _sync_windows_shortcuts(desktop: Path, evernight: bool, icon: Path):
     import pythoncom
+    import win32api
     from win32com.shell import shell, shellcon
 
     dest = desktop / (desktop_name(evernight) + '.lnk')
@@ -111,17 +112,19 @@ def _sync_windows_shortcuts(desktop: Path, evernight: bool, icon: Path):
                                               shell.IID_IShellLink)
             persist = link.QueryInterface(pythoncom.IID_IPersistFile)
             persist.Load(str(path), 2)  # STGM_READWRITE，不解析或启动目标。
-            target = Path(link.GetPath(shell.SLGP_RAWPATH)[0])
+            # Shell 可原样返回 %LOCALAPPDATA% 等变量。只展开用于比较的路径，不改写启动目标。
+            target = Path(win32api.ExpandEnvironmentStrings(link.GetPath(shell.SLGP_RAWPATH)[0]))
             if not _is_gui_command(target, link.GetArguments()):
                 continue
-            old_icon, index = link.GetIconLocation()
-            if index or (old_icon and Path(old_icon) not in icons | {target}):
+            raw_icon, index = link.GetIconLocation()
+            old_icon = Path(win32api.ExpandEnvironmentStrings(raw_icon)) if raw_icon else None
+            if index or (old_icon and old_icon not in icons | {target}):
                 continue
             # Shell 读取期间，用户可能已删除、替换或手动修改快捷方式。
             current = path.lstat()
             if not os.path.samestat(info, current) or current.st_mtime_ns != info.st_mtime_ns or current.st_nlink != 1:
                 continue
-            if Path(old_icon) != icon:
+            if old_icon != icon:
                 link.SetIconLocation(str(icon), 0)
                 persist.Save(str(path), True)
             elif dest == path:
