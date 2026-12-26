@@ -89,11 +89,11 @@ private fun GamePreviewImage(source: GamePreviewSource, displayId: Int, gameOnVi
                 frame, tr(R.string.home_game_preview), Modifier.fillMaxSize(),
                 contentScale = ContentScale.Fit,
             )
+        } else if (failed) {
+            // 预览连接失败不影响任务本身，重新展开后可以重试。
+            Notice(NoticeEvent.FAILED.level, tr(R.string.home_game_preview_unavailable), Modifier.padding(16.dp))
         } else {
-            BodyText(
-                tr(if (failed) R.string.home_game_preview_unavailable else R.string.home_game_preview_waiting),
-                Modifier.padding(16.dp),
-            )
+            Notice(NoticeEvent.IN_PROGRESS.level, tr(R.string.home_game_preview_waiting), Modifier.padding(16.dp))
         }
     }
 }

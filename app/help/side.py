@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, 
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import isDarkTheme, setFont
 
+from app.common.christmas import christmas_clock
 from app.common.mascot import Mascot, load_mascot
 from app.overview.style import accent, brand, css, hint_gradient, text_color, tone
 from app.overview.widgets import LinkButton
@@ -230,7 +231,7 @@ class SupportCard(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._pixmap = None
+        christmas_clock().changed.connect(self.update)
         self.titleLabel = QLabel(self)
         setFont(self.titleLabel, 13, QFont.Weight.DemiBold)
         self.bodyLabel = QLabel(self)
@@ -266,7 +267,6 @@ class SupportCard(QWidget):
             text = text.replace(word, f'<a href="report" style="color: {color}; text-decoration: none;">{word}</a>', 1)
         self.bodyLabel.setText(text)
         self.faqButton.setEvernight(evernight)
-        self._pixmap = None
         self.update()
 
     def _link(self, _key):
@@ -280,14 +280,11 @@ class SupportCard(QWidget):
         path.addRoundedRect(rect, 10, 10)
         evernight = is_evernight()
         painter.fillPath(path, hint_gradient(rect, evernight))
-        if self._pixmap is None:
-            self._pixmap = load_mascot(Mascot.SERIOUS, self.MASCOT_HEIGHT, self.devicePixelRatioF(), evernight=evernight)
-        if self._pixmap is not None and not self._pixmap.isNull():
-            ratio = self._pixmap.devicePixelRatio() or 1
-            width = self._pixmap.width() / ratio
-            height = self._pixmap.height() / ratio
+        pixmap = load_mascot(Mascot.SERIOUS, self.MASCOT_HEIGHT, self.devicePixelRatioF(), evernight=evernight)
+        if not pixmap.isNull():
+            size = pixmap.deviceIndependentSize()
             painter.save()
             painter.setClipPath(path)
-            x = max(0.0, (self.TEXT_LEFT - width) / 2)
-            painter.drawPixmap(QPointF(x, rect.height() - height + 2), self._pixmap)
+            x = max(0.0, (self.TEXT_LEFT - size.width()) / 2)
+            painter.drawPixmap(QPointF(x, rect.height() - size.height() + 2), pixmap)
             painter.restore()

@@ -3,18 +3,18 @@ from datetime import timedelta
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QListWidget, QListWidgetItem,
                                QStackedWidget, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
 from qfluentwidgets import (BodyLabel, ComboBox, FluentIcon, PrimaryPushButton, PushButton, SimpleCardWidget,
                             SmoothScrollDelegate, TitleLabel, TransparentPushButton, qconfig)
 
-from app.common.mascot import Mascot, load_mascot
+from app.common.mascot import Mascot, MascotLabel
 from app.common.run_result import RUN_BADGES, RUN_TONES
 from app.common.schedule import schedule_weekday_labels
 from app.overview.style import format_duration
 from app.overview.widgets import LinkButton
 from app.pages import style
-from app.pages.common import Divider, is_evernight, secondary, style_primary
+from app.pages.common import Divider, secondary, style_primary
 from module.localization import tr
 from .cards import RunCard, run_text
 from .log_view import LogPanel
@@ -203,7 +203,7 @@ class HistoryPage(QWidget):
         columns.addWidget(self.listCard)
         columns.addLayout(right, 1)
         self.empty = QWidget(self)
-        self.mascot = QLabel(self.empty)
+        self.mascot = MascotLabel(Mascot.OK, 180, self.empty)
         self.emptyTitle = TitleLabel(self.empty)
         self.emptyText = secondary(BodyLabel(self.empty))
         column = QVBoxLayout(self.empty)
@@ -236,7 +236,7 @@ class HistoryPage(QWidget):
         self.refresh()
 
     def _restyle(self, *_):
-        self.mascot.setPixmap(load_mascot(Mascot.OK, 180, self.devicePixelRatioF(), evernight=is_evernight()))
+        self.mascot.refresh()
         if self.isVisible() and self._shown is not None:
             self._render(self._shown)
         self.list.viewport().update()

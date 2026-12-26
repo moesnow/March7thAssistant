@@ -111,10 +111,20 @@ def test_webkit_bridge_asset_exists_and_contains_core_api():
         "keyAction",
         "mouseAction",
         "releaseAll",
+        "keepPlaying",
         "stopGame",
         "setBackgroundMute",
         "setClipboardText",
         "changeAutoBattle",
+        "changeAutoBattleAsync",
+        "fetchGameUids",
+        ".clg-coin-prior-choose-dialog",
+        ".coin-prior-choose-item, .coin-prior-choose-item-include-info",
+        "是否使用星云币时长进入游戏",
+        "leave_queue",
+        "退出排队后再次进入将重新排队",
+        "obj.gameLang = 'zh-CN'",
+        "settings/gameLang",
     ):
         assert token in source
 
@@ -380,6 +390,58 @@ def test_webkit_session_stop_game_releases_stops_and_quits(monkeypatch):
     assert session.is_connected() is False
 
 
+def test_webkit_session_stop_game_leaves_queue_before_quit(monkeypatch):
+    ctrl = _make_controller(browser_type="webkit")
+    session = WebKitCloudSession(ctrl)
+    session._queue_deadline = 999.0
+    session._entry_request = "sent"
+    session._paid_time = 30
+
+    now = [0.0]
+    sleeps = []
+    monkeypatch.setattr(cloud_webkit.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(cloud_webkit.time, "sleep", lambda s: (sleeps.append(s), now.__setitem__(0, now[0] + s)))
+
+    leave_steps = iter([
+        {"ok": True, "action": "clicked_quit", "queuing": True},
+        {"ok": True, "action": "confirm_leave_queue", "queuing": False},
+    ])
+    actions = []
+    fake_client = MagicMock()
+
+    def _req(path, payload=None, timeout=10.0):
+        if path == "/eval":
+            script = payload["script"]
+            if "leave_queue" in script:
+                res = next(leave_steps)
+                actions.append(("leave_queue", res["action"]))
+                return {"ok": True, "result": res}
+            if "stopGame" in script:
+                actions.append(("stopGame", None))
+            return {"ok": True, "result": {"ok": True}}
+        if path == "/probe":
+            return {"ok": True, "result": {"probe": {"pinia": {"clientConnect": False}}, "entry": {"videoReady": False}}}
+        if path == "/quit":
+            actions.append(("quit", None))
+        return {"ok": True}
+
+    fake_client.request_json.side_effect = _req
+    session.client = fake_client
+    monkeypatch.setattr(session, "close_all_m7a_hosts", lambda **_: [])
+
+    assert session.stop_game() is True
+    assert actions[:3] == [
+        ("leave_queue", "clicked_quit"),
+        ("leave_queue", "confirm_leave_queue"),
+        ("stopGame", None),
+    ]
+    assert ("quit", None) in actions
+    assert any(s >= 0.5 for s in sleeps)
+    assert session._queue_deadline is None
+    assert session._entry_request is None
+    assert session._paid_time == 0
+
+
 def test_webkit_is_game_running_clears_stale_client_after_window_close(monkeypatch):
     """复现并回归验证：手动关闭 WebKit 窗口后，is_game_running() 必须回收已退出进程并返回 False。"""
     ctrl = _make_controller(browser_type="webkit")
@@ -538,6 +600,44 @@ def test_webkit_copy_uses_virtual_clipboard_and_redemption_uses_paste_button(mon
     assert "offset" not in clicked_args[0][1]
     mock_auto.secretly_write.assert_not_called()
     mock_start_specific.assert_called_once_with("mail")
+
+
+def test_webkit_queue_unlimited_waits_past_120_minutes_without_timeout(monkeypatch):
+    """WebKit 模式下 cloud_game_max_queue_time=0 表示无限制排队，不得被 max(60, 0) 截断为 1 分钟。"""
+    import math
+
+    now = [0.0]
+
+    def fake_sleep(seconds):
+        assert math.isfinite(seconds) and seconds >= 0
+        now[0] += seconds
+
+    monkeypatch.setattr(cloud_webkit.time, "monotonic", lambda: now[0])
+
+    ctrl = _make_controller(browser_type="webkit", cloud_game_max_queue_time=0)
+    session = ctrl._get_webkit_session()
+    session._assert_webcontent_alive = lambda: None
+    session.dismiss_web_overlays = lambda: None
+    session.wake_video_playback = lambda: None
+    session._sleep_cancellable = fake_sleep
+
+    polls = [0]
+    observed_deadlines = []
+
+    def fake_read_entry_info(timeout=4.0):
+        polls[0] += 1
+        observed_deadlines.append(session._queue_deadline)
+        if polls[0] <= 3:
+            now[0] += 3600.0  # 累计推进 3 小时
+            return {"state": "in_queue", "queueText": "预计等待时间: 30分钟以上"}
+        return {"state": "game_running", "videoReady": True}
+
+    session._read_entry_info = fake_read_entry_info
+
+    assert session._finish_cloud_entry() is True
+    assert now[0] > 7200.0
+    assert observed_deadlines and all(math.isinf(d) for d in observed_deadlines)
+    assert session._queue_deadline is None
 
 
 # ---------- 5. macOS 本机真实 m7a-webview-host 端到端离线集成验证 ----------
@@ -731,3 +831,344 @@ def test_real_macos_webkit_host_auth_capture_and_overlay_dismiss(tmp_path):
                 proc.wait(timeout=3.0)
             except subprocess.TimeoutExpired:
                 proc.kill()
+
+
+def test_webkit_bridge_change_auto_battle_async_fetches_uid_in_node():
+    """在真实 Node.js 引擎里验证 webkit_bridge.js 的首次 UID 拉取、切号合并与超时降级。"""
+    import shutil
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js 不可用")
+
+    bridge_path = resolve_webkit_bridge_path()
+    runner = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+
+const storageMap = new Map();
+const localStorage = {
+  getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+  setItem: (k, v) => { storageMap.set(k, String(v)); },
+};
+let currentFetch = null;
+function Document() {}
+Document.prototype = {};
+function Element() {}
+Element.prototype = {};
+function HTMLElement() {}
+HTMLElement.prototype = {};
+const sandbox = {
+  window: { localStorage, addEventListener: () => {} },
+  document: { querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {}, documentElement: {} },
+  navigator: {},
+  Document, Element, HTMLElement,
+  HTMLCanvasElement: function () {},
+  HTMLVideoElement: function () {},
+  MouseEvent: function () {},
+  PointerEvent: function () {},
+  KeyboardEvent: function () {},
+  Event: function () {},
+  fetch: (url, opts) => currentFetch(url, opts),
+  AbortController,
+  Promise, Object, Array, Number, String, Boolean, Math, JSON, Error, RegExp, Date, isFinite,
+  setTimeout, clearTimeout,
+};
+sandbox.window.window = sandbox.window;
+sandbox.window.document = sandbox.document;
+vm.runInNewContext(src, sandbox);
+
+(async () => {
+  const bridge = sandbox.window.__m7aWebKitBridge;
+  let seenCredentials = null;
+  currentFetch = async (_url, opts) => {
+    seenCredentials = opts && opts.credentials;
+    return {
+      ok: true,
+      async json() {
+        return {
+          retcode: 0,
+          data: {
+            list: [
+              { game_biz: 'hkrpg_cn', game_uid: '100000001' },
+              { game_biz: 'hk4e_cn', game_uid: '100000099' },
+              { game_biz: 'hkrpg_cn', game_uid: '0' },
+            ],
+          },
+        };
+      },
+    };
+  };
+  const firstRes = JSON.parse(await bridge.changeAutoBattleAsync(true, 1000));
+  const firstSave = JSON.parse(JSON.parse(storageMap.get('cg_hkrpg_cn_cloudData')).value.RPGCloudSave);
+
+  // 切号合并已有 App_LastUserID
+  firstSave.IntDicts.App_LastUserID = 100000001;
+  storageMap.set('cg_hkrpg_cn_cloudData', JSON.stringify({ value: { RPGCloudSave: JSON.stringify(firstSave) } }));
+  currentFetch = async () => ({
+    ok: true,
+    async json() { return { retcode: 0, data: { list: [{ game_biz: 'hkrpg_cn', game_uid: '100000002' }] } }; },
+  });
+  const secondRes = JSON.parse(await bridge.changeAutoBattleAsync(true, 1000));
+  const secondSave = JSON.parse(JSON.parse(storageMap.get('cg_hkrpg_cn_cloudData')).value.RPGCloudSave);
+
+  // 超时降级
+  storageMap.clear();
+  let aborted = false;
+  currentFetch = (_url, opts) => new Promise((_res, rej) => {
+    opts.signal.addEventListener('abort', () => { aborted = true; rej(new Error('aborted')); });
+  });
+  const timeoutRes = JSON.parse(await bridge.changeAutoBattleAsync(true, 40));
+
+  process.stdout.write(JSON.stringify({ seenCredentials, firstRes, firstSave, secondRes, secondSave, timeoutRes, aborted }));
+})();
+"""
+    proc = subprocess.run(
+        [node, "-e", runner, str(bridge_path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["seenCredentials"] == "include"
+    assert out["firstRes"]["ok"] is True
+    assert out["firstRes"]["hasUid"] is True
+    assert out["firstRes"]["fetchedCount"] == 1
+    assert out["firstSave"]["IntDicts"]["OtherSettings_AutoBattleOpen"] == 1
+    assert out["firstSave"]["IntDicts"]["OtherSettings_IsSaveBattleSpeed"] == 1
+    assert out["firstSave"]["IntDicts"]["User_100000001_SpeedUpOpen"] == 1
+    assert "User_100000099_SpeedUpOpen" not in out["firstSave"]["IntDicts"]
+    assert out["secondSave"]["IntDicts"]["User_100000001_SpeedUpOpen"] == 1
+    assert out["secondSave"]["IntDicts"]["User_100000002_SpeedUpOpen"] == 1
+    assert out["timeoutRes"]["ok"] is True
+    assert out["timeoutRes"]["hasUid"] is False
+    assert out["aborted"] is True
+
+
+def test_webkit_session_fetch_uid_fallback_and_enter_sync(monkeypatch):
+    """WebKit 登录后进入游戏前应以 fetch_uid=True 走异步拉取，异步异常时回退同步写入。"""
+    ctrl = _make_controller(browser_type="webkit", auto_battle_detect_enable=True)
+    session = WebKitCloudSession(ctrl)
+    eval_calls: list[tuple[bool, str]] = []
+    fake_client = MagicMock()
+
+    def _req(path, payload=None, timeout=10.0):
+        if path == "/eval":
+            is_async = bool(payload.get("async"))
+            eval_calls.append((is_async, payload["script"]))
+            if is_async:
+                return {"ok": True, "result": {"ok": True, "hasUid": True, "fetchedCount": 1, "changed": True}}
+            return {"ok": True, "result": {"ok": True, "hasUid": False, "changed": True}}
+        return {"ok": True, "renderGone": False}
+
+    fake_client.request_json.side_effect = _req
+    session.client = fake_client
+
+    assert session.change_auto_battle(True, fetch_uid=True) is True
+    assert len(eval_calls) == 1
+    assert eval_calls[0][0] is True
+    assert "changeAutoBattleAsync" in eval_calls[0][1]
+
+    # 异步失败时自动回退同步写入
+    eval_calls.clear()
+
+    def _req_fallback(path, payload=None, timeout=10.0):
+        if path == "/eval":
+            is_async = bool(payload.get("async"))
+            eval_calls.append((is_async, payload["script"]))
+            if is_async:
+                return {"ok": False, "error": "async unsupported"}
+            return {"ok": True, "result": {"ok": True, "hasUid": False, "changed": True}}
+        return {"ok": True, "renderGone": False}
+
+    fake_client.request_json.side_effect = _req_fallback
+    assert session.change_auto_battle(True, fetch_uid=True) is True
+    assert [c[0] for c in eval_calls] == [True, False]
+
+    # enter_cloud_game 登录后点击进入前应自动同步
+    order: list[str] = []
+    monkeypatch.setattr(session, "_assert_webcontent_alive", lambda: {"ok": True})
+    monkeypatch.setattr(session, "_read_entry_info", lambda timeout=4.0: {"state": "signed_in_lobby", "paidMinutes": 0, "freeMinutes": 60})
+    monkeypatch.setattr(session, "_check_login", lambda timeout=5.0: True)
+    monkeypatch.setattr(session, "dismiss_web_overlays", lambda: False)
+    monkeypatch.setattr(session, "change_auto_battle", lambda status, *, fetch_uid=False: order.append(f"sync:{status}:{fetch_uid}") or True)
+    monkeypatch.setattr(session, "_lobby_action", lambda action, opts=None: order.append(action) or {"ok": True})
+    monkeypatch.setattr(session, "_finish_cloud_entry", lambda **_kw: True)
+
+    assert session.enter_cloud_game() is True
+    assert order == ["sync:True:True", "click_start"]
+
+
+def test_webkit_bridge_keep_playing_in_node():
+    """在真实 Node.js 引擎里验证 webkit_bridge.js 的 keepPlaying（Pinia、断连保护与 SDK 回退）。"""
+    import shutil
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js 不可用")
+
+    bridge_path = resolve_webkit_bridge_path()
+    runner = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+
+function runCase(opts) {
+  const piniaCalls = [];
+  const sdkCalls = [];
+  const sdkObj = opts.withSdk ? {
+    keyboardKeyDown() {},
+    mouseMove() {},
+    keepPlaying() { sdkCalls.push('keepPlaying'); },
+  } : null;
+  const stores = new Map();
+  if (opts.clientStore) {
+    stores.set('client', opts.clientStore(piniaCalls));
+  }
+  const appEl = opts.noApp ? null : {
+    __vue_app__: { config: { globalProperties: { $pinia: { _s: stores } } } },
+  };
+  const chunks = [];
+  if (sdkObj) {
+    chunks.push = function (chunk) {
+      const cb = chunk[2];
+      const fakeReq = (mid) => (mid === 'm1' ? { $: sdkObj } : {});
+      fakeReq.m = {
+        m1: function () { /* keyboardKeyDown mouseMove */ },
+      };
+      cb(fakeReq);
+      return 1;
+    };
+  }
+  function Document() {}
+  Document.prototype = {};
+  function Element() {}
+  Element.prototype = {};
+  function HTMLElement() {}
+  HTMLElement.prototype = {};
+  const sandbox = {
+    window: {
+      localStorage: { getItem: () => null, setItem: () => {} },
+      addEventListener: () => {},
+      webpackChunkcloudgame_web_app: sdkObj ? chunks : undefined,
+    },
+    document: {
+      querySelector: (sel) => (sel === '#app' ? appEl : null),
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+      documentElement: {},
+    },
+    navigator: {},
+    Document, Element, HTMLElement,
+    HTMLCanvasElement: function () {},
+    HTMLVideoElement: function () {},
+    MouseEvent: function () {},
+    PointerEvent: function () {},
+    KeyboardEvent: function () {},
+    Event: function () {},
+    Map, Set, Promise, Object, Array, Number, String, Boolean, Math, JSON, Error, RegExp, Date, Symbol, isFinite,
+    setTimeout, clearTimeout,
+  };
+  sandbox.window.window = sandbox.window;
+  sandbox.window.document = sandbox.document;
+  vm.runInNewContext(src, sandbox);
+  const res = sandbox.window.__m7aWebKitBridge.keepPlaying();
+  return { res, piniaCalls, sdkCalls };
+}
+
+const c1 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({ isConnect: true, onAnyAction(a, b, c) { calls.push([a, b, c]); } }),
+});
+const c2 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({ isConnect: false, onAnyAction(a, b, c) { calls.push([a, b, c]); } }),
+});
+const c3 = runCase({
+  withSdk: true,
+  clientStore: () => ({ isConnect: true }),
+});
+const c4 = runCase({ withSdk: false, noApp: true });
+
+process.stdout.write(JSON.stringify({ c1, c2, c3, c4 }));
+"""
+    proc = subprocess.run(
+        [node, "-e", runner, str(bridge_path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["c1"]["res"] == {"ok": True, "sent": True, "via": "pinia.onAnyAction"}
+    assert out["c1"]["piniaCalls"] == [[True, False, True]]
+    assert out["c1"]["sdkCalls"] == []
+
+    assert out["c2"]["res"] == {"ok": True, "sent": False, "via": "not_connected"}
+    assert out["c2"]["piniaCalls"] == []
+    assert out["c2"]["sdkCalls"] == []
+
+    assert out["c3"]["res"] == {"ok": True, "sent": True, "via": "sdk.keepPlaying"}
+    assert out["c3"]["sdkCalls"] == ["keepPlaying"]
+
+    assert out["c4"]["res"] == {"ok": True, "sent": False, "via": "unavailable"}
+
+
+def test_webkit_session_keep_playing_throttles_and_runs_in_take_screenshot(monkeypatch):
+    """WebKitCloudSession 在抓帧期（含免费时长）应每 60 秒节流保活，异常降级且支持重置。"""
+    now = [200.0]
+    monkeypatch.setattr(cloud_webkit.time, "monotonic", lambda: now[0])
+
+    ctrl = _make_controller(browser_type="webkit", cloud_game_use_paid_time=False)
+    session = WebKitCloudSession(ctrl)
+    keep_scripts: list[str] = []
+
+    fake_client = MagicMock()
+    fake_client.pid = None
+
+    def _req_json(path, payload=None, timeout=10.0):
+        if path == "/eval" and "keepPlaying" in (payload or {}).get("script", ""):
+            keep_scripts.append(payload["script"])
+            return {"ok": True, "result": {"ok": True, "sent": True, "via": "pinia.onAnyAction"}}
+        return {"ok": True, "renderGone": False}
+
+    fake_client.request_json.side_effect = _req_json
+    fake_client.request_binary.return_value = (
+        _make_jpeg_bytes(1920, 1080),
+        {"x-m7a-source-width": "1920", "x-m7a-source-height": "1080"},
+        None,
+    )
+    session.client = fake_client
+
+    # 1. 首次抓帧即触发保活；节流窗口内不再触发；满 60s 再次触发
+    assert session.take_screenshot() is not None
+    assert len(keep_scripts) == 1
+
+    now[0] += 59.0
+    assert session.take_screenshot() is not None
+    assert len(keep_scripts) == 1
+
+    now[0] += 1.0
+    assert session.take_screenshot() is not None
+    assert len(keep_scripts) == 2
+
+    # 2. force=True 与 reset_queue_wait() 生效
+    assert session.keep_playing(force=True) is True
+    assert len(keep_scripts) == 3
+    session.reset_queue_wait()
+    assert session.keep_playing() is True
+    assert len(keep_scripts) == 4
+
+    # 3. 非致命异常静默降级，RunStopRequested 上抛
+    fake_client.request_json.side_effect = RuntimeError("eval failed")
+    assert session.keep_playing(force=True) is False
+
+    fake_client.request_json.side_effect = RunStopRequested()
+    with pytest.raises(RunStopRequested):
+        session.keep_playing(force=True)
+
+

@@ -244,6 +244,22 @@ internal object M7Icons {
     )
     val Repeat by icon("M7,7h10v3l4,-4,-4,-4v3H5v6h2V7zm10,10H7v-3l-4,4,4,4v-3h12v-6h-2v4z")
 
+    // Material Icons：graphic_eq、lock、directions_walk、person、flag、fast_forward。
+    // 二相乐园游梦记，以及专项任务的运行前须知和停下时的说明卡。
+    val Equalizer by icon("M7,18h2V6H7v12zm4,4h2V2h-2v20zm-8,-8h2v-4H3v4zm12,4h2V6h-2v12zm4,-8v4h2v-4h-2z")
+    val Lock by icon(
+        "M18,8h-1V6c0,-2.76,-2.24,-5,-5,-5S7,3.24,7,6v2H6c-1.1,0,-2,.9,-2,2v10c0,1.1,.9,2,2,2h12c1.1,0,2,-.9,2,-2V10" +
+            "c0,-1.1,-.9,-2,-2,-2zm-6,9c-1.1,0,-2,-.9,-2,-2s.9,-2,2,-2,2,.9,2,2,-.9,2,-2,2zm3.1,-9H8.9V6" +
+            "c0,-1.71,1.39,-3.1,3.1,-3.1,1.71,0,3.1,1.39,3.1,3.1v2z"
+    )
+    val Walk by icon(
+        "M13.5,5.5c1.1,0,2,-.9,2,-2s-.9,-2,-2,-2,-2,.9,-2,2,.9,2,2,2zM9.8,8.9L7,23h2.1l1.8,-8,2.1,2v6h2v-7.5l-2.1,-2,.6,-3" +
+            "C14.8,12,16.8,13,19,13v-2c-1.9,0,-3.5,-1,-4.3,-2.4l-1,-1.6c-.4,-.6,-1,-1,-1.7,-1,-.3,0,-.5,.1,-.8,.1L6,8.3V13h2V9.6l1.8,-.7"
+    )
+    val Person by icon("M12,12c2.21,0,4,-1.79,4,-4s-1.79,-4,-4,-4,-4,1.79,-4,4,1.79,4,4,4zm0,2c-2.67,0,-8,1.34,-8,4v2h16v-2c0,-2.66,-5.33,-4,-8,-4z")
+    val Flag by icon("M14.4,6L14,4H5v17h2v-7h5.6l.4,2h7V6z")
+    val FastForward by icon("M4,18l8.5,-6L4,6v12zm9,-12v12l8.5,-6L13,6z")
+
     private fun icon(path: String, mirror: Boolean = false) = lazy(LazyThreadSafetyMode.NONE) {
         ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f, autoMirror = mirror)
             .addPath(addPathNodes(path), fill = SolidColor(Color.Black))

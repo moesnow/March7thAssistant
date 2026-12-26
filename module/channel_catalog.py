@@ -81,6 +81,12 @@ CHANNELS = (
     Channel('serverchan3', 'Server酱³', 'UiIcon.SEND_COPY', 'Server酱³ APP 推送', (
         Field('notify_serverchan3_sendkey', 'SendKey', 'secret', '在 https://sc3.ft07.com/ 获取的 SendKey', required=True, secret=True),
     )),
+    Channel('serverchanmax', 'Server酱 Max', 'UiIcon.SEND', 'Server酱 Max APP 推送', (
+        Field('notify_serverchanmax_sendkey', 'SendKey', 'secret', '在 https://max.ft07.com/keys 获取的 SendKey', required=True, secret=True),
+        Field('notify_serverchanmax_short', '通知栏摘要', 'text', '可选参数，通知栏显示的预览摘要'),
+        Field('notify_serverchanmax_tags', '标签', 'text', '可选参数，多个标签用 | 分隔'),
+        Field('notify_serverchanmax_noip', '隐藏来源 IP', 'switch', '可选参数，是否在消息详情中隐藏请求方来源 IP'),
+    )),
     Channel('onebot', 'OneBot', 'FIF.ROBOT', '适用于 OneBot 协议', (
         Field('notify_onebot_endpoint', '服务地址', 'text', 'OneBot 服务端点地址，例如 http://127.0.0.1:3000', required=True, placeholder='http://127.0.0.1:3000'),
         Field('notify_onebot_token', '访问令牌', 'secret', '可选参数，Access Token', secret=True),

@@ -122,7 +122,7 @@ def install(monkeypatch, backend, outcomes, **options):
 
 
 @pytest.mark.parametrize("backend", ["local", "cloud", "adb"])
-@pytest.mark.parametrize("outcome", ["兑换成功", "兑换码已过期", "无效的兑换码", "兑换码已被使用", None])
+@pytest.mark.parametrize("outcome", ["兑换成功", "兑换码已过期", "无效的兑换码", "兑换码已被使用", "已使用过同类型兑换码", None])
 def test_shared_batch_keeps_confirmed_outcomes_and_never_resubmits(monkeypatch, backend, outcome):
     cfg, ui, game, mail = install(monkeypatch, backend, [outcome, "兑换成功"], input_delay=3, result_delay=4)
     assert redemption.Redemption.start() is (outcome is not None)
@@ -161,11 +161,14 @@ def test_failed_clipboard_does_not_paste_the_previous_code(monkeypatch):
 @pytest.mark.parametrize("outcomes, expected", [
     (["兑换码已过期"] * 3, True),
     (["兑换码已被使用"] * 3, True),
+    (["已使用过同类型兑换码"] * 3, True),
     (["无效的兑换码"] * 3, True),
     (["兑换码已过期", "兑换码已被使用", "无效的兑换码"], True),
+    (["兑换码已过期", "已使用过同类型兑换码", "无效的兑换码"], True),
     (["兑换成功", "兑换码已过期", "兑换码已被使用"], True),
     (["兑换成功", None, "兑换码已过期"], False),
     (["兑换码已过期", None, "兑换码已被使用"], False),
+    (["已使用过同类型兑换码", None, "兑换码已被使用"], False),
     ([None] * 3, False),
 ])
 def test_batch_completion_depends_on_confirmed_results_not_new_rewards(monkeypatch, backend, outcomes, expected):
@@ -277,3 +280,91 @@ def test_automatic_redemption_failure_keeps_later_independent_tasks(monkeypatch)
     claim.assert_called_once()
     training.assert_called_once()
     recover.change_to.assert_called_once_with("main", max_recursion=1)
+
+
+@pytest.mark.parametrize("backend", ["local", "cloud", "adb"])
+def test_same_type_redemption_code_is_confirmed_and_separated_from_timeouts(monkeypatch, backend):
+    cfg, ui, _, mail = install(monkeypatch, backend, ["已使用过同类型兑换码", None])
+    logger = Mock()
+    summary = Mock()
+    monkeypatch.setattr(redemption, "log", logger)
+
+    assert redemption.Redemption.start(on_summary=summary) is False
+    assert cfg.already_used_codes == ["CODE1"]
+    assert ui.pastes == ui.submits == [0, 1]
+    mail.assert_not_called()
+    summary.assert_called_once_with("已使用过同类型兑换码 1 个")
+
+    info_logs = [args[0] for args, _ in logger.info.call_args_list]
+    warning_logs = [args[0] for args, _ in logger.warning.call_args_list]
+    assert any("已使用过同类型兑换码" in msg and "CODE1" in msg for msg in info_logs)
+    assert any("兑换结果检测超时" in msg and "CODE2" in msg for msg in warning_logs)
+    assert not any("兑换结果检测超时" in msg and "CODE1" in msg for msg in warning_logs)
+    assert any("仍有1个兑换码未确认结果，留待下次重试" in msg for msg in warning_logs)
+
+
+def test_same_type_redemption_all_confirmed_completes_without_retry(monkeypatch):
+    cfg, _, _, mail = install(monkeypatch, "cloud", ["已使用过同类型兑换码", "已使用过同类型兑换码"])
+    logger = Mock()
+    monkeypatch.setattr(redemption, "log", logger)
+    fetch = Mock(return_value=["CODE1", "CODE2"])
+    monkeypatch.setattr(redemption, "valid_codes_for_server", fetch)
+
+    assert redemption.Redemption.get() is True
+    assert cfg.already_used_codes == ["CODE1", "CODE2"]
+    mail.assert_not_called()
+    assert not logger.warning.called
+    assert any("所有兑换码均已处理" in args[0] for args, _ in logger.info.call_args_list)
+
+    # 手动批次也能按结果文案汇总同类型拒绝数量，并全部确认完成。
+    install(monkeypatch, "local", ["已使用过同类型兑换码", "已使用过同类型兑换码"])
+    summary = Mock()
+    assert redemption.Redemption.start(on_summary=summary) is True
+    summary.assert_called_once_with("已使用过同类型兑换码 2 个")
+
+    # 再次自动获取时应跳过已确认的同类型兑换码，不再重复尝试。
+    monkeypatch.setattr(redemption, "cfg", cfg)
+    start_spy = Mock()
+    monkeypatch.setattr(redemption.Redemption, "start", start_spy)
+    assert redemption.Redemption.get() is True
+    start_spy.assert_not_called()
+
+
+@pytest.mark.parametrize("touch", [False, True])
+def test_find_result_matches_same_type_message_in_ocr(monkeypatch, touch):
+    from module.automation.automation import Automation
+
+    engine = object.__new__(Automation)
+    engine.logger = Mock()
+    engine.screenshot_pos = (0, 0, 1280, 720)
+    engine.screenshot_scale_factor = 1
+    engine.matched_text = None
+    crops = []
+
+    def find_element(target, kind, *args, **kwargs):
+        assert kind == "text"
+        crop = kwargs.get("crop", (0, 0, 1, 1))
+        crops.append((target, crop))
+        x, y, w, h = (round(v * s) for v, s in zip(crop, (1280, 720, 1280, 720)))
+        engine.screenshot_pos = (x, y, w, h)
+        lines = [
+            ("兑换码", (585, 242, 695, 268)),
+            ("SAMPLECODE01", (300, 340, 460, 362)),
+            ("已使用过同类型兑换码", (540, 433, 740, 457)),
+        ]
+        engine.ocr_result = [
+            ([[l - x, t - y], [r - x, t - y], [r - x, b - y], [l - x, b - y]], (text, 0.99))
+            for text, (l, t, r, b) in lines
+            if x <= l < r <= x + w and y <= t < b <= y + h
+        ]
+        top_left, bottom_right = engine.find_text_element(target, kwargs.get("include", False), need_ocr=False)
+        return (top_left, bottom_right) if top_left and bottom_right else None
+
+    engine.find_element = find_element
+    monkeypatch.setattr(redemption, "auto", engine)
+
+    matched = redemption._find_result(touch)
+    assert matched is not None
+    assert engine.matched_text == "已使用过同类型兑换码"
+    if touch:
+        assert crops[-1] == (redemption.RESULTS[1:], redemption.TOUCH_ERROR)

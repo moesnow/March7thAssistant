@@ -10,9 +10,11 @@ from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QStackedWidget, QVBo
 from qfluentwidgets import (CaptionLabel, FluentIcon, LineEdit, PrimaryPushButton, PushButton, TransparentToolButton,
                             isDarkTheme, qconfig)
 
+from app.common.notice import NoticeLevel
 from app.overview.style import animations_enabled
 from app.pages.common import Divider, border_color, is_evernight, secondary, style_primary
 from module.localization import tr
+from module.setup.validation import SetupWarning
 from .rail import RADIUS, StepRail
 from .steps import DonePage, GameStep, NotifyStep, RunModeStep, ScheduleStep, TasksStep
 
@@ -209,9 +211,10 @@ class SetupDialog(QWidget):
         if page is self.donePage:
             self._finish()
             return
-        ok, text = page.leave()
-        if not ok:
-            page.showError(text)
+        result = page.leave()
+        if not result.ok:
+            level = NoticeLevel.WARNING if isinstance(result, SetupWarning) else NoticeLevel.ERROR
+            page.showError(result.text, level)
             return
         self._passed = max(self._passed, self._index + 1)
         self.goTo(self._index + 1)

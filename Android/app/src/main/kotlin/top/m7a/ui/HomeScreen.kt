@@ -80,6 +80,8 @@ import top.m7a.TaskConfig
 import top.m7a.TaskId
 import top.m7a.TaskPhase
 import top.m7a.TaskState
+import top.m7a.handOff
+import top.m7a.homeEvent
 import top.m7a.idle
 import top.m7a.isSupportedIn
 import top.m7a.parseGameExitDetails
@@ -193,7 +195,11 @@ private fun headline(state: TaskState, web: WebSetup?, chooser: Boolean): Headli
             when (state.cloudStage) {
                 CloudStage.QUEUE -> cloudDetail(state)
                 CloudStage.GAME -> tr(R.string.home_web_entering_detail)
-                else -> tr(R.string.home_web_lobby_detail, state.config.cloudQueueMinutes)
+                else -> {
+                    val detailRes = webLobbyDetailRes(state.config.cloudQueueMinutes)
+                    if (detailRes == R.string.home_web_lobby_detail_unlimited) tr(detailRes)
+                    else tr(detailRes, state.config.cloudQueueMinutes)
+                }
             },
             R.drawable.chibi_typing,
         )
@@ -257,6 +263,9 @@ private fun headline(state: TaskState, web: WebSetup?, chooser: Boolean): Headli
             result, tr(R.string.home_partial, state.failedStepCount),
             tr(R.string.home_partial_detail), R.drawable.chibi_lost,
         )
+        result == RunNotice.HANDOFF -> state.handOff!!.text.let {
+            Headline(it.pill, result.level.tone, tr(it.title), tr(it.detail), it.art, result.level.icon)
+        }
         result == RunNotice.FAILED -> Headline(
             result, tr(R.string.home_failed), tr(R.string.home_failed_detail), R.drawable.chibi_lost
         )
@@ -326,6 +335,9 @@ internal fun HomeScreen(
     val started = state.steps.any { it.status in setOf(StepStatus.DONE, StepStatus.FAILED, StepStatus.STOPPED) }
     // 有步骤失败时结果卡已经说清了情况，不再显示通用的错误卡。
     val stepFailure = state.failedStepCount > 0
+    // 停在要用户自己处理的地方时，说明卡写清接下来做什么，代替错误卡和结果卡。
+    val handOff = state.handOff.takeUnless { state.busy }
+    val webReady = web == WebSetup.READY || web == WebSetup.INDETERMINATE
     val error = errorInfo(
         state.noticeCode,
         shizukuAndroid17Warning = state.shizukuAndroid17Warning,
@@ -342,9 +354,11 @@ internal fun HomeScreen(
         runMode = state.config.runMode,
     ).takeUnless {
         // 版本过低由下面的更新说明代替错误卡。
-        state.busy || stepFailure || (web == WebSetup.VERSION_LOW && state.noticeCode == "webview_version_low")
+        state.busy || stepFailure || handOff != null ||
+            (web == WebSetup.VERSION_LOW && state.noticeCode == "webview_version_low")
     }
-    val showResult = finished && state.steps.isNotEmpty() && (state.phase == TaskPhase.SUCCEEDED || stepFailure || started)
+    val showResult = finished && handOff == null && state.steps.isNotEmpty() &&
+        (state.phase == TaskPhase.SUCCEEDED || stepFailure || started)
     // 首页大按钮只跑首页任务；从任务页单独开始的任务不改它。
     val homeTask = homeTaskFor(device.homeTask, state.config.runMode)
     var pickingHomeTask by rememberSaveable { mutableStateOf(false) }
@@ -419,9 +433,7 @@ internal fun HomeScreen(
             if (web == WebSetup.VERSION_LOW && !state.busy) {
                 WebViewUpdateCard(state, actions, showUpdate = false)
             }
-            if (state.showGameNotice) {
-                gameNotice?.let { Notice(state.gameNoticeLevel, tr(it)) }
-            }
+            gameNotice?.let { Notice(state.gameNoticeLevel, tr(it)) }
             val degraded = state.degradedNotices()
             if (degraded.isNotEmpty()) {
                 Notice(NoticeEvent.DEGRADED.level, degraded.map { tr(it) }.joinToString("\n"))
@@ -482,6 +494,11 @@ internal fun HomeScreen(
                 if (stepFailure) {
                     Notice(tr(R.string.result_retry))
                 }
+            }
+            if (handOff != null) {
+                HomeHandOffCard(handOff, ready = webReady, actions, navigator)
+            } else if (webReady && !state.busy) {
+                state.homeEvent()?.let { HomeEventCard(it, state, navigator) }
             }
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (web != null) {
@@ -728,7 +745,7 @@ private fun Hero(
     val shape = MaterialTheme.shapes.extraLarge
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = HeroArtHeight)) {
         // 各姿势共享画幅，窄屏上给文字保留空间。
-        val artWidth = minOf(148.dp, maxWidth * 0.42f)
+        val artWidth = minOf(HeroArtWidth, maxWidth * 0.42f)
         // 背景和星轨保留圆角，前景人偶可以弹到横幅上方。
         Box(Modifier.matchParentSize().clip(shape).background(Brush.linearGradient(listOf(brand.heroStart, brand.heroEnd)))) {
             if (appearance.intro != null) EvernightSky(false, artWidth / 2, Modifier.matchParentSize())
@@ -892,13 +909,33 @@ private fun ResultCard(task: String, steps: List<StepResult>, navigator: Navigat
     }
 }
 
+internal fun webLobbyDetailRes(minutes: Int): Int =
+    if (minutes == TaskConfig.UNLIMITED_QUEUE_MINUTES) R.string.home_web_lobby_detail_unlimited
+    else R.string.home_web_lobby_detail
+
+internal fun cloudQueueLimitRes(minutes: Int): Int =
+    if (minutes == TaskConfig.UNLIMITED_QUEUE_MINUTES) R.string.home_cloud_queue_unlimited
+    else R.string.home_cloud_queue_limit
+
+internal fun cloudLaunchingDetailRes(minutes: Int): Int =
+    if (minutes == TaskConfig.UNLIMITED_QUEUE_MINUTES) R.string.home_cloud_launching_detail_unlimited
+    else R.string.home_cloud_launching_detail
+
 /** 云·星穹铁道启动时的说明：排队时显示 Python 读到的进度原文和最长等待时间。 */
 @Composable
 private fun cloudDetail(state: TaskState): String = when (state.cloudStage) {
-    CloudStage.QUEUE -> (state.cloudProgress ?: tr(R.string.home_cloud_queue_waiting)) + "\n" +
-        tr(R.string.home_cloud_queue_limit, state.config.cloudQueueMinutes)
+    CloudStage.QUEUE -> {
+        val limitRes = cloudQueueLimitRes(state.config.cloudQueueMinutes)
+        val limitText = if (limitRes == R.string.home_cloud_queue_unlimited) tr(limitRes)
+        else tr(limitRes, state.config.cloudQueueMinutes)
+        (state.cloudProgress ?: tr(R.string.home_cloud_queue_waiting)) + "\n" + limitText
+    }
     CloudStage.GAME -> tr(R.string.home_cloud_entering)
-    else -> tr(R.string.home_cloud_launching_detail, state.config.cloudQueueMinutes)
+    else -> {
+        val detailRes = cloudLaunchingDetailRes(state.config.cloudQueueMinutes)
+        if (detailRes == R.string.home_cloud_launching_detail_unlimited) tr(detailRes)
+        else tr(detailRes, state.config.cloudQueueMinutes)
+    }
 }
 
 /** 手机装了另一个客户端时的快捷切换方案。跨服切换兑换码任务会清空旧列表，改去任务页填码而非空启动。 */
@@ -961,6 +998,9 @@ private fun ErrorCard(error: ErrorInfo, state: TaskState, actions: AppActions, n
                     }) { Text(tr(if (canStart) R.string.enable_compatible_mode_start else R.string.enable_compatible_mode)) }
                 } else {
                     TextButton({ navigator.openTab(Tab.SETTINGS) }) { Text(tr(R.string.open_game_settings)) }
+                }
+                ErrorFix.OFFICIAL_DOWNLOAD -> TextButton({ actions.openUpdateUrl(UpdateSource.GITHUB.pageUrl) }) {
+                    Text(tr(R.string.open_official_download))
                 }
                 ErrorFix.SWITCH_CLIENT -> switchPlan?.let { plan ->
                     if (plan.startImmediately) {

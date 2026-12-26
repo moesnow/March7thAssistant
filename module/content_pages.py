@@ -105,6 +105,7 @@ PAGES = (
         Group("external", "模拟宇宙（外部工具，停止维护）", True),
     )),
     Page("challenge", "逐光捡金", "task", "UiIcon.TROPHY", "每周", (
+        Group("presets", "预设编队"),
         Group("forgottenhall", "混沌回忆"),
         Group("purefiction", "虚构叙事"),
         Group("apocalyptic", "末日幻影"),
@@ -114,6 +115,10 @@ PAGES = (
         Group("monthly", "每月兑换"),
         Group("materials", "资产处理"),
         Group("relics", "遗器清理", True),
+    )),
+    Page("dreamland", "二相乐园游梦记", "special", "UiIcon.SOUND_WAVE", "限时", (
+        Group("header", "领奖进度"),
+        Group("options", "活动选项"),
     )),
     Page("kitchen", "欢闹厨房", "special", "UiIcon.FOOD", "限时", (
         Group("header", "领奖进度"),

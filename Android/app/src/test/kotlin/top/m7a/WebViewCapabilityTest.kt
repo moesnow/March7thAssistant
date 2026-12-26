@@ -184,6 +184,138 @@ class WebViewCapabilityTest {
     }
 
     @Test
+    fun vendorShellVersionDoesNotFalseRejectHonorOrHuaweiAndRespectsCachedChromeMajor() {
+        val store = MemoryCapabilityStore()
+        val cache = WebViewCapabilityCache(store, nowMs = { 1_700_000_000_000L })
+        val honorQuickPkg = WebViewPackageInfo("com.hihonor.webview", "1.0.2.300", majorVersion = null)
+        val honorKey = WebViewCapabilityKey("com.hihonor.webview", "1.0.2.300", 34, CAPABILITY_CHECK_VERSION)
+
+        // 1. 首次主线程快速检查：荣耀 1.0.2.300 尚未解析 UA，不得误报 VERSION_TOO_LOW，应返回 UNCHECKED 交由后台解析 UA 与探针。
+        val firstQuick = evaluateQuickWebViewCheck(
+            pkg = honorQuickPkg,
+            minVersion = 82,
+            androidSdk = 34,
+            webMessageSupported = true,
+            cache = cache,
+            force = false,
+        )
+        assertEquals(WebViewCheckStatus.UNCHECKED, firstQuick.status)
+        assertNull(firstQuick.majorVersion)
+        assertNull(firstQuick.reason)
+
+        // 2. 后台解析到真实 Chromium 116 并通过探针后写入缓存。
+        val details = sanitizeProbeDetails(
+            probe = fullProbePayload(mapOf("userAgent" to "Mozilla/5.0 Honor Chrome/116.0.5845.163")),
+            webMessageSupported = true,
+            docStartScriptSupported = true,
+            arrayBufferSupported = true,
+            chromeMajor = 116,
+            chromeMajorProbed = true,
+        )
+        assertFalse(details.containsKey("userAgent"))
+        assertEquals(116, details["chromeMajor"])
+        assertEquals(true, details["chromeMajorProbed"])
+        cache.writeCheck(honorKey, WebViewCheckStatus.READY, null, details, chromeMajor = 116)
+
+        // 3. 下次主线程快速检查（尚未重新读 UA，pkg.majorVersion=null）：命中缓存并带回真实内核 116。
+        val cachedHit = evaluateQuickWebViewCheck(
+            pkg = honorQuickPkg,
+            minVersion = 82,
+            androidSdk = 34,
+            webMessageSupported = true,
+            cache = cache,
+            force = false,
+        )
+        assertEquals(WebViewCheckStatus.READY, cachedHit.status)
+        assertTrue(cachedHit.fromCache)
+        assertEquals(116, cachedHit.majorVersion)
+
+        // 4. 调高 minVersion=120 时，即使尚未读 UA 也依据缓存里的真实内核 116 立刻报 VERSION_TOO_LOW，不复用旧缓存。
+        val raised = evaluateQuickWebViewCheck(
+            pkg = honorQuickPkg,
+            minVersion = 120,
+            androidSdk = 34,
+            webMessageSupported = true,
+            cache = cache,
+            force = false,
+        )
+        assertEquals(WebViewCheckStatus.VERSION_TOO_LOW, raised.status)
+        assertFalse(raised.fromCache)
+        assertEquals(116, raised.majorVersion)
+
+        // 5. 强制重检（force=true）时忽略旧缓存，返回 UNCHECKED 重新读取 UA 与探测。
+        val forced = evaluateQuickWebViewCheck(
+            pkg = honorQuickPkg,
+            minVersion = 120,
+            androidSdk = 34,
+            webMessageSupported = true,
+            cache = cache,
+            force = true,
+        )
+        assertEquals(WebViewCheckStatus.UNCHECKED, forced.status)
+        assertFalse(forced.fromCache)
+
+        // 6. 旧版遗留的厂商缓存（缺 chromeMajor 且缺 chromeMajorProbed）不直接放行，先返回 UNCHECKED 触发一次真实内核核验。
+        val huaweiKey = WebViewCapabilityKey("com.huawei.webview", "114.0.5.302", 31, CAPABILITY_CHECK_VERSION)
+        val huaweiPkg = WebViewPackageInfo("com.huawei.webview", "114.0.5.302", majorVersion = null)
+        cache.writeCheck(huaweiKey, WebViewCheckStatus.READY, null, mapOf("h264Sdp" to true), chromeMajor = null)
+        val legacyHuawei = evaluateQuickWebViewCheck(
+            pkg = huaweiPkg,
+            minVersion = 82,
+            androidSdk = 31,
+            webMessageSupported = true,
+            cache = cache,
+            force = false,
+        )
+        assertEquals(WebViewCheckStatus.UNCHECKED, legacyHuawei.status)
+
+        // 7. 若后台已显式探测过（chromeMajorProbed=true）且 UA 仍无 Chrome/ 标记，可正常复用探针缓存，不反复重测。
+        cache.writeCheck(
+            huaweiKey,
+            WebViewCheckStatus.READY,
+            null,
+            mapOf("h264Sdp" to true, "chromeMajorProbed" to true),
+            chromeMajor = null,
+        )
+        val probedNoChrome = evaluateQuickWebViewCheck(
+            pkg = huaweiPkg,
+            minVersion = 82,
+            androidSdk = 31,
+            webMessageSupported = true,
+            cache = cache,
+            force = false,
+        )
+        assertEquals(WebViewCheckStatus.READY, probedNoChrome.status)
+        assertTrue(probedNoChrome.fromCache)
+
+        // 8. 系统完全拿不到 WebView 包时仍报 INDETERMINATE。
+        val missing = evaluateQuickWebViewCheck(
+            pkg = WebViewPackageInfo(null, null, null),
+            minVersion = 82,
+            androidSdk = 34,
+            webMessageSupported = true,
+            cache = cache,
+            force = false,
+        )
+        assertEquals(WebViewCheckStatus.INDETERMINATE, missing.status)
+        assertEquals("webview_package_unavailable", missing.reason)
+
+        // 9. 探针终判：哪怕接口检测全过，只要解析出真实 Chromium 主版本 < minVersion 依然报 VERSION_TOO_LOW。
+        assertEquals(
+            WebViewCheckStatus.VERSION_TOO_LOW to "version_too_low",
+            finalizeCapabilityProbeResult(resolvedMajor = 78, minVersion = 82, probe = fullProbePayload(), webMessageSupported = true),
+        )
+        assertEquals(
+            WebViewCheckStatus.READY to null,
+            finalizeCapabilityProbeResult(resolvedMajor = 116, minVersion = 82, probe = fullProbePayload(), webMessageSupported = true),
+        )
+        assertEquals(
+            WebViewCheckStatus.READY to null,
+            finalizeCapabilityProbeResult(resolvedMajor = null, minVersion = 82, probe = fullProbePayload(), webMessageSupported = true),
+        )
+    }
+
+    @Test
     fun connectOutcomeTracksCompatibilityCodesAndPreservesVerifiedOk() {
         val store = MemoryCapabilityStore()
         val cache = WebViewCapabilityCache(store, nowMs = { 1_700_000_000_000L })

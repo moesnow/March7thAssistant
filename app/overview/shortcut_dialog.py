@@ -4,10 +4,11 @@ from dataclasses import replace
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QTreeWidgetItem, QVBoxLayout, QWidget
 from qfluentwidgets import (
-    Action, BodyLabel, ComboBox, DropDownPushButton, FluentIcon as FIF, InfoBar, InfoBarPosition,
+    Action, BodyLabel, ComboBox, DropDownPushButton, FluentIcon as FIF, InfoBarPosition,
     LineEdit, MessageBoxBase, PushButton, RoundMenu, SubtitleLabel, ToolButton, TreeWidget,
 )
 
+from app.components.notice_bar import InfoBar
 from module.config import cfg
 from module.localization import tr
 from module.overview.shortcuts import (
@@ -24,7 +25,7 @@ def _icon_names():
         "UiIcon.CLIPBOARD_TASK": tr("任务清单"), "UiIcon.COIN_STACK": tr("货币战争"),
         "UiIcon.PLANET": tr("宇宙"), "UiIcon.MAP": tr("地图"), "UiIcon.TROPHY": tr("奖杯"),
         "UiIcon.TICKET": tr("兑换码"), "UiIcon.EXPORT": tr("导出"), "UiIcon.COMPASS": tr("指南针"),
-        "UiIcon.FOOD": tr("欢闹厨房"), "UiIcon.PEOPLE_CHAT": tr("自动对话"), "UiIcon.SEND": tr("发送"), "UiIcon.REFRESH": tr("刷新"),
+        "UiIcon.FOOD": tr("欢闹厨房"), "UiIcon.SOUND_WAVE": tr("二相乐园游梦记"), "UiIcon.PEOPLE_CHAT": tr("自动对话"), "UiIcon.SEND": tr("发送"), "UiIcon.REFRESH": tr("刷新"),
         "UiIcon.CLOUD_DOWNLOAD": tr("下载"), "UiIcon.TOOLBOX": tr("工具箱"), "UiIcon.GIFT": tr("礼物"),
         "UiIcon.LIST": tr("列表"), "UiIcon.STAR": tr("星星"),
         "UiIcon.WAND": tr("权杖"),

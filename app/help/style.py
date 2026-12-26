@@ -4,6 +4,7 @@ import sys
 from PySide6.QtGui import QColor, QFont
 from qfluentwidgets import getFont, isDarkTheme
 
+from app.common.fonts import mono_font_families
 from app.overview.style import accent, notice_colors, tone, with_alpha
 from app.pages.common import is_evernight
 
@@ -14,12 +15,12 @@ LINE = 1.75
 
 
 def _mono_families():
-    if sys.platform == "darwin":
-        return ["Menlo", "PingFang SC"]
-    return ["Cascadia Mono", "Consolas", "Microsoft YaHei UI", "Microsoft YaHei"]
+    default = ["Menlo", "PingFang SC"] if sys.platform == "darwin" else [
+        "Cascadia Mono", "Consolas", "Microsoft YaHei UI", "Microsoft YaHei",
+    ]
+    return list(mono_font_families(default))
 
 
-MONO_FAMILIES = _mono_families()
 CALLOUT_TONES = {"info": "info", "tip": "success", "warning": "warning", "danger": "error", "declaration": "neutral"}
 
 # 代码块在浅色和深色主题下都用深色底，和效果图一致。

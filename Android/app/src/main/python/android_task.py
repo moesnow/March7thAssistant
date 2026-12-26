@@ -1,6 +1,7 @@
 """Chaquopy 入口。游戏任务、界面图、OCR 和 Android 控制器都来自仓库。"""
 from datetime import datetime
 from functools import lru_cache, reduce
+import hashlib
 from hashlib import file_digest
 import importlib
 import inspect
@@ -11,6 +12,7 @@ from pathlib import Path
 import sys
 import time
 import traceback
+import zipfile
 
 
 _MODELS = {
@@ -48,6 +50,15 @@ WEBCLOUD_SINGLE_STEPS = {
     "PURE_FICTION": "虚构叙事",
     "APOCALYPTIC": "末日幻影",
     "UNKNOWABLE": "模拟宇宙·不可知域",
+    "DREAMLAND": "二相乐园游梦记",
+}
+# 停在要用户自己处理的地方：原因作为本轮结果交回 App，由首页写清接下来怎么做，不算任务出错。
+# 键是异常的 reason，值是日志里的说明。Kotlin 的 HandOff 与这些键对应，test_android_webcloud_entry.py 会对照。
+WEBCLOUD_HANDOFFS = {
+    "dreamland_epilogue_walk": "10 关剧情已打完，还差尾声「回旋」：这段要自己跑图找艾莲，跑完再回来继续",
+    "unknowable_tomb_locked": "「谁人的陵寝」还没解锁：前面的剧情关要自己打完，解锁后再回来开始",
+    "unknowable_story_required": "遇到「混沌涟漪」剧情：这段要自己打完，再回来继续",
+    "unknowable_timeout": "已到单局时限，先停在这里。对局还留着，再开始会接着打",
 }
 PROGRESS_KEYS = (
     "power_plan",
@@ -92,6 +103,7 @@ WEBCLOUD_TASKS = frozenset({
     "PURE_FICTION",
     "APOCALYPTIC",
     "UNKNOWABLE",
+    "DREAMLAND",
 })
 # 网页版 PC 云游戏固定配置：屏蔽安卓无意义项或强制云游戏兼容项。
 WEBCLOUD_FIXED_SETTINGS = {
@@ -103,6 +115,8 @@ WEBCLOUD_FIXED_SETTINGS = {
     "asset_lc3_star_superimpose_enable": False,
     "weekly_divergent_stable_mode": True,
     "unknowable_debug": False,
+    # 运行时点不了游戏画面，没法停下来等人看剧情。
+    "dreamland_skip_story": True,
     "cloud_game_login_timeout": 10,
 }
 # 虚拟屏的画面尺寸。出错时只保存整屏画面，局部截图不留。
@@ -112,6 +126,8 @@ WEBCLOUD_FRAME_SIZE = (1920, 1080)
 _MISSING = object()
 # 循环模式连续失败保护上限，避免异常页面死循环白耗云游戏时长。
 _WEBCLOUD_LOOP_MAX_CONSECUTIVE_FAILURES = 3
+# 二相乐园游梦记整轮的时限（分钟）。手机打得慢，比电脑版的 90 分钟放宽一倍。
+_DREAMLAND_MAX_MINUTES = 180
 # Kotlin 的 TaskConfig.toSettings() 每轮都写全这些键，界面契约里有对照表。
 SETTING_KEYS = frozenset({
     # 体力与副本
@@ -246,6 +262,108 @@ def _ncnn_ocr_parameters(workdir_str):
     }
 
 
+class _ApkCorruptedError(RuntimeError):
+    """安装包内置运行库（Chaquopy .imy）校验失败时抛出的结构化异常。"""
+
+    code = "apk_corrupted"
+
+
+def _find_exception_in_chain(error, exc_type):
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, exc_type):
+            return current
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _sha1_reader(read_chunk, remaining=None):
+    digest = hashlib.sha1()
+    left = remaining
+    while True:
+        size = 256 * 1024 if left is None else min(256 * 1024, left)
+        if size <= 0:
+            break
+        chunk = read_chunk(size)
+        if not chunk:
+            break
+        digest.update(chunk)
+        if left is not None:
+            left -= len(chunk)
+    return digest.hexdigest()
+
+
+def _log_apk_zip_diagnostics(log, error):
+    """遇到 zipfile.BadZipFile 时采集只读的 APK 与 requirements-common.imy 完整性线索。"""
+    log.error(f"安装包内置运行库损坏（zipfile.BadZipFile）：{error}")
+    try:
+        from com.chaquo.python import Python
+        import java.chaquopy
+
+        context = Python.getPlatform().getApplication()
+        source_dir = str(context.getApplicationInfo().sourceDir or "")
+        apk_size = os.path.getsize(source_dir) if source_dir and os.path.isfile(source_dir) else None
+
+        expected_sha1 = None
+        build_file = java.chaquopy.AssetFile(context, "chaquopy/build.json")
+        try:
+            build_meta = json.loads(build_file.read().decode("utf-8"))
+            expected_sha1 = (build_meta.get("assets") or {}).get("requirements-common.imy")
+        finally:
+            build_file.close()
+
+        uncompressed = False
+        offset = None
+        length = None
+        fd_note = None
+        try:
+            afd = context.getAssets().openFd("chaquopy/requirements-common.imy")
+            try:
+                uncompressed = True
+                offset = int(afd.getStartOffset())
+                length = int(afd.getLength())
+            finally:
+                afd.close()
+        except Exception as fd_error:
+            fd_note = f"{type(fd_error).__name__}: {fd_error}"
+
+        asset_sha1 = None
+        try:
+            asset_file = java.chaquopy.AssetFile(context, "chaquopy/requirements-common.imy")
+            try:
+                asset_sha1 = _sha1_reader(asset_file.read)
+            finally:
+                asset_file.close()
+        except Exception as read_error:
+            asset_sha1 = f"error({type(read_error).__name__})"
+
+        file_sha1 = None
+        if uncompressed and source_dir and offset is not None and length is not None and os.path.isfile(source_dir):
+            try:
+                with open(source_dir, "rb") as handle:
+                    handle.seek(offset)
+                    file_sha1 = _sha1_reader(handle.read, remaining=length)
+            except Exception as file_error:
+                file_sha1 = f"error({type(file_error).__name__})"
+
+        parts = [
+            f"apk_size={apk_size}",
+            f"imy_uncompressed={uncompressed}",
+            f"expected_sha1={expected_sha1}",
+            f"asset_sha1={asset_sha1}",
+            f"file_sha1={file_sha1}",
+        ]
+        if offset is not None and length is not None:
+            parts.append(f"imy_range={offset}+{length}")
+        if fd_note:
+            parts.append(f"openFd={fd_note}")
+        log.warning("安装包运行库完整性诊断：" + ", ".join(parts))
+    except Exception as diag_error:
+        log.debug(f"跳过安装包运行库完整性诊断：{diag_error}")
+
+
 def _init_android_ocr(ocr, bridge, log, workdir=None):
     """统一初始化 Android OCR：优先使用 NCNN 纯 CPU FP32，异常或首启崩溃时自动回退 ORT。"""
     bridge.ocrStarting()
@@ -255,13 +373,24 @@ def _init_android_ocr(ocr, bridge, log, workdir=None):
     try:
         ncnn_cfg = _ncnn_ocr_parameters(root)
     except Exception as error:
+        bad_zip = _find_exception_in_chain(error, zipfile.BadZipFile)
+        if bad_zip is not None:
+            _log_apk_zip_diagnostics(log, bad_zip)
+            raise _ApkCorruptedError(f"安装包内置运行库损坏：{bad_zip}") from error
         log.warning(f"未启用 NCNN OCR，将使用 ONNXRuntime(CPU)：{error}")
 
-    ocr.instance_ocr(
-        force_onnx=(ncnn_cfg is None),
-        runtime_params=_ocr_parameters,
-        ncnn_config=ncnn_cfg,
-    )
+    try:
+        ocr.instance_ocr(
+            force_onnx=(ncnn_cfg is None),
+            runtime_params=_ocr_parameters,
+            ncnn_config=ncnn_cfg,
+        )
+    except Exception as error:
+        bad_zip = _find_exception_in_chain(error, zipfile.BadZipFile)
+        if bad_zip is not None:
+            _log_apk_zip_diagnostics(log, bad_zip)
+            raise _ApkCorruptedError(f"安装包内置运行库损坏：{bad_zip}") from error
+        raise
     elapsed = time.monotonic() - started
     bridge.ocrReady(round(elapsed * 1000))
     resolved = getattr(ocr, "_resolved_mode", None)
@@ -864,6 +993,46 @@ def _run_webcloud_loop(task_label, run_once, bridge, log):
                 return False
 
 
+def _run_webcloud_dreamland(log, on_summary):
+    """二相乐园游梦记，流程和电脑版相同。"""
+    from tasks.base.task_steps import FATAL_GAME_ERRORS, GameRecoveryError
+    from tools.dreamland import enter_dreamland, fast_input, run_flow
+
+    try:
+        with fast_input():
+            enter_dreamland(timeout=90, echo=log.info)
+            completed = run_flow(max_minutes=_DREAMLAND_MAX_MINUTES, echo=log.info)
+    except RuntimeError as error:
+        if isinstance(error, FATAL_GAME_ERRORS) or getattr(error, "code", None):
+            raise
+        # 进不了活动、前置未完成、连续打不过、停在「回旋」时抛出的都是一句说明，按这一步没完成处理，不当成程序出错。
+        log.debug(traceback.format_exc())
+        failure = GameRecoveryError(str(error))
+        failure.reason = getattr(error, "reason", None)
+        raise failure from error
+    if completed:
+        on_summary("奖励全部领完")
+    else:
+        log.error("还有限时项没清完，请到活动内「限时奖励」看进度")
+    return completed
+
+
+def _run_webcloud_unknowable(on_summary):
+    """模拟宇宙·不可知域，结束后交回一句结果给「上次运行」。"""
+    from tasks.weekly.unknowable import UnknowableDomain
+
+    domain = UnknowableDomain()
+    done = domain.start()
+    if domain.mode == "庸众集":
+        on_summary("六个关卡都已打勾")
+    elif domain.completed:
+        on_summary(f"通关 {domain.completed} 次")
+    else:
+        # 关了「战败后继续」，或第四位面轮次不够，都会正常结束，但没有计入通关。
+        on_summary("打完第三位面，轮次不够没进第四位面" if domain.fourth_skipped else "战败，没有通关")
+    return done
+
+
 _WEBCLOUD_BOOT_CANDIDATES = frozenset({"main", "menu", "monthly_card", "click_enter", "start_game"})
 _WEBCLOUD_NON_READY_SCREENS = frozenset({"click_enter", "start_game", "enter_cloud_game", "monthly_card"})
 _WEBCLOUD_MAX_UNRESPONSIVE_ENTRY_CLICKS = 4
@@ -1036,7 +1205,8 @@ def _wait_for_webcloud_game_ready(controller, screen, auto, bridge, cfg, log, *,
                     return True
             if (now - last_ocr_check_at) >= 12.0:
                 last_ocr_check_at = now
-                if hasattr(screen, "dismiss_story_recap") and screen.dismiss_story_recap(take_screenshot=False):
+                dismiss_popup = getattr(screen, "dismiss_startup_popup", None) or getattr(screen, "dismiss_story_recap", None)
+                if callable(dismiss_popup) and dismiss_popup(take_screenshot=False):
                     _sleep_webcloud_startup(2.0, bridge)
                     continue
             if clicked_enter_at is not None and (now - clicked_enter_at) >= 20.0 and (now - last_esc_at) >= 8.0:
@@ -1191,6 +1361,8 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
             importlib.import_module("tasks.challenge")
         elif task == "UNKNOWABLE":
             importlib.import_module("tasks.weekly.unknowable")
+        elif task == "DREAMLAND":
+            importlib.import_module("tools.dreamland")
         build_target = sys.modules.get("tasks.daily.buildtarget")
         if build_target is not None:
             build_target.BuildTarget.reset()
@@ -1246,12 +1418,16 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
             bridge.reportStep(name, state, detail)
 
         def run_single_step(step_name, action):
+            """没完成时返回 False，停在要用户自己处理的地方时返回 WEBCLOUD_HANDOFFS 里的原因。"""
             report_step(step_name, "started")
             try:
                 ok = action()
             except GameRecoveryError as error:
                 if getattr(error, "code", None):
                     raise
+                if error.reason in WEBCLOUD_HANDOFFS:
+                    log.warning(WEBCLOUD_HANDOFFS[error.reason])
+                    return error.reason
                 log.error(f"{step_name}未完成：{error}")
                 ok = False
             except FATAL_GAME_ERRORS:
@@ -1324,10 +1500,14 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                 lambda: pc_challenge.start(mode_map[task]),
             )
         elif task == "UNKNOWABLE":
-            from tasks.weekly.unknowable import UnknowableDomain
             succeeded = run_single_step(
                 WEBCLOUD_SINGLE_STEPS["UNKNOWABLE"],
-                lambda: UnknowableDomain().start(),
+                lambda: _run_webcloud_unknowable(keep_summary),
+            )
+        elif task == "DREAMLAND":
+            succeeded = run_single_step(
+                WEBCLOUD_SINGLE_STEPS["DREAMLAND"],
+                lambda: _run_webcloud_dreamland(log, keep_summary),
             )
         else:
             log.error(f"网页云游戏暂不支持任务：{task}")
@@ -1335,6 +1515,8 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
 
         if bridge.isCancelled():
             return "stopped"
+        if succeeded in WEBCLOUD_HANDOFFS:
+            return succeeded
         if succeeded is False:
             return "task_failed"
         if summary:
@@ -1346,7 +1528,14 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
     except Exception as error:
         if bridge.isCancelled():
             return "stopped"
-        code = getattr(error, "code", "runtime_error")
+        code = getattr(error, "code", None)
+        if code is None:
+            bad_zip = _find_exception_in_chain(error, zipfile.BadZipFile)
+            if bad_zip is not None:
+                _log_apk_zip_diagnostics(log, bad_zip)
+                code = "apk_corrupted"
+            else:
+                code = "runtime_error"
         try:
             if code in ("webview_not_logged_in", "manual_action_required"):
                 log.error(f"{code}：{error}")
@@ -1658,8 +1847,16 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                     return "stopped"
                 except Exception as evidence_error:
                     log.debug(f"启动或停帧中止时补采系统诊断失败：{evidence_error}")
+        code = getattr(error, "code", None)
+        if code is None:
+            bad_zip = _find_exception_in_chain(error, zipfile.BadZipFile)
+            if bad_zip is not None:
+                _log_apk_zip_diagnostics(log, bad_zip)
+                code = "apk_corrupted"
+            else:
+                code = "runtime_error"
         try:
-            if getattr(error, "code", None) == "disconnected":
+            if code == "disconnected":
                 if session is not None:
                     session.report_disconnection(error)
                 else:
@@ -1671,7 +1868,6 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             return "stopped"
         if bridge.isCancelled():
             return "stopped"
-        code = getattr(error, "code", "runtime_error")
         if code == "manual_action_required":
             # 看门狗只知道窗口超时。识别到具体原因时另行通知界面，保留原错误码和诊断日志。
             action = getattr(error, "manual_action", None)

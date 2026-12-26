@@ -1,6 +1,6 @@
 from typing import Union
 
-from PySide6.QtCore import Qt, Signal, QSize
+from PySide6.QtCore import QSignalBlocker, Qt, Signal, QSize
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QLabel, QToolButton
 from qfluentwidgets import (SettingCard, FluentIconBase, SwitchButton, IndicatorPosition,
@@ -22,7 +22,7 @@ class RangeSettingCard1(SettingCard):
 
     valueChanged = Signal(int)
 
-    def __init__(self, configname: str, Range: dict, icon: Union[str, QIcon, FluentIconBase], title, content=None, parent=None):
+    def __init__(self, configname: str, Range: dict, icon: Union[str, QIcon, FluentIconBase], title, content=None, parent=None, *, special_max: tuple[int, str] | None = None):
         """
         Parameters
         ----------
@@ -40,9 +40,15 @@ class RangeSettingCard1(SettingCard):
 
         parent: QWidget
             parent widget
+
+        special_max: tuple[int, str] | None
+            可选的滑块最右端特殊档位 (config_value, label_text)，例如 (0, "无限制")
         """
         super().__init__(icon, title, content, parent)
         self.configname = configname
+        self._min_value = int(Range[0])
+        self._max_value = int(Range[1])
+        self._special_max = special_max
         self.slider = _Slider(Qt.Horizontal, self)
         self.valueLabel = QLabel(self)
         self.slider.setMinimumWidth(140)
@@ -62,9 +68,9 @@ class RangeSettingCard1(SettingCard):
 
         # 监听主题变化
         qconfig.themeChanged.connect(self.updateButtonStyle)
-        self.slider.setRange(Range[0], Range[1])
-        self.slider.setValue(int(cfg.get_value(self.configname)))
-        self.valueLabel.setNum(int(cfg.get_value(self.configname)))
+        slider_max = self._max_value + 1 if self._special_max is not None else self._max_value
+        self.slider.setRange(self._min_value, slider_max)
+        self.setConfigValue(cfg.get_value(self.configname))
 
         self.hBoxLayout.addStretch(1)
         self.hBoxLayout.addWidget(self.valueLabel, 0, Qt.AlignmentFlag.AlignRight)
@@ -82,16 +88,51 @@ class RangeSettingCard1(SettingCard):
         self.minusButton.clicked.connect(self.decreaseValue)        # 连接按钮信号
         self.plusButton.clicked.connect(self.increaseValue)        # 连接按钮信号
 
-    def __onValueChanged(self, value: int):
+    def _config_to_slider(self, value: int) -> int:
+        if self._special_max is not None and value == self._special_max[0]:
+            return self._max_value + 1
+        return max(self._min_value, min(self._max_value, value))
+
+    def _slider_to_config(self, slider_value: int) -> int:
+        if self._special_max is not None and slider_value > self._max_value:
+            return self._special_max[0]
+        return slider_value
+
+    def _updateValueLabel(self, config_value: int) -> None:
+        if self._special_max is not None and config_value == self._special_max[0]:
+            self.valueLabel.setText(self._special_max[1])
+        else:
+            self.valueLabel.setNum(config_value)
+        self.valueLabel.adjustSize()
+
+    def setConfigValue(self, value) -> None:
+        """刷新显示而不写回配置。"""
+        if isinstance(value, bool):
+            config_value = self._special_max[0] if self._special_max is not None else self._min_value
+        else:
+            try:
+                config_value = int(value)
+            except (TypeError, ValueError, OverflowError):
+                config_value = self._special_max[0] if self._special_max is not None else self._min_value
+        slider_value = self._config_to_slider(config_value)
+        shown_value = self._slider_to_config(slider_value)
+        with QSignalBlocker(self.slider):
+            self.slider.setValue(slider_value)
+        self._updateValueLabel(shown_value)
+
+    def __onValueChanged(self, slider_value: int):
         """ slider value changed slot """
-        self.setValue(value)
-        self.valueChanged.emit(value)
+        config_value = self._slider_to_config(slider_value)
+        self.setValue(config_value)
+        self.valueChanged.emit(config_value)
 
     def setValue(self, value):
-        cfg.set_value(self.configname, value)
-        self.valueLabel.setNum(value)
-        self.valueLabel.adjustSize()
-        self.slider.setValue(value)
+        slider_value = self._config_to_slider(int(value))
+        config_value = self._slider_to_config(slider_value)
+        cfg.set_value(self.configname, config_value)
+        self._updateValueLabel(config_value)
+        with QSignalBlocker(self.slider):
+            self.slider.setValue(slider_value)
 
     def decreaseValue(self):
         value = self.slider.value()

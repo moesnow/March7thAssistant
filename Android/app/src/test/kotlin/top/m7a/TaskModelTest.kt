@@ -88,7 +88,7 @@ class TaskModelTest {
         ),
         "adb_game_client" to "cn",
         "cloud_game_use_paid_time" to false,
-        "cloud_game_max_queue_time" to 60,
+        "cloud_game_max_queue_time" to 0,
         "cloud_game_use_mobile_data" to false,
         "cloud_game_compatible_mode" to true,
         "activity_enable" to true,
@@ -473,7 +473,10 @@ class TaskModelTest {
         assertTrue(decoded.cloudMobileData)
         assertFalse(decoded.cloudCompatibleMode)
         assertTrue(decodeTaskConfig("{}").cloudCompatibleMode)
-        assertFalse(custom.copy(cloudQueueMinutes = 0).isValid)
+        assertEquals(0, TaskConfig.DEFAULT_QUEUE_MINUTES)
+        assertTrue(custom.copy(cloudQueueMinutes = 0).isValid)
+        assertEquals(0, decodeTaskConfig(custom.copy(cloudQueueMinutes = 0).encode()).cloudQueueMinutes)
+        assertFalse(custom.copy(cloudQueueMinutes = -1).isValid)
         assertTrue(custom.isValid)
     }
 
@@ -620,8 +623,8 @@ class TaskModelTest {
         assertTrue(decoded.isValid)
         assertEquals(108, decoded.toSettings(catalog).size)
 
-        // 网页版云游戏开放全部 13 项电脑版任务；ADB 触屏仅保留 4 项。
-        assertEquals(13, WEBVIEW_CLOUD_TASKS.size)
+        // 网页版云游戏开放全部 14 项电脑版任务；ADB 触屏仅保留 4 项。
+        assertEquals(14, WEBVIEW_CLOUD_TASKS.size)
         assertEquals(setOf(TaskId.ROUTINE, TaskId.DAILY, TaskId.POWER, TaskId.REDEEM), ADB_TASKS)
         for (id in TaskId.entries) {
             assertTrue(id.name, id.isSupportedIn(RunMode.WEBVIEW_CLOUD))

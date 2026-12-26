@@ -4,10 +4,11 @@ from contextlib import ExitStack
 
 from PySide6.QtCore import (QAbstractAnimation, QCoreApplication, QEasingCurve, QEvent, QObject, QPropertyAnimation,
                             QSignalBlocker, Signal, QSize, Qt, QTimer, QVariantAnimation)
-from PySide6.QtGui import QCursor, QIcon, QMouseEvent
+from PySide6.QtGui import QCursor, QIcon, QMouseEvent, QPixmap
 from PySide6.QtWidgets import QGraphicsOpacityEffect
-from qfluentwidgets import NavigationTreeWidget, ToolButton, ToolTipFilter, setCustomStyleSheet
+from qfluentwidgets import NavigationTreeWidget, ToolButton, ToolTipFilter, isDarkTheme, setCustomStyleSheet
 
+from app.common.christmas import christmas_clock, is_christmas
 from app.components.window_frame import hold_sidebar_frame
 from app.overview import style
 from module.localization import tr
@@ -89,6 +90,7 @@ class WindowSidebar(QObject):
         window.installEventFilter(self)
         self._watchWindowHandle()
         self._setWidth(initial_width)
+        christmas_clock().changed.connect(self.retranslateUi)
         self.retranslateUi()
         self.button.show()
         if window.underMouse():
@@ -98,8 +100,15 @@ class WindowSidebar(QObject):
     def retranslateUi(self):
         compact = self.targetWidth == COMPACT_WIDTH
         label = tr("展开侧边栏") if compact else tr("收起侧边栏")
-        motif = 'evernight-brooch' if self.window._evernight_active else 'march-clasp'
-        self.button.setIcon(QIcon(f'./assets/app/images/sidebar/{motif}.svg'))
+        evernight = self.window._evernight_active
+        motif = 'evernight-brooch' if evernight else 'march-clasp'
+        icon = QIcon(f'./assets/app/images/sidebar/{motif}.svg')
+        if is_christmas():
+            mode = 'evernight' if evernight else 'dark' if isDarkTheme() else 'light'
+            flake = QPixmap(f'./assets/app/images/christmas/{mode}-flake.webp')
+            if not flake.isNull():
+                icon = QIcon(flake)
+        self.button.setIcon(icon)
         self.button.setAccessibleName(label)
         self.button.setToolTip(label)
 

@@ -77,7 +77,12 @@ internal fun StatusScreen(state: TaskState, lastLog: String?, navigator: Navigat
             PanelCard {
                 ScreensDiagram(state)
                 Spacer(Modifier.height(14.dp))
-                BodyText(tr(whereCaption(state)))
+                val gameNotice = state.gameNoticeText
+                if (gameNotice != null) {
+                    Notice(state.gameNoticeLevel, tr(gameNotice))
+                } else {
+                    BodyText(tr(whereCaption(state)))
+                }
             }
 
             SectionLabel(tr(R.string.status_details))
@@ -202,9 +207,11 @@ private fun gameLocation(state: TaskState): String {
     }
 }
 
-private fun whereCaption(state: TaskState): Int = state.gameNoticeText ?: when {
-    state.game == GameState.FLASHING -> R.string.game_flashing_detail
-    state.game == GameState.RETURNING -> R.string.home_returning_detail
+internal fun whereCaption(state: TaskState): Int = when {
+    state.phase == TaskPhase.STOPPING -> R.string.home_stopping_detail
+    state.phase == TaskPhase.CLEANING -> R.string.home_cleaning_detail
+    state.showGameNotice && state.game == GameState.FLASHING -> R.string.game_flashing_detail
+    state.showGameNotice && state.game == GameState.RETURNING -> R.string.home_returning_detail
     onVirtual(state) && state.panelOff -> R.string.status_where_virtual_panel_off
     onVirtual(state) -> R.string.status_where_virtual
     state.displayId != null -> R.string.status_where_waiting
@@ -319,7 +326,7 @@ private fun Timeline(state: TaskState, result: RunNotice?) {
     val title = when (result) {
         null -> R.string.timeline_result
         RunNotice.PARTIAL -> result.pill
-        RunNotice.FAILED -> errorInfo(
+        RunNotice.FAILED, RunNotice.HANDOFF -> errorInfo(
             state.noticeCode, shizukuStopped = state.shizukuStopped, shizukuStopRisk = state.shizukuStopRisk,
         )?.title ?: R.string.phase_failed
         else -> state.phase.label
@@ -329,7 +336,11 @@ private fun Timeline(state: TaskState, result: RunNotice?) {
         when (state.phase) {
             TaskPhase.SUCCEEDED -> state.summary?.let { BodyText(it) }
             TaskPhase.FAILED -> BodyText(
-                if (state.failedStepCount > 0) tr(R.string.home_partial, state.failedStepCount) else tr(R.string.timeline_failed_detail)
+                when {
+                    result == RunNotice.HANDOFF -> errorInfo(state.noticeCode)!!.adviceText()
+                    state.failedStepCount > 0 -> tr(R.string.home_partial, state.failedStepCount)
+                    else -> tr(R.string.timeline_failed_detail)
+                }
             )
             TaskPhase.STOPPED -> BodyText(tr(R.string.home_stopped_detail))
             else -> Unit

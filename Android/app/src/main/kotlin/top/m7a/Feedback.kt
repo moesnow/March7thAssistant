@@ -394,11 +394,14 @@ internal fun Context.environmentSnapshot(
     val colorCorrection = runCatching {
         Settings.Secure.getInt(contentResolver, "accessibility_display_daltonizer_enabled", 0) == 1
     }.getOrNull()
+    val signature = checkAppSignature()
     return linkedMapOf(
-        "app" to linkedMapOf(
+        "app" to linkedMapOf<String, Any?>(
             "version" to BuildConfig.VERSION_NAME, "version_code" to BuildConfig.VERSION_CODE,
             "build_type" to BuildConfig.BUILD_TYPE, "package" to packageName,
-        ),
+        ).apply {
+            putAll(signature.reportFields())
+        },
         "run_mode" to runMode.wireName(),
         "device" to linkedMapOf(
             "manufacturer" to Build.MANUFACTURER, "brand" to Build.BRAND, "model" to Build.MODEL,
@@ -569,6 +572,9 @@ internal fun feedbackSummary(sources: FeedbackSources, frames: List<FeedbackFram
         }
         appendLine()
         appendLine("手机：${device["manufacturer"]} ${device["model"]}（${device["device"]}）${device["market_name"]?.let { " · $it" }.orEmpty()}")
+        formatAppSignatureSummary(env.child("app"))?.let { signatureSummary ->
+            appendLine("安装包签名：$signatureSummary")
+        }
         appendLine("系统：Android ${system["release"]}（API ${system["sdk"]}），安全补丁 ${system["security_patch"]}")
         (system["rom"] as? Map<*, *>)?.takeIf { it.isNotEmpty() }?.let { rom ->
             appendLine("系统版本：" + rom.entries.joinToString("；") { "${it.key}=${it.value}" })

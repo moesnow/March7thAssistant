@@ -37,13 +37,14 @@ internal data class WebViewCapabilityKey(
     val checkVersion: Int = CAPABILITY_CHECK_VERSION,
 )
 
-/** 缓存落盘的确定态预检记录（仅存匿名技术项，不含任何账号信息）。 */
+/** 落盘缓存的确定态预检记录（仅存匿名技术项，不含任何账号信息）。 */
 internal data class CachedCapabilityEntry(
     val key: WebViewCapabilityKey,
     val status: WebViewCheckStatus,
     val reason: String?,
     val probeDetails: Map<String, Any?>,
     val checkedAtMs: Long,
+    val chromeMajor: Int? = null,
 )
 
 /** 首次正式连接确认记录（同样按 4 项环境键绑定，任一项变化即失效）。 */
@@ -198,17 +199,38 @@ internal fun evaluateCapabilityProbeResult(
     }
 }
 
-/** 规范化检测页返回的诊断字段（白名单提取，防止非预期类型或脏字段进入缓存与上报）。 */
+/** 结合真实 Chromium 内核主版本号与本地检测页结果做最终判定：低于最低版本门槛始终优先报 VERSION_TOO_LOW。 */
+internal fun finalizeCapabilityProbeResult(
+    resolvedMajor: Int?,
+    minVersion: Int,
+    probe: Map<*, *>?,
+    webMessageSupported: Boolean,
+): Pair<WebViewCheckStatus, String?> {
+    if (resolvedMajor != null && resolvedMajor < minVersion) {
+        return WebViewCheckStatus.VERSION_TOO_LOW to "version_too_low"
+    }
+    return evaluateCapabilityProbeResult(probe, webMessageSupported)
+}
+
+/** 规范化检测页返回的诊断字段（白名单提取，防止非预期类型或脏字段进入缓存与上报；不落盘原始 User-Agent）。 */
 internal fun sanitizeProbeDetails(
     probe: Map<*, *>?,
     webMessageSupported: Boolean,
     docStartScriptSupported: Boolean,
     arrayBufferSupported: Boolean,
+    chromeMajor: Int? = null,
+    chromeMajorProbed: Boolean = false,
 ): Map<String, Any?> {
     val out = LinkedHashMap<String, Any?>()
     out["webMessageListener"] = webMessageSupported
     out["documentStartScript"] = docStartScriptSupported
     out["webMessageArrayBuffer"] = arrayBufferSupported
+    if (chromeMajor != null && chromeMajor >= MIN_PLAUSIBLE_CHROMIUM_MAJOR) {
+        out["chromeMajor"] = chromeMajor
+    }
+    if (chromeMajorProbed) {
+        out["chromeMajorProbed"] = true
+    }
     if (probe != null) {
         val boolKeys = listOf(
             "proxy", "webSocket", "rtcPeerConnection", "rtcDataChannel",
@@ -278,7 +300,11 @@ internal class WebViewCapabilityCache(
         val details = decodeDetails(map["probeDetails"])
         val reason = (map["reason"] as? String)?.takeIf { it.isNotBlank() }
         val checkedAt = (map["checkedAtMs"] as? Number)?.toLong() ?: 0L
-        CachedCapabilityEntry(savedKey, status, reason, details, checkedAt)
+        val chromeMajor = (
+            (map["chromeMajor"] as? Number)?.toInt()
+                ?: (details["chromeMajor"] as? Number)?.toInt()
+            )?.takeIf { it >= MIN_PLAUSIBLE_CHROMIUM_MAJOR }
+        CachedCapabilityEntry(savedKey, status, reason, details, checkedAt, chromeMajor)
     }
 
     fun writeCheck(
@@ -286,8 +312,10 @@ internal class WebViewCapabilityCache(
         status: WebViewCheckStatus,
         reason: String?,
         probeDetails: Map<String, Any?>,
+        chromeMajor: Int? = null,
     ) = synchronized(lock) {
         if (status != WebViewCheckStatus.READY && status != WebViewCheckStatus.UNSUPPORTED) return
+        val normalizedMajor = chromeMajor?.takeIf { it >= MIN_PLAUSIBLE_CHROMIUM_MAJOR }
         val payload = linkedMapOf<String, Any?>(
             "provider" to key.provider,
             "versionName" to key.versionName,
@@ -297,6 +325,7 @@ internal class WebViewCapabilityCache(
             "reason" to reason,
             "probeDetails" to probeDetails,
             "checkedAtMs" to nowMs(),
+            "chromeMajor" to normalizedMajor,
         )
         store.putString(KEY_CHECK, Json.encode(payload))
     }
@@ -393,10 +422,12 @@ internal class WebViewCapabilityCache(
 
 /**
  * 同步快速预检决策（不启动检测 WebView）：
- * 1. 先实时校验 WebView 包版本与 minVersion（低于下限直接返回 VERSION_TOO_LOW，绝不误用旧缓存）；
- * 2. 再校验 WEB_MESSAGE_LISTENER 宿主特性；
- * 3. 再查询 4 维键缓存（force=true 时跳过缓存）；
- * 4. 未命中缓存返回 UNCHECKED，提示工作线程运行本地空白能力检测页。
+ * 1. 无提供方且无版本号时返回 INDETERMINATE（包不可用）；
+ * 2. 结合实时解析的 Chromium 主版本与持久化缓存记录的真实内核主版本，实时校验 minVersion（低于下限直接返回 VERSION_TOO_LOW，绝不误用旧缓存）；
+ *    荣耀、华为等厂商定制包在尚未读取默认 UA 时 majorVersion 为 null，不会凭壳版本号（如 1.0.2.300）误判 VERSION_TOO_LOW；
+ * 3. 再校验 WEB_MESSAGE_LISTENER 宿主特性；
+ * 4. 再查询 4 维键缓存（force=true 时跳过缓存；非标准厂商包的旧版缓存若缺内核版本记录，先放回 UNCHECKED 触发后台核验）；
+ * 5. 未命中缓存返回 UNCHECKED，提示工作线程解析默认 UA 并运行本地空白能力检测页。
  */
 internal fun evaluateQuickWebViewCheck(
     pkg: WebViewPackageInfo,
@@ -407,13 +438,12 @@ internal fun evaluateQuickWebViewCheck(
     force: Boolean = false,
     checkVersion: Int = CAPABILITY_CHECK_VERSION,
 ): WebViewCapabilityReport {
-    val major = pkg.majorVersion
     val key = if (!pkg.versionName.isNullOrBlank()) {
         WebViewCapabilityKey(pkg.provider.orEmpty(), pkg.versionName, androidSdk, checkVersion)
     } else null
     val connect = key?.let { cache.readConnectOutcome(it) }
 
-    if (major == null) {
+    if (pkg.provider.isNullOrBlank() && pkg.versionName.isNullOrBlank()) {
         return WebViewCapabilityReport(
             status = WebViewCheckStatus.INDETERMINATE,
             provider = pkg.provider,
@@ -428,12 +458,16 @@ internal fun evaluateQuickWebViewCheck(
             lastConnectResult = connect?.lastResult,
         )
     }
-    if (major < minVersion) {
+
+    val cached = if (!force && key != null) cache.readCheck(key) else null
+    val effectiveMajor = pkg.majorVersion ?: cached?.chromeMajor
+
+    if (effectiveMajor != null && effectiveMajor < minVersion) {
         return WebViewCapabilityReport(
             status = WebViewCheckStatus.VERSION_TOO_LOW,
             provider = pkg.provider,
             versionName = pkg.versionName,
-            majorVersion = major,
+            majorVersion = effectiveMajor,
             minVersion = minVersion,
             androidSdk = androidSdk,
             checkVersion = checkVersion,
@@ -448,7 +482,7 @@ internal fun evaluateQuickWebViewCheck(
             status = WebViewCheckStatus.UNSUPPORTED,
             provider = pkg.provider,
             versionName = pkg.versionName,
-            majorVersion = major,
+            majorVersion = effectiveMajor,
             minVersion = minVersion,
             androidSdk = androidSdk,
             checkVersion = checkVersion,
@@ -459,30 +493,30 @@ internal fun evaluateQuickWebViewCheck(
             lastConnectResult = connect?.lastResult,
         )
     }
-    if (!force && key != null) {
-        val cached = cache.readCheck(key)
-        if (cached != null) {
-            return WebViewCapabilityReport(
-                status = cached.status,
-                provider = pkg.provider,
-                versionName = pkg.versionName,
-                majorVersion = major,
-                minVersion = minVersion,
-                androidSdk = androidSdk,
-                checkVersion = checkVersion,
-                fromCache = true,
-                reason = cached.reason,
-                probeDetails = cached.probeDetails,
-                firstConnectResult = connect?.firstResult,
-                lastConnectResult = connect?.lastResult,
-            )
-        }
+    val canReuseCache = cached != null && (
+        effectiveMajor != null || cached.probeDetails["chromeMajorProbed"] == true
+    )
+    if (canReuseCache) {
+        return WebViewCapabilityReport(
+            status = cached!!.status,
+            provider = pkg.provider,
+            versionName = pkg.versionName,
+            majorVersion = effectiveMajor,
+            minVersion = minVersion,
+            androidSdk = androidSdk,
+            checkVersion = checkVersion,
+            fromCache = true,
+            reason = cached.reason,
+            probeDetails = cached.probeDetails,
+            firstConnectResult = connect?.firstResult,
+            lastConnectResult = connect?.lastResult,
+        )
     }
     return WebViewCapabilityReport(
         status = WebViewCheckStatus.UNCHECKED,
         provider = pkg.provider,
         versionName = pkg.versionName,
-        majorVersion = major,
+        majorVersion = effectiveMajor,
         minVersion = minVersion,
         androidSdk = androidSdk,
         checkVersion = checkVersion,

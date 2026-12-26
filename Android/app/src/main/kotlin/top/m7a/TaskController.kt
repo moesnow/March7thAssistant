@@ -97,6 +97,8 @@ data class TaskState(
     val lastEchoDone: Long? = null,
     /** 各周期/月常/挑战任务的最近完成时间（键为 Python 时间戳名，值为毫秒时间戳）。 */
     val taskTimestamps: Map<String, Long> = emptyMap(),
+    /** 专项任务最近一次的情况和「已领完」标记，没跑过也没标过的不在里面。 */
+    val specials: Map<TaskId, SpecialRecord> = emptyMap(),
     /** 手机上装了的游戏客户端，回到前台和开始前刷新。 */
     val installedClients: Set<GameClient> = emptySet(),
     /** 本轮云·星穹铁道的启动阶段和最新排队进度（Python 记录的原文），不是云游戏时为空。 */
@@ -127,8 +129,10 @@ data class TaskState(
     val webViewCheck: WebViewCheckStatus = WebViewCheckStatus.UNCHECKED,
     /** 当前系统 WebView 提供方包名（如 com.google.android.webview）。 */
     val webViewProvider: String? = null,
-    /** 当前系统 WebView 版本号（如 156.0.8078.47）。 */
+    /** 当前系统 WebView 版本号（如 156.0.8078.47 或荣耀 1.0.2.300）。 */
     val webViewVersion: String? = null,
+    /** 解析出的系统 WebView 真实 Chromium 内核主版本号（用于校验与厂商包区分展示）。 */
+    val webViewMajorVersion: Int? = null,
     /** 要求的最低 Chromium 主版本号。 */
     val webViewMinVersion: Int = WebCloudHost.DEFAULT_MIN_WEBVIEW_VERSION,
     /** 官方云游戏网页登录态。 */
@@ -181,7 +185,8 @@ private fun TaskState.applyClientSelection(config: TaskConfig): TaskState {
         config.gameClient in installedClients
     val resolvedModeSwitch = config.runMode != this.config.runMode && phase == TaskPhase.FAILED && (
         (config.runMode == RunMode.WEBVIEW_CLOUD && errorCode in setOf("game_not_installed", "game_client_other", "permission_unavailable", "shizuku_unsupported")) ||
-            (config.runMode == RunMode.ADB && errorCode?.startsWith("webview_") == true)
+            // 停在要用户自己处理的地方也只对网页版有用；专项任务页还留着记录，换回来能接着看。
+            (config.runMode == RunMode.ADB && (errorCode?.startsWith("webview_") == true || handOff != null))
         )
     val nextTask = if (task.isSupportedIn(config.runMode)) task else TaskId.ROUTINE
     return if (resolvedMissingClient || resolvedModeSwitch) {
@@ -281,6 +286,7 @@ class TaskController private constructor(private val context: Context) {
             lastDailyDone = prefs.getLong(KEY_DAILY_DONE, 0).takeIf { it > 0 },
             lastEchoDone = prefs.getLong(KEY_ECHO_DONE, 0).takeIf { it > 0 },
             taskTimestamps = decodeTimestamps(prefs.getString(KEY_TASK_TIMESTAMPS, null)),
+            specials = decodeSpecials(prefs.getString(KEY_SPECIALS, null)),
         ).withStoredConfig(prefs.getString(KEY_CONFIG, null))
     )
     private val previewData = MutableStateFlow<GamePreviewSource?>(null)
@@ -553,6 +559,24 @@ class TaskController private constructor(private val context: Context) {
         return true
     }
 
+    /** 专项任务页的「标为已领完」和「恢复」。 */
+    fun setSpecialDone(task: TaskId, done: Boolean) {
+        if (SpecialTask.of(task) == null) return
+        stateData.update { it.withSpecialDone(task, if (done) System.currentTimeMillis() else null) }
+        saveSpecials()
+    }
+
+    /** 记下专项任务这一轮的情况，「已领完」标记不变；其他任务不记。 */
+    private fun recordSpecial(task: TaskId, ranAt: Long, result: String?, summary: String?) {
+        if (SpecialTask.of(task) == null) return
+        stateData.update {
+            it.copy(specials = it.specials + (task to it.special(task).copy(ranAt = ranAt, result = result, summary = summary)))
+        }
+        saveSpecials()
+    }
+
+    private fun saveSpecials() = prefs.edit().putString(KEY_SPECIALS, encodeSpecials(state.value.specials)).apply()
+
     fun updateConfig(config: TaskConfig): Boolean {
         if (state.value.busy || !config.isValid) return false
         val previousTask = state.value.task
@@ -630,6 +654,7 @@ class TaskController private constructor(private val context: Context) {
                         webViewCheck = quick.status,
                         webViewProvider = quick.provider,
                         webViewVersion = quick.versionName,
+                        webViewMajorVersion = quick.majorVersion,
                     )
                 }
                 reportWebViewCheckFailureIfNeeded(quick)
@@ -644,6 +669,7 @@ class TaskController private constructor(private val context: Context) {
                     webViewCheck = check.status,
                     webViewProvider = check.provider,
                     webViewVersion = check.versionName,
+                    webViewMajorVersion = check.majorVersion,
                 )
             }
             reportWebViewCheckFailureIfNeeded(check)
@@ -673,6 +699,7 @@ class TaskController private constructor(private val context: Context) {
                 webViewCheck = report.status,
                 webViewProvider = report.provider,
                 webViewVersion = report.versionName,
+                webViewMajorVersion = report.majorVersion,
                 webViewMinVersion = effectiveMin,
             )
         }
@@ -1039,10 +1066,12 @@ class TaskController private constructor(private val context: Context) {
         if (steps.idle) return false
         val quick = webHost.checkWebViewQuick(initial.webViewMinVersion, force = false)
         stateData.update {
+            val samePkg = quick.provider == it.webViewProvider && quick.versionName == it.webViewVersion
             it.copy(
                 webViewCheck = if (quick.status == WebViewCheckStatus.UNCHECKED) it.webViewCheck else quick.status,
                 webViewProvider = quick.provider,
                 webViewVersion = quick.versionName,
+                webViewMajorVersion = quick.majorVersion ?: if (samePkg) it.webViewMajorVersion else null,
             )
         }
         if (quick.status == WebViewCheckStatus.VERSION_TOO_LOW) {
@@ -1315,6 +1344,7 @@ class TaskController private constructor(private val context: Context) {
                     )
                     // 在本次主线程回调中同步反馈页，避免等待落盘时把刚结束的任务显示成「没有正常结束」。
                     recordData.value = finished
+                    recordSpecial(finished.task, finished.startedAt, result, finished.summary)
                     worker.execute { writeRecord(finished) }
                 }
                 onFinished()
@@ -1501,8 +1531,21 @@ class TaskController private constructor(private val context: Context) {
                 ).also {
                     writeRecord(it)
                     recordData.value = it
+                    // 先记下开始时间，中途被系统结束时也知道上次没跑完。
+                    recordSpecial(it.task, it.startedAt, result = null, summary = null)
                     // 日志开头写一行手机和版本，只截日志页的反馈也带着它。
                     appLog(LogLevel.INFO, it.environment)
+                }
+                val appSignature = context.checkAppSignature()
+                if (appSignature.status == AppSignatureStatus.UNOFFICIAL) {
+                    val details = listOfNotNull(
+                        appSignature.signerPrefix?.let { "签名 $it" },
+                        appSignature.apkSizeBytes?.let { "大小 $it 字节" },
+                    ).joinToString("，")
+                    val suffix = if (details.isEmpty()) "" else "（$details）"
+                    appLog(LogLevel.WARNING, "检测到非官方签名安装包$suffix；安装包可能因下载损坏后重新签名或被二次打包")
+                } else if (appSignature.status == AppSignatureStatus.READ_FAILED) {
+                    appLog(LogLevel.DEBUG, "未能读取当前安装包签名证书")
                 }
                 if (initialWebView != null) {
                     appLog(LogLevel.INFO, initialWebView.toLogSummary(Build.VERSION.RELEASE, Build.VERSION.SDK_INT))
@@ -1541,7 +1584,11 @@ class TaskController private constructor(private val context: Context) {
                 val message = "任务执行失败：${error.message}"
                 noteFailure(message)
                 appLog(LogLevel.ERROR, message)
-                result = if (isCancelled()) "stopped" else "runtime_error"
+                result = when {
+                    isCancelled() -> "stopped"
+                    isApkCorruptedThrowable(error) -> "apk_corrupted"
+                    else -> "runtime_error"
+                }
             } finally {
                 if (runMode == RunMode.WEBVIEW_CLOUD) {
                     result = resolveFinalWebCloudResult(result, forcedErrorCode, isCancelled())
@@ -1563,14 +1610,18 @@ class TaskController private constructor(private val context: Context) {
                                 if (webHostLazy.isInitialized()) {
                                     webHost.setPaused(false)
                                     webHost.releaseAllInputs()
-                                    if (!webExitConfirmed) {
-                                        val exitResp = webHost.exitCloudGame(8_000)
-                                        val exitMap = runCatching { Json.decode(exitResp) as? Map<*, *> }.getOrNull()
-                                        if (exitMap?.get("ok") != true) {
-                                            val code = exitMap?.get("code") as? String ?: "cleanup_pending"
-                                            val msg = exitMap?.get("message") as? String ?: "WebView exit unconfirmed"
-                                            throw IllegalStateException("$code: $msg")
+                                    try {
+                                        if (!webExitConfirmed) {
+                                            val exitResp = webHost.exitCloudGame(8_000)
+                                            val exitMap = runCatching { Json.decode(exitResp) as? Map<*, *> }.getOrNull()
+                                            if (exitMap?.get("ok") != true) {
+                                                val code = exitMap?.get("code") as? String ?: "cleanup_pending"
+                                                val msg = exitMap?.get("message") as? String ?: "WebView exit unconfirmed"
+                                                throw IllegalStateException("$code: $msg")
+                                            }
                                         }
+                                    } finally {
+                                        webHost.resetSessionState()
                                     }
                                 }
                             } else {
@@ -1594,7 +1645,7 @@ class TaskController private constructor(private val context: Context) {
                     val steps = state.value.steps
                     val outcome = when {
                         result == "success" -> UsageOutcome.SUCCESS
-                        result == "stopped" -> UsageOutcome.STOPPED
+                        result == "stopped" || HandOff.of(result) != null -> UsageOutcome.STOPPED
                         result == "task_failed" && steps.any { it.status == StepStatus.DONE } -> UsageOutcome.PARTIAL
                         else -> UsageOutcome.FAILED
                     }
@@ -1611,7 +1662,11 @@ class TaskController private constructor(private val context: Context) {
                     }
                     if (cleanup.confirmed && !audioPending) marker.delete()
                 }
-                val level = if (result == "success" || result == "stopped") LogLevel.INFO else LogLevel.ERROR
+                val level = when {
+                    result == "success" || result == "stopped" -> LogLevel.INFO
+                    HandOff.of(result) != null -> LogLevel.WARNING
+                    else -> LogLevel.ERROR
+                }
                 appLog(level, "$RUN_END_LOG$result")
             }
             return result
@@ -1625,10 +1680,11 @@ class TaskController private constructor(private val context: Context) {
                     webViewCheck = check.status,
                     webViewProvider = check.provider,
                     webViewVersion = check.versionName,
+                    webViewMajorVersion = check.majorVersion,
                 )
             }
             val summaryLine = "WebView 兼容性预检：status=${check.status.name}, provider=${check.provider ?: "未知"}, " +
-                "version=${check.versionName ?: "未知"}, min=${check.minVersion}, fromCache=${check.fromCache}" +
+                "version=${check.versionName ?: "未知"}, major=${check.majorVersion ?: "未知"}, min=${check.minVersion}, fromCache=${check.fromCache}" +
                 (check.reason?.let { ", reason=$it" } ?: "")
             when (check.status) {
                 WebViewCheckStatus.READY -> {
@@ -1636,7 +1692,12 @@ class TaskController private constructor(private val context: Context) {
                     return null
                 }
                 WebViewCheckStatus.VERSION_TOO_LOW -> {
-                    val msg = "系统 WebView 版本过低（当前 ${check.versionName ?: "未知"}，最低要求 Chromium ${check.minVersion}），请先更新系统 WebView"
+                    val versionDesc = if (check.majorVersion != null && parseWebViewMajorVersion(check.versionName) != check.majorVersion) {
+                        "当前内核 Chromium ${check.majorVersion}，组件 ${check.versionName ?: "未知"}"
+                    } else {
+                        "当前 ${check.versionName ?: "未知"}"
+                    }
+                    val msg = "系统 WebView 版本过低（$versionDesc，最低要求 Chromium ${check.minVersion}），请先更新系统 WebView"
                     noteFailure(msg)
                     appLog(LogLevel.ERROR, "$summaryLine；$msg")
                     return "webview_version_low"
@@ -2073,7 +2134,7 @@ class TaskController private constructor(private val context: Context) {
         val workspace = File(context.filesDir, "project").apply { mkdirs() }
         if (!Python.isStarted()) {
             // 配置和日志在同一私有目录，升级时只刷新 APK 提供的目录。
-            for (directory in listOf("assets", "module", "tasks", "utils")) {
+            for (directory in listOf("assets", "module", "tasks", "tools", "utils")) {
                 check(File(workspace, directory).deleteRecursively())
             }
             ZipInputStream(context.assets.open("project.zip").buffered()).use { zip ->
@@ -2102,6 +2163,7 @@ class TaskController private constructor(private val context: Context) {
         private const val KEY_DAILY_DONE = "last-daily-done"
         private const val KEY_ECHO_DONE = "last-echo-done"
         private const val KEY_TASK_TIMESTAMPS = "task-timestamps"
+        private const val KEY_SPECIALS = "special-tasks"
         private const val KEY_HONOR_SMART_RESOLUTION_CONFIRMED = "honor-smart-resolution-confirmed"
         private const val KEY_OPLUS_PERMISSION_MONITORING_CONFIRMED = "oplus-permission-monitoring-confirmed"
         private const val LOG_LINES = 200

@@ -327,6 +327,10 @@ def test_macos_spec_syntax_and_design_invariants():
         ("logo/evernight/icon.ico", True),
         ("logo/Terminal.ico", False),
         ("logo/Updater.ico", False),
+        ("logo/christmas.ico", True),
+        ("logo/evernight/christmas.ico", True),
+        ("app/images/christmas/hat.webp", True),
+        ("app/images/christmas/notification.png", True),
         ("docsify/index.html", False),
         ("docsify/css/theme.css", False),
         ("screenshot/March7th.png", True),  # main.py 运行时测试通知图片引用
@@ -982,18 +986,18 @@ def test_ocr_self_check_rejects_openvino_init_failure_fallback_to_onnx(monkeypat
     monkeypatch.setattr(OCR, "_disable_openvino_telemetry", lambda self: None)
     monkeypatch.setattr(OCR, "_disable_openvino_runtime_cache", lambda self: None)
     monkeypatch.setattr(OCR, "_disable_kleidiai_for_rapidocr", lambda self: None)
-    monkeypatch.setattr(OCR, "_maybe_fallback_openvino_due_to_memory", lambda self: None)
+    monkeypatch.setattr(OCR, "_is_memory_low", lambda self: False)
 
-    # 场景 1：OpenVINO 初始化抛错、自动回退 ONNX 成功 -> resolved_mode='onnx_cpu' 但 _using_openvino=True
+    # 场景 1：OpenVINO 初始化抛错、自动回退 ONNX 成功，打包自检仍拒绝默认轮回退。
     payload_fallback = run_ocr_self_check(str(sample_png))
     by_label = {entry["label"]: entry for entry in payload_fallback["engines"]}
     assert init_rec_engines == [FakeEngineType.OPENVINO, FakeEngineType.ONNXRUNTIME, FakeEngineType.ONNXRUNTIME]
     assert by_label["default"]["resolved_mode"] == "onnx_cpu"
-    assert by_label["default"]["using_openvino"] is True
+    assert by_label["default"]["using_openvino"] is False
     assert by_label["onnx_cpu"]["resolved_mode"] == "onnx_cpu"
     assert by_label["onnx_cpu"]["using_openvino"] is False
 
-    with pytest.raises(RuntimeError, match="状态不一致"):
+    with pytest.raises(RuntimeError, match="实际引擎与预期不符"):
         verify_macos_bundle.validate_ocr_self_check_payload(payload_fallback)
 
     # 场景 2：OpenVINO 与强制 ONNX 均真正初始化并识别成功 -> 校验通过

@@ -1,6 +1,5 @@
-"""不启动真实进程：覆盖渠道协议、窗口归属、句柄截图、OCR 和暂停后的点击保护。"""
+"""不启动真实进程：覆盖渠道协议、窗口归属、后台 UIA/PrintWindow 识别、后台点击与暂停保护。"""
 import json
-from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 from urllib.parse import unquote, urlsplit
@@ -10,6 +9,7 @@ import psutil
 from PIL import Image
 
 pytest.importorskip("win32gui")
+from module.automation.launcher_uia import LauncherElement
 from module.game import epic, local
 
 
@@ -37,6 +37,7 @@ def launch_env(monkeypatch):
     game.get_window_handle.side_effect = lambda: 99 if state["running"] else 0
     launcher = Mock()
     launcher.get_window_handle.return_value = 42
+    launcher.set_foreground_window_with_retry.side_effect = AssertionError("后台模式不得强切 HoYoPlay 到前台")
     monkeypatch.setattr(epic, "find_epic_install", Mock(return_value=(INSTALL_ROOT, LAUNCH_ID)))
     monkeypatch.setattr(epic, "EpicLauncherController", Mock(return_value=launcher))
     monkeypatch.setattr(epic.os, "startfile", Mock())
@@ -45,25 +46,38 @@ def launch_env(monkeypatch):
     monkeypatch.setattr(local.subprocess, "Popen", Mock(side_effect=AssertionError("不得执行 EXE")))
     monkeypatch.setattr(epic.win32gui, "GetClientRect", lambda _: (0, 0, 1000, 800))
     monkeypatch.setattr(epic.win32gui, "ClientToScreen", lambda *_: (100, 200))
-    monkeypatch.setattr(epic.win32gui, "GetForegroundWindow", lambda: 42)
-    from module.automation.launcher_automation import LauncherAutomation
+    # 模拟 HoYoPlay 处于后台（前台是其他窗口），确认不要求前台即可完成识别与点击。
+    monkeypatch.setattr(epic.win32gui, "GetForegroundWindow", lambda: 9999)
+
+    import module.automation.launcher_automation as la_mod
     from module.ocr import ocr
-    import mss
-    mouse_click = Mock(side_effect=lambda *_: state.update(clicked=True, running=True))
-    def init_input(automation):
-        automation.mouse_click = mouse_click
-        automation.mouse_down = Mock()
-        automation.mouse_move = Mock()
-    monkeypatch.setattr(LauncherAutomation, "_init_input", init_input)
+
     image = Image.new("RGB", (400, 240))
-    capture = Mock(return_value=SimpleNamespace(size=image.size, rgb=image.tobytes()))
-    monkeypatch.setattr(mss, "mss", lambda: nullcontext(SimpleNamespace(grab=capture)))
+    win32_api = Mock()
+    win32_api.find_render_hwnd.return_value = 420
+    win32_api.get_client_geometry.return_value = ((100, 200), (1000, 800))
+    win32_api.capture_window.return_value = (image, (700, 760, 400, 240), 1.0)
+    post_click = Mock(side_effect=lambda *_: state.update(clicked=True, running=True) or True)
+    win32_api.post_click_screen.side_effect = post_click
+
+    uia_client = Mock()
+    # 默认模拟 UIA 未命中以覆盖 PrintWindow + OCR 兜底路径；单独用例再覆盖 UIA 主路径。
+    uia_client.snapshot_elements.return_value = []
+    uia_client.do_default_action_for_match.return_value = False
+
+    monkeypatch.setattr(la_mod, "Win32LauncherApi", lambda logger=None: win32_api)
+    monkeypatch.setattr(la_mod, "Win32UiaClient", lambda logger=None: uia_client)
+
     recognize = Mock(return_value=[([[20, 30], [120, 30], [120, 60], [20, 60]], ("Start Game", 0.99))])
     monkeypatch.setattr(ocr, "recognize_multi_lines", recognize)
+
     flow = epic.EpicGameLauncher(game)
     flow.LAUNCHER_TIMEOUT = flow.BUTTON_TIMEOUT = flow.GAME_TIMEOUT = 2
-    return SimpleNamespace(flow=flow, game=game, launcher=launcher, state=state, clock=clock,
-                           click=mouse_click, capture=capture, recognize=recognize)
+    return SimpleNamespace(
+        flow=flow, game=game, launcher=launcher, state=state, clock=clock,
+        click=post_click, capture=win32_api.capture_window, recognize=recognize,
+        win32_api=win32_api, uia_client=uia_client,
+    )
 
 
 @pytest.mark.parametrize("launch_id", [LAUNCH_ID, "StarRailApp"])
@@ -119,17 +133,55 @@ def test_game_appears_while_waiting_for_launcher(launch_env):
 
 
 @pytest.mark.parametrize("button", ["开始游戏", "開始遊戲", "ゲーム開始", "게임 실행", "Start Game", "Launch Game", "Play"])
-def test_hoyoplay_ocr_click_then_game(launch_env, button):
+def test_hoyoplay_background_ocr_fallback_click_then_game(launch_env, button):
     env = launch_env
     box = env.recognize.return_value[0][0]
     env.recognize.return_value = [(box, (button, 0.99))]
     assert env.flow.start()
-    # HoYoPlay 窗口归属按清单中的安装目录核对。
+    # HoYoPlay 窗口归属按清单中的安装目录核对，且全程不切前台。
     epic.EpicLauncherController.assert_called_once_with(INSTALL_ROOT, env.game.logger)
     env.launcher.set_foreground_window_with_retry.assert_not_called()
-    env.capture.assert_called_once_with({"left": 700, "top": 760, "width": 400, "height": 240})
-    # OCR 坐标加客户区原点和裁剪偏移，非整个桌面的固定坐标。
-    env.click.assert_called_once_with(770, 805)
+    env.capture.assert_called_once_with(42, crop=epic.EpicGameLauncher.BUTTON_REGION)
+    # 后台向验证后的窗口句柄投递点击坐标（客户区原点 + 裁剪偏移 + OCR 框中心）。
+    env.click.assert_called_once_with(42, 770, 805)
+
+
+@pytest.mark.parametrize("button", ["开始游戏", "Start Game", "Play"])
+def test_hoyoplay_uia_primary_path_skips_screenshot_and_ocr(launch_env, button):
+    env = launch_env
+    env.uia_client.snapshot_elements.return_value = [
+        LauncherElement(
+            control_type="Button",
+            name=button,
+            rect=(820, 800, 1020, 860),
+            is_enabled=True,
+            default_action="press",
+            has_direct_action=True,
+        ),
+    ]
+    assert env.flow.start()
+    env.launcher.set_foreground_window_with_retry.assert_not_called()
+    env.capture.assert_not_called()
+    env.recognize.assert_not_called()
+    env.click.assert_called_once_with(42, 920, 830)
+
+
+def test_hoyoplay_uia_falls_back_to_default_action_if_post_message_fails(launch_env):
+    env = launch_env
+    env.uia_client.snapshot_elements.return_value = [
+        LauncherElement(
+            control_type="Button",
+            name="Start Game",
+            rect=(820, 800, 1020, 860),
+            is_enabled=True,
+            default_action="press",
+            has_direct_action=True,
+        ),
+    ]
+    env.win32_api.post_click_screen.side_effect = lambda *_: False
+    env.uia_client.do_default_action_for_match.side_effect = lambda *_: env.state.update(clicked=True, running=True) or True
+    assert env.flow.start()
+    env.uia_client.do_default_action_for_match.assert_called_once()
 
 
 @pytest.mark.parametrize("stage", ["等待启动器", "识别按钮", "等待游戏"])
@@ -140,11 +192,11 @@ def test_stage_timeout_and_no_repeat_or_fallback(launch_env, stage):
     elif stage == "识别按钮":
         env.recognize.return_value = []
     else:
-        env.click.side_effect = None
+        env.win32_api.post_click_screen.side_effect = lambda *_: True
     with pytest.raises(epic.EpicLaunchError, match=stage):
         env.flow.start()
     assert env.clock.now < 5
-    assert env.click.call_count == (1 if stage == "等待游戏" else 0)
+    assert env.win32_api.post_click_screen.call_count == (1 if stage == "等待游戏" else 0)
     local.os.system.assert_not_called()
     local.subprocess.Popen.assert_not_called()
     env.launcher.stop_game.assert_not_called()
@@ -174,23 +226,6 @@ def test_window_ready_before_button_is_ready(launch_env):
     env.click.assert_called_once()
 
 
-def test_retry_when_launcher_cannot_be_foregrounded_yet(launch_env, monkeypatch):
-    env = launch_env
-    foreground = Mock(return_value=123)
-    monkeypatch.setattr(epic.win32gui, "GetForegroundWindow", foreground)
-
-    def activate(hwnd):
-        if env.clock.now == 0:
-            raise RuntimeError("Failed to set window foreground after multiple attempts")
-        foreground.return_value = hwnd
-
-    env.launcher.set_foreground_window_with_retry.side_effect = activate
-    assert env.flow.start()
-    assert env.launcher.set_foreground_window_with_retry.call_count == 2
-    env.capture.assert_called_once()
-    env.click.assert_called_once()
-
-
 def test_game_appears_during_ocr_skips_click(launch_env):
     env = launch_env
     result = env.recognize.return_value
@@ -199,9 +234,11 @@ def test_game_appears_during_ocr_skips_click(launch_env):
     env.click.assert_not_called()
 
 
-def test_window_changes_during_ocr_does_not_click(launch_env, monkeypatch):
+def test_window_moves_during_recognition_does_not_click(launch_env, monkeypatch):
     env = launch_env
-    monkeypatch.setattr(epic.win32gui, "GetForegroundWindow", lambda: 123)
+    origins = [(100, 200), (150, 200)] * 10
+    it = iter(origins)
+    monkeypatch.setattr(epic.win32gui, "ClientToScreen", lambda *_: next(it))
     with pytest.raises(epic.EpicLaunchError, match="识别按钮"):
         env.flow.start()
     env.click.assert_not_called()

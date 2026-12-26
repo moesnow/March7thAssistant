@@ -3,11 +3,11 @@ from collections import Counter
 
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import (QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QGraphicsDropShadowEffect, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, CaptionLabel, FluentIcon, IconWidget, ScrollArea, StrongBodyLabel, getFont,
                             isDarkTheme)
 
-from app.common.mascot import Mascot, load_mascot
+from app.common.mascot import Mascot, MascotLabel
 from app.overview.style import accent, css, text_color, tone, with_alpha
 from module.localization import tr
 from module.logger import log
@@ -155,7 +155,7 @@ class SearchPopup(QWidget):
         self.listLayout.setContentsMargins(6, 4, 10, 8)
         self.listLayout.setSpacing(0)
         self.empty = QWidget(self.panel)
-        self.mascot = QLabel(self.empty)
+        self.mascot = MascotLabel(Mascot.SEARCH, 132, self.empty)
         self.emptyTitle = StrongBodyLabel(self.empty)
         self.emptyHint = secondary(BodyLabel(self.empty))
         self.emptyHint.setWordWrap(True)
@@ -235,7 +235,7 @@ class SearchPopup(QWidget):
         self.input.setStyleSheet(f"QLineEdit {{ background: transparent; border: none; color: {color}; }}")
         for hint in (*self.hints, self.escHint):
             hint.restyle()
-        self.mascot.setPixmap(load_mascot(Mascot.SEARCH, 132, self.devicePixelRatioF(), evernight=is_evernight()))
+        self.mascot.refresh()
 
     def paintEvent(self, event):
         painter = QPainter(self)

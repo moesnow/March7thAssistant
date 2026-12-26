@@ -19,14 +19,6 @@
                 ]
             },
             {
-                "target_screen": "stellar_warp",
-                "actions_list": [
-                    "auto.press_key(cfg.get_game_hotkey('hotkey_warp', 'f3'))",
-                    "time.sleep(2)",
-                    "auto.click_element('./assets/images/share/warp/stellar_warp.png', 'image', 0.9)"
-                ]
-            },
-            {
                 "target_screen": "incoming_message",
                 "actions_list": [
                     "auto.press_key(cfg.get_game_hotkey('hotkey_message', 'p'))"
@@ -1064,19 +1056,6 @@
         "actions": [
             {
                 "target_screen": "menu",
-                "actions_list": [
-                    "auto.press_key('esc')"
-                ]
-            }
-        ]
-    },
-    {
-        "name": "常驻跃迁",
-        "id": "stellar_warp",
-        "image_path": "./assets/images/screen/warp/stellar_warp.png",
-        "actions": [
-            {
-                "target_screen": "main",
                 "actions_list": [
                     "auto.press_key('esc')"
                 ]

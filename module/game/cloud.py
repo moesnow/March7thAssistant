@@ -3,6 +3,8 @@ from utils.game_options import game_option_enabled
 import atexit
 import os
 import json
+import math
+import re
 import psutil
 import platform
 import sys
@@ -63,6 +65,154 @@ class CloudGameController(GameControllerBase):
     _exit_cleanup_registered = False
     COOKIE_PATH = _DynamicPath(paths.cookies_path)          # Cookies 保存地址（仅用于调试）
     GAME_URL = "https://sr.mihoyo.com/cloud"            # 游戏地址
+    GAME_ROLES_API_URL = "https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie?game_biz=hkrpg_cn"
+    GAME_ROLES_FETCH_TIMEOUT = 4.0
+    _GAME_UID_PATTERN = re.compile(r"^[1-9]\d*$")
+    _FETCH_GAME_UIDS_SCRIPT = """
+        const url = arguments[0];
+        const timeoutMs = arguments[1];
+        const callback = arguments[arguments.length - 1];
+        let settled = false;
+        const finish = (uids) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            callback(uids);
+        };
+        let controller = null;
+        try {
+            if (typeof AbortController === 'function') {
+                controller = new AbortController();
+            }
+        } catch (e) {}
+        const timer = setTimeout(() => {
+            try {
+                if (controller) controller.abort();
+            } catch (e) {}
+            finish([]);
+        }, timeoutMs);
+        if (typeof fetch !== 'function') {
+            finish([]);
+            return;
+        }
+        const opts = { credentials: 'include' };
+        if (controller) opts.signal = controller.signal;
+        fetch(url, opts)
+            .then((resp) => (resp && resp.ok ? resp.json() : null))
+            .then((body) => {
+                if (!body || body.retcode !== 0 || !body.data || !Array.isArray(body.data.list)) {
+                    finish([]);
+                    return;
+                }
+                const seen = Object.create(null);
+                const uids = [];
+                for (let i = 0; i < body.data.list.length; i++) {
+                    const role = body.data.list[i];
+                    if (!role || typeof role !== 'object') continue;
+                    if (role.game_biz && role.game_biz !== 'hkrpg_cn') continue;
+                    const uid = String(role.game_uid == null ? '' : role.game_uid).trim();
+                    if (/^[1-9]\\d*$/.test(uid) && !seen[uid]) {
+                        seen[uid] = true;
+                        uids.push(uid);
+                    }
+                }
+                finish(uids);
+            })
+            .catch(() => finish([]));
+    """
+    KEEP_PLAYING_INTERVAL = 60.0
+    _KEEP_PLAYING_SCRIPT = """
+        try {
+            const findSdk = () => {
+                const sym = Symbol.for('March7thAssistant.cloudSdk');
+                const cached = window[sym];
+                if (cached && typeof cached.keepPlaying === 'function') {
+                    return cached;
+                }
+                const isSdk = (v) => !!(
+                    v &&
+                    (typeof v === 'object' || typeof v === 'function') &&
+                    v !== window &&
+                    v !== document &&
+                    typeof v.keepPlaying === 'function' &&
+                    (typeof v.stopGame === 'function' || typeof v.mouseMove === 'function')
+                );
+                const inspect = (exp) => {
+                    if (!exp || (typeof exp !== 'object' && typeof exp !== 'function')) return null;
+                    if (isSdk(exp)) return exp;
+                    let keys = [];
+                    try { keys = Object.keys(exp); } catch (e) { return null; }
+                    for (let i = 0; i < keys.length; i++) {
+                        let val;
+                        try { val = exp[keys[i]]; } catch (e) { continue; }
+                        if (isSdk(val)) return val;
+                        if (keys[i] === 'default' && val && typeof val === 'object') {
+                            let subKeys = [];
+                            try { subKeys = Object.keys(val); } catch (e) { continue; }
+                            for (let j = 0; j < subKeys.length; j++) {
+                                let subVal;
+                                try { subVal = val[subKeys[j]]; } catch (e) { continue; }
+                                if (isSdk(subVal)) return subVal;
+                            }
+                        }
+                    }
+                    return null;
+                };
+                const chunks = window.webpackChunkcloudgame_web_app;
+                if (!chunks || typeof chunks.push !== 'function') return null;
+                let req = null;
+                chunks.push([['__m7a_kp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8)], {}, (r) => { req = r; }]);
+                if (!req || !req.c || typeof req.c !== 'object') return null;
+                const ids = Object.keys(req.c);
+                for (let i = 0; i < ids.length; i++) {
+                    const entry = req.c[ids[i]];
+                    if (!entry || typeof entry !== 'object') continue;
+                    const found = inspect(entry.exports);
+                    if (found) {
+                        window[sym] = found;
+                        return found;
+                    }
+                }
+                return null;
+            };
+
+            const app = document.querySelector('#app');
+            const pinia = app && app.__vue_app__ && app.__vue_app__.config &&
+                app.__vue_app__.config.globalProperties && app.__vue_app__.config.globalProperties.$pinia;
+            const client = pinia && pinia._s && typeof pinia._s.get === 'function'
+                ? pinia._s.get('client')
+                : null;
+            if (client && typeof client === 'object') {
+                if (client.isConnect === false) {
+                    return { ok: true, sent: false, via: 'not_connected' };
+                }
+                if (typeof client.onAnyAction === 'function') {
+                    if (!client.isConnect) {
+                        return { ok: true, sent: false, via: 'not_connected' };
+                    }
+                    try {
+                        client.onAnyAction(true, false, true);
+                        return { ok: true, sent: true, via: 'pinia.onAnyAction' };
+                    } catch (e) {
+                        const fallback = findSdk();
+                        if (fallback) {
+                            fallback.keepPlaying();
+                            return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+                        }
+                        return { ok: false, sent: false, error: String(e) };
+                    }
+                }
+            }
+            const sdk = findSdk();
+            if (sdk) {
+                sdk.keepPlaying();
+                return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+            }
+            return { ok: true, sent: false, via: 'unavailable' };
+        } catch (e) {
+            return { ok: false, sent: false, error: String(e) };
+        }
+    """
     BROWSER_TAG = "--march-7th-assistant-sr-cloud-game"  # 自定义浏览器参数作为标识，用于识别哪些浏览器进程属于三月七小助手
     ENTRY_WAIT_STATES = frozenset(("in_queue", "game_loading"))
     QUEUE_STATES = ENTRY_WAIT_STATES | {"game_running", "select_queue"}
@@ -78,7 +228,7 @@ class CloudGameController(GameControllerBase):
         const entryState = () => {
             if (hasVisible('.game-loading')) return "game_loading";
             if (hasVisible('.game-player')) return "game_running";
-            if (hasVisible("[aria-labelledby*='请选择排队队列']")) return "select_queue";
+            if (hasVisible("[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog")) return "select_queue";
             if (hasVisible("[class*='waiting-in-queue']")) return "in_queue";
             if (hasVisible('#mihoyo-login-platform-iframe')) return "login";
             const signedIn = hasVisible('div.user-aid.wel-card__aid');
@@ -191,6 +341,7 @@ class CloudGameController(GameControllerBase):
         self._entry_request = None
 
         self._last_interruption_check_time = 0.0
+        self._last_keep_playing_time: float | None = None
 
         # 二维码登录通知限流（避免夜间定时任务反复刷屏）
         self._qr_notify_sent_count = 0
@@ -938,6 +1089,7 @@ class CloudGameController(GameControllerBase):
         self._queue_deadline = None
         self._entry_request = None
         self._paid_time = 0
+        self._last_keep_playing_time = None
         session = getattr(self, "_webkit_session", None)
         if session is not None:
             session.reset_queue_wait()
@@ -973,9 +1125,9 @@ class CloudGameController(GameControllerBase):
             client_config.timeout = previous_timeout
 
     def _wait_in_queue(self, timeout=600, *, resume_queue=False, waiting_state=None) -> bool:
-        """在同一等待期限内排队、加载并等待播放器出现。"""
+        """在同一等待期限内排队、加载并等待播放器出现。timeout 为 None 或 <= 0 表示无限制排队。"""
         if self._queue_deadline is None:
-            self._queue_deadline = time.monotonic() + timeout
+            self._queue_deadline = math.inf if (timeout is None or timeout <= 0) else time.monotonic() + timeout
 
         queue_states = self.QUEUE_STATES - {"select_queue"} if resume_queue else self.QUEUE_STATES
 
@@ -1068,9 +1220,12 @@ class CloudGameController(GameControllerBase):
                     # 入场成功可以接续选队列，选择回执丢失后只观察队列或播放器。
                     self._entry_request = "pending"
                 self.driver.execute_script("""
-                    const dialog = Array.from(document.querySelectorAll("[aria-labelledby*='请选择排队队列']"))
+                    const dialog = Array.from(document.querySelectorAll("[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog"))
                         .find(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
-                    dialog?.getElementsByClassName("coin-prior-choose-item-include-info")[arguments[0]]?.click();
+                    const items = dialog
+                        ? Array.from(dialog.querySelectorAll(".coin-prior-choose-item, .coin-prior-choose-item-include-info"))
+                        : [];
+                    items[arguments[0]]?.click();
                 """, queue_index)
                 time.sleep(min(2, remaining_queue_time()))
                 status = wait_for_queue_status(self.QUEUE_ENTRY_WAIT_TIMEOUT)
@@ -1133,12 +1288,16 @@ class CloudGameController(GameControllerBase):
         if not self.driver:
             return False
         try:
-            dialog = self.driver.find_elements(By.CSS_SELECTOR, "[aria-labelledby='温馨提示']")
-            if not dialog:
-                return False
-            content = dialog[0].text
-            if "星云币时长不足" in content or "无法消耗免费时长" in content:
-                return True
+            dialogs = self.driver.find_elements(By.CSS_SELECTOR, "[aria-labelledby='温馨提示']")
+            for dialog in dialogs:
+                is_displayed = getattr(dialog, "is_displayed", None)
+                if callable(is_displayed) and not is_displayed():
+                    continue
+                content = getattr(dialog, "text", "") or ""
+                if "是否使用星云币时长进入游戏" in content or "使用星云币时长进入游戏" in content:
+                    continue
+                if "星云币时长不足" in content or "无法消耗免费时长" in content:
+                    return True
             return False
         except Exception:
             return False
@@ -1166,6 +1325,43 @@ class CloudGameController(GameControllerBase):
             )
             self.stop_game()
             raise CloudGamePaidTimeExhaustedError("云游戏付费时长已耗尽，游戏中断")
+
+    def keep_playing(self, *, force: bool = False) -> bool:
+        """通过官方云游戏控制通道节流发送保活信号，重置服务端长时间无操作计时。"""
+        if self._use_webkit():
+            return self._get_webkit_session().keep_playing(force=force)
+        if not getattr(self, "driver", None):
+            return False
+
+        now = time.monotonic()
+        last_sent = getattr(self, "_last_keep_playing_time", None)
+        if not force and last_sent is not None and (now - last_sent) < self.KEEP_PLAYING_INTERVAL:
+            return False
+        self._last_keep_playing_time = now
+
+        client_config = getattr(getattr(self.driver, "command_executor", None), "_client_config", None)
+        previous_timeout = getattr(client_config, "timeout", None)
+        restore_timeout = client_config is not None and isinstance(previous_timeout, (int, float))
+        if restore_timeout:
+            client_config.timeout = min(previous_timeout, 3.0)
+        try:
+            result = self.driver.execute_script(self._KEEP_PLAYING_SCRIPT)
+        except RunStopRequested:
+            raise
+        except Exception as exc:
+            self.log_debug(f"发送云游戏保活信号失败（可忽略）：{exc}")
+            return False
+        finally:
+            if restore_timeout:
+                client_config.timeout = previous_timeout
+
+        if isinstance(result, dict):
+            if result.get("sent") is True:
+                self.log_debug(f"已发送云游戏控制通道保活信号（via={result.get('via')}）")
+                return True
+            if result.get("ok") is False:
+                self.log_debug(f"云游戏控制通道保活返回异常（可忽略）：{result.get('error')}")
+        return False
 
     def _clean_at_exit(self) -> None:
         """关闭本次启动模式对应的后台浏览器，独立接管只释放驱动。"""
@@ -1662,6 +1858,7 @@ class CloudGameController(GameControllerBase):
 
     def _release_attached_driver(self):
         driver, self.driver = self.driver, None
+        self._last_keep_playing_time = None
         process = getattr(getattr(driver, "service", None), "process", None)
         # WebDriver quit 会向已接管的会话发命令。只结束本进程启动的驱动服务。
         try:
@@ -1817,6 +2014,8 @@ class CloudGameController(GameControllerBase):
                 raise CloudGameZeroDurationError("云游戏剩余时长为 0，停止运行")
             else:
                 self.log_info(f"云游戏剩余时长：{remaining} 分钟（付费：{paid or 0} 分钟，免费：{free or 0} 分钟）")
+            if game_option_enabled(self.cfg, "auto_battle_detect_enable"):
+                self.change_auto_battle(True, fetch_uid=True)
             entered = self._click_enter_game(signed_in_lobby_only=signed_in_lobby_only)
             if entered == "game_running":
                 return entered
@@ -1831,8 +2030,18 @@ class CloudGameController(GameControllerBase):
             self.log_error(f"进入云游戏失败: {e}")
             return False
 
+    def _get_max_queue_seconds(self) -> float | None:
+        raw = getattr(self.cfg, "cloud_game_max_queue_time", 0)
+        if isinstance(raw, bool):
+            return None
+        try:
+            minutes = int(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return None if minutes <= 0 else minutes * 60
+
     def _finish_cloud_entry(self, *, resume_queue=False, waiting_state=None) -> bool:
-        if not self._wait_in_queue(int(self.cfg.cloud_game_max_queue_time) * 60,
+        if not self._wait_in_queue(self._get_max_queue_seconds(),
                                    resume_queue=resume_queue, waiting_state=waiting_state):
             return False
         pause_ctl.checkpoint()
@@ -2148,6 +2357,7 @@ class CloudGameController(GameControllerBase):
 
         if self.cfg.cloud_game_use_paid_time:
             self.check_cloud_game_interruptions()
+        self.keep_playing()
 
         return self._take_browser_screenshot()
 
@@ -2277,7 +2487,50 @@ class CloudGameController(GameControllerBase):
             })(arguments[0]);
         """, text)
 
-    def change_auto_battle(self, status: bool) -> None:
+    @classmethod
+    def _normalize_game_uid(cls, value) -> str | None:
+        if value is None or isinstance(value, bool):
+            return None
+        text = str(value).strip()
+        return text if cls._GAME_UID_PATTERN.fullmatch(text) else None
+
+    def _fetch_game_uids(self, timeout: float | None = None) -> list[str]:
+        """在已登录的云游戏网页上下文内通过官方角色绑定接口获取星穹铁道 UID 列表。"""
+        pause_ctl.checkpoint()
+        if not self.driver:
+            return []
+        fetch_timeout = self.GAME_ROLES_FETCH_TIMEOUT if timeout is None else max(0.5, float(timeout))
+        timeout_ms = int(round(fetch_timeout * 1000))
+        client_config = getattr(getattr(self.driver, "command_executor", None), "_client_config", None)
+        previous_timeout = getattr(client_config, "timeout", None)
+        restore_timeout = client_config is not None and isinstance(previous_timeout, (int, float))
+        if restore_timeout:
+            client_config.timeout = min(previous_timeout, max(fetch_timeout + 3.0, 6.0))
+        try:
+            raw_uids = self.driver.execute_async_script(
+                self._FETCH_GAME_UIDS_SCRIPT,
+                self.GAME_ROLES_API_URL,
+                timeout_ms,
+            )
+        except RunStopRequested:
+            raise
+        except Exception as exc:
+            self.log_debug(f"通过网页接口获取星铁 UID 失败（可忽略）：{exc}")
+            return []
+        finally:
+            if restore_timeout:
+                client_config.timeout = previous_timeout
+
+        if not isinstance(raw_uids, (list, tuple)):
+            return []
+        uids: list[str] = []
+        for item in raw_uids:
+            uid = self._normalize_game_uid(item)
+            if uid and uid not in uids:
+                uids.append(uid)
+        return uids
+
+    def change_auto_battle(self, status: bool, *, fetch_uid: bool = False) -> None:
         """
         从 local storage 中读取并修改 auto battle
 
@@ -2327,40 +2580,192 @@ class CloudGameController(GameControllerBase):
         - 如果未开启兼容模式: 弹窗提示用户选择 (退出游戏 / 开启兼容模式 / 下载客户端)
         """
         if self._use_webkit():
-            self._get_webkit_session().change_auto_battle(status)
+            self._get_webkit_session().change_auto_battle(status, fetch_uid=fetch_uid)
             return
-        ls = json.loads(self.driver.execute_script("return JSON.stringify(localStorage)"))
-        cloud = json.loads(ls.get("cg_hkrpg_cn_cloudData", "{}"))
-        cloud.setdefault("value", {})
-        save = json.loads(cloud["value"].get("RPGCloudSave", "{}") or "{}")
-        int_dicts = save.get("IntDicts", {})
+        if not self.driver:
+            return
+        try:
+            raw_cloud = self.driver.execute_script(
+                "return window.localStorage.getItem('cg_hkrpg_cn_cloudData');"
+            )
+        except RunStopRequested:
+            raise
+        except Exception as exc:
+            self.log_debug(f"读取云游戏自动战斗配置失败（可忽略）：{exc}")
+            return
+        if raw_cloud is not None and not isinstance(raw_cloud, str):
+            self.log_debug("云游戏 localStorage 读取返回非字符串结果，跳过自动战斗配置同步")
+            return
 
-        int_dicts["OtherSettings_AutoBattleOpen"] = int(status)
+        try:
+            cloud = json.loads(raw_cloud or "{}")
+        except Exception:
+            cloud = {}
+        if not isinstance(cloud, dict):
+            cloud = {}
+        value = cloud.get("value")
+        if not isinstance(value, dict):
+            value = {}
+            cloud["value"] = value
+
+        try:
+            save = json.loads(value.get("RPGCloudSave") or "{}")
+        except Exception:
+            save = {}
+        if not isinstance(save, dict):
+            save = {}
+        int_dicts = save.get("IntDicts")
+        if not isinstance(int_dicts, dict):
+            int_dicts = {}
+
+        flag = int(bool(status))
+        int_dicts["OtherSettings_AutoBattleOpen"] = flag
         self.log_debug(f"设置自动战斗为 {'开启' if status else '关闭'}")
-        int_dicts["OtherSettings_IsSaveBattleSpeed"] = int(status)
+        int_dicts["OtherSettings_IsSaveBattleSpeed"] = flag
         self.log_debug(f"设置自动战斗状态为 {'保存' if status else '不保存'}")
 
-        # 如果存在 App_LastUserID，添加 User_{UID}_SpeedUpOpen 配置
-        uid = int_dicts.get("App_LastUserID")
-        if uid:
-            int_dicts[f"User_{uid}_SpeedUpOpen"] = int(status)
-            self.log_debug(f"设置战斗二倍速为 {'开启' if status else '关闭'}")
-        else:
+        uids: list[str] = []
+        last_uid = self._normalize_game_uid(int_dicts.get("App_LastUserID"))
+        if last_uid:
+            uids.append(last_uid)
+        fetched_uids: list[str] = []
+        if fetch_uid:
+            fetched_uids = self._fetch_game_uids()
+            for uid in fetched_uids:
+                if uid not in uids:
+                    uids.append(uid)
+
+        if uids:
+            for uid in uids:
+                int_dicts[f"User_{uid}_SpeedUpOpen"] = flag
+            if not last_uid and fetched_uids:
+                self.log_debug(f"已通过网页角色列表获取 UID，设置战斗二倍速为 {'开启' if status else '关闭'}")
+            else:
+                self.log_debug(f"设置战斗二倍速为 {'开启' if status else '关闭'}")
+        elif fetch_uid:
             self.log_debug("未检测到 UID，跳过设置战斗二倍速")
-            self.log_info("首次启动未检测到 UID，战斗二倍速将在下次启动时自动配置")
+            self.log_info("未检测到 UID，战斗二倍速将在下次启动时自动配置")
+        else:
+            self.log_debug("登录前暂未检测到 UID，将在登录后自动获取并配置战斗二倍速")
 
         save["IntDicts"] = int_dicts
-        cloud["value"]["RPGCloudSave"] = json.dumps(save)
-        ls["cg_hkrpg_cn_cloudData"] = json.dumps(cloud)
+        value["RPGCloudSave"] = json.dumps(save)
+        next_raw = json.dumps(cloud)
 
-        # # 开启兼容模式
-        # app_settings = json.loads(ls.get("clgm_web_app_settings_hkrpg_cn", "{}"))
-        # app_settings["compatibleModeSwitch"] = True
-        # ls["clgm_web_app_settings_hkrpg_cn"] = json.dumps(app_settings)
-        # self.log_debug("设置兼容模式为开启")
+        if next_raw != raw_cloud:
+            try:
+                self.driver.execute_script(
+                    "window.localStorage.setItem('cg_hkrpg_cn_cloudData', arguments[0]);",
+                    next_raw,
+                )
+            except RunStopRequested:
+                raise
+            except Exception as exc:
+                self.log_debug(f"写入云游戏自动战斗配置失败（可忽略）：{exc}")
 
-        for k, v in ls.items():
-            self.driver.execute_script(f"localStorage.setItem('{k}', arguments[0]);", v)
+    _LEAVE_QUEUE_STEP_SCRIPT = """
+        const visible = el => !!(el && el.isConnected && el.getClientRects().length && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden');
+        const norm = el => String((el && (el.innerText || el.textContent)) || '').replace(/\\s+/g, '').trim();
+        const isStoreQueuing = () => {
+            try {
+                const app = document.querySelector('#app');
+                const pinia = app && app.__vue_app__ && app.__vue_app__.config && app.__vue_app__.config.globalProperties && app.__vue_app__.config.globalProperties.$pinia;
+                const dispatch = pinia && pinia._s && pinia._s.get('dispatch');
+                return !!(dispatch && dispatch.isQueuing);
+            } catch (e) {
+                return false;
+            }
+        };
+        const isQueuingNow = () => Array.from(document.querySelectorAll("[class*='waiting-in-queue']")).some(visible) || isStoreQueuing();
+        const findConfirmExit = () => {
+            const dlgs = Array.from(document.querySelectorAll("[role='dialog'], [aria-modal='true'], .van-dialog, .clg-confirm-dialog, [class*='dialog'], [class*='modal']")).filter(visible);
+            let sawDialog = false;
+            for (const d of dlgs) {
+                if (!norm(d).includes('退出排队后再次进入将重新排队')) continue;
+                sawDialog = true;
+                const btns = Array.from(d.querySelectorAll("button, [role='button'], a, div[class*='btn'], span[class*='btn']")).filter(visible);
+                for (const b of btns) {
+                    const t = norm(b);
+                    if (!t || t.length > 24 || t.includes('继续排队') || t.includes('取消')) continue;
+                    if (t.includes('确认退出') || t.includes('确定退出') || t === '确定' || t === '确认') {
+                        return {sawDialog: true, btn: b};
+                    }
+                }
+            }
+            return {sawDialog: sawDialog, btn: null};
+        };
+        const c0 = findConfirmExit();
+        if (c0.sawDialog) {
+            if (c0.btn) {
+                c0.btn.click();
+                return {ok: true, action: 'confirm_leave_queue', queuing: isQueuingNow()};
+            }
+            return {ok: false, action: 'confirm_button_missing', queuing: isQueuingNow()};
+        }
+        if (!isQueuingNow()) {
+            return {ok: true, action: 'not_queuing', queuing: false};
+        }
+        let quitBtn = Array.from(document.querySelectorAll('.waiting-in-queue-footer, .waiting-in-queue__bottom__footer')).find(visible);
+        if (!quitBtn) {
+            const roots = Array.from(document.querySelectorAll("[class*='waiting-in-queue']")).filter(visible);
+            for (const r of roots) {
+                quitBtn = Array.from(r.querySelectorAll('button, div, span')).find(el => visible(el) && norm(el) === '退出排队');
+                if (quitBtn) break;
+            }
+        }
+        if (!quitBtn) {
+            return {ok: false, action: 'quit_button_missing', queuing: true};
+        }
+        quitBtn.click();
+        const c1 = findConfirmExit();
+        if (c1.btn) {
+            c1.btn.click();
+            return {ok: true, action: 'clicked_and_confirmed', queuing: isQueuingNow()};
+        }
+        return {ok: true, action: 'clicked_quit', queuing: isQueuingNow()};
+    """
+
+    def _leave_queue_if_needed(self, driver, *, timeout: float = 4.0) -> bool:
+        """关闭浏览器前若页面处于排队态，先通过官方「退出排队 → 确认退出」触发服务端 leaveDispatchQueue。"""
+        deadline = time.monotonic() + max(0.5, float(timeout))
+        confirmed_leave = False
+        saw_queue = False
+        while time.monotonic() < deadline:
+            try:
+                res = driver.execute_script(self._LEAVE_QUEUE_STEP_SCRIPT)
+            except Exception as exc:
+                self.log_debug(f"关闭浏览器前检查/退出云游戏排队失败（可忽略）: {exc}")
+                return False
+            if not isinstance(res, dict):
+                return False
+            action = res.get("action")
+            queuing = bool(res.get("queuing"))
+            if action == "not_queuing" and not queuing:
+                if saw_queue:
+                    if confirmed_leave:
+                        settle = min(0.7, max(0.0, deadline - time.monotonic()))
+                        if settle > 0:
+                            time.sleep(settle)
+                    self.log_info("已退出云游戏排队")
+                    return True
+                return False
+            saw_queue = True
+            if action in ("confirm_leave_queue", "clicked_and_confirmed"):
+                confirmed_leave = True
+                if not queuing:
+                    settle = min(0.7, max(0.0, deadline - time.monotonic()))
+                    if settle > 0:
+                        time.sleep(settle)
+                    self.log_info("已退出云游戏排队")
+                    return True
+            if res.get("ok") is False:
+                self.log_debug(f"退出云游戏排队未找到目标按钮（{action}），将继续关闭浏览器")
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.2, remaining))
+        return False
 
     def stop_game(self) -> bool:
         """退出游戏，关闭浏览器"""
@@ -2379,8 +2784,10 @@ class CloudGameController(GameControllerBase):
             driver = self.driver
             client_config = driver.command_executor._client_config
             previous_timeout = client_config.timeout
-            client_config.timeout = min(previous_timeout, 15) if previous_timeout is not None else 15
             try:
+                client_config.timeout = min(previous_timeout, 3) if previous_timeout is not None else 3
+                self._leave_queue_if_needed(driver, timeout=4.0)
+                client_config.timeout = min(previous_timeout, 15) if previous_timeout is not None else 15
                 try:
                     driver.execute(Command.CLOSE)
                     self.log_info("关闭浏览器成功")
@@ -2393,6 +2800,8 @@ class CloudGameController(GameControllerBase):
             finally:
                 client_config.timeout = previous_timeout
                 self.driver = None
+
+        self.reset_queue_wait()
 
         # 清理所有未正常退出的浏览器
         try:

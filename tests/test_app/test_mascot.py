@@ -1,13 +1,17 @@
 import re
+from datetime import datetime
 from pathlib import Path
 
+import pytest
 from PIL import Image
+from PySide6.QtCore import QPoint
 from PySide6.QtGui import QImage, QImageReader
+from PySide6.QtWidgets import QWidget
 from qfluentwidgets import qconfig, setThemeColor
 
-from app.common.accent import EVERNIGHT_RED
+from app.common.accent import EVERNIGHT_RED, MARCH7TH_PINK
 from app.common.mascot import Mascot, load_mascot, mascot_path
-from app.overview.greeting import SQUASH_WIDTH
+from app.overview.greeting import HomeMascot, SQUASH_WIDTH
 from app.pages.common import is_evernight
 from app.setup.rail import StepRail
 from assets.scripts.prepare_mascot import EVERNIGHT, POSES, prepare
@@ -84,7 +88,7 @@ def test_setup_rail_keeps_march7th_in_evernight(qtbot):
         setThemeColor(color, save=False)
 
 
-def test_evernight_partial_and_cache(tmp_path, monkeypatch, qapp):
+def test_evernight_partial_and_cache(tmp_path, monkeypatch, qapp, christmas_day):
     source = tmp_path / "source"
     source.mkdir()
     original = Image.new("RGBA", (620, 690))
@@ -103,3 +107,84 @@ def test_evernight_partial_and_cache(tmp_path, monkeypatch, qapp):
     pix = load_mascot(Mascot.FULL, 120, 1.5, evernight=True)
     assert pix.height() == 180 and pix.devicePixelRatio() == 1.5
     assert load_mascot(Mascot.FULL, 120, 1.5, evernight=True).cacheKey() == pix.cacheKey()
+    # 这个临时资源目录里只有人偶。缺少帽子时应直接返回日常插画。
+    christmas_day(24)
+    assert load_mascot(Mascot.FULL, 120, 1.5, evernight=True).toImage() == pix.toImage()
+
+
+def test_christmas_hats_cover_every_asset_without_changing_label_size(qapp, christmas_day):
+    def pictures():
+        return {
+            mascot_path(pose, evernight=night, overview=overview):
+                load_mascot(pose, 128, 1.5, evernight=night, overview=overview)
+            for night in (False, True) for overview in (False, True) for pose in Mascot
+        }
+
+    normal = pictures()
+    directory = Path(mascot_path(Mascot.FULL)).parent
+    assert {Path(path) for path in normal} == set(directory.rglob("*.webp"))
+    christmas_day(24)
+    for path, dressed in pictures().items():
+        original = normal[path]
+        assert dressed.size() == original.size() and dressed.devicePixelRatio() == 1.5
+        assert dressed.toImage() != original.toImage(), path
+    # 长夜没有对应的眩晕图，继续用三月七的帽子和插画。
+    assert load_mascot(Mascot.DIZZY, 128, 1.5, evernight=True).cacheKey() == (
+        load_mascot(Mascot.DIZZY, 128, 1.5).cacheKey())
+    christmas_day(28)
+    for path, restored in pictures().items():
+        assert restored.toImage() == normal[path].toImage()
+
+
+def test_home_mascot_hat_keeps_feet_and_drag_position(qtbot, christmas_day):
+    card = QWidget()
+    qtbot.addWidget(card)
+    card.resize(760, 188)
+    mascot = HomeMascot(card)
+    for night in (False, True):
+        for pose in (Mascot.FULL, Mascot.LOST, Mascot.WAVE, Mascot.OK, Mascot.TYPING, Mascot.DIZZY):
+            mascot.setPose(pose, evernight=night)
+            mascot.place(QPoint(390, card.height()))
+            foot = mascot.imageRect().translated(mascot.pos()).bottomLeft()
+            normal = mascot._pixmap.toImage()
+            outline = mascot.mask()
+            christmas_day(24)
+            dressed = mascot._pixmap.toImage()
+            assert normal != dressed
+            assert mascot.imageRect().translated(mascot.pos()).bottomLeft() == foot
+            assert card.rect().contains(mascot.imageRect().translated(mascot.pos()))
+            assert mascot.mask() != outline and not mascot.mask().contains(QPoint())
+            # 圣诞帽在鞋底测量和缩放后合成，人物下半身应逐像素一致。
+            height = normal.height() // 2
+            assert dressed.copy(0, dressed.height() - height, dressed.width(), height) == (
+                normal.copy(0, normal.height() - height, normal.width(), height))
+            christmas_day(28)
+            assert mascot._pixmap.toImage() == normal and mascot.mask() == outline
+
+
+@pytest.mark.parametrize("color", [MARCH7TH_PINK, EVERNIGHT_RED])
+def test_non_home_artwork_uses_current_date_on_repaint(qtbot, christmas_day, monkeypatch, color):
+    from app.common import christmas
+    from app.components.update_banner import UpdateBanner
+    from app.help.search import EmptyState
+    from app.help.side import SupportCard
+    from app.toolbox.cards import ArtPanel
+
+    previous = qconfig.get(qconfig.themeColor)
+    setThemeColor(color, save=False)
+    try:
+        for widget, width, height in ((SupportCard(), 202, 104), (EmptyState(), 400, 340),
+                                      (UpdateBanner("更新"), 460, 116), (ArtPanel(Mascot.CAMERA), 220, 140)):
+            qtbot.addWidget(widget)
+            widget.resize(width, height)
+            normal = widget.grab().toImage()
+            # 休眠唤醒后可能先重绘，随后才收到跨日通知。
+            monkeypatch.setattr(christmas, "_local_now", lambda: datetime(2026, 12, 24))
+            dressed = widget.grab().toImage()
+            assert dressed != normal, type(widget).__name__
+            christmas_day(24)
+            assert widget.grab().toImage() == dressed
+            christmas_day(28)
+            assert widget.grab().toImage() == normal
+    finally:
+        setThemeColor(previous, save=False)

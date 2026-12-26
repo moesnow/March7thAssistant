@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QWidget
-from qfluentwidgets import CheckBox
+from qfluentwidgets import CheckBox, InfoBar, InfoBarIcon
 
 from app import challenge_config_dialog as module
 
@@ -27,7 +27,6 @@ def editor(qtbot, monkeypatch):
     config.get_value.side_effect = lambda key, default=None: deepcopy(data.get(key, default))
     monkeypatch.setattr(module, 'cfg', config)
     monkeypatch.setattr(module, 'get_character_names', lambda: {f'char{i}': f'角色{i}' for i in range(12)})
-    monkeypatch.setattr(module.InfoBar, 'error', Mock())
     parent = QWidget()
     parent.resize(952, 635)
     qtbot.addWidget(parent)
@@ -140,11 +139,23 @@ def test_teams_with_fewer_than_four_members_can_be_saved(editor, members):
         assert dialog.values()[key] == data[key][:members]
 
 
-def test_empty_active_team_is_rejected(editor):
-    dialog, _, _, _ = editor
+def test_empty_active_team_warns_and_can_be_corrected(editor):
+    dialog, _, config, parent = editor
+    parent.show()
+    dialog.show()
     for character, _ in dialog.team_rows[0]:
         character.setCurrentText('')
-    assert not dialog.validate_inputs()
+    dialog.accept()
+    bar, = dialog.findChildren(InfoBar)
+    assert dialog.isVisible() and not dialog.result()
+    assert bar.icon == InfoBarIcon.WARNING
+    assert bar.content == module.tr("请为队伍{index}选择1至4名有效角色。").format(index=1)
+    config.set_values.assert_not_called()
+
+    dialog.team_rows[0][0][0].setCurrentText('角色0')
+    assert dialog.validate_inputs()
+    dialog.accept()
+    assert bar.isHidden()
 
 
 def test_empty_slots_are_compacted_with_techniques_kept_in_character_order(editor):
@@ -253,6 +264,8 @@ def test_reversed_range_is_rejected(editor):
     dialog.first_level.setValue(4)
     dialog.last_level.setValue(3)
     assert not dialog.validate_inputs()
+    bar, = dialog.findChildren(InfoBar)
+    assert bar.icon == InfoBarIcon.WARNING
 
 
 @pytest.mark.parametrize('prefix,highest', [('forgottenhall', 12), ('purefiction', 4), ('apocalyptic', 4)])

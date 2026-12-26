@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from module.setup.run_plan import RunPlanner
+from module.setup.validation import SetupWarning
 
 
 class Settings:
@@ -151,6 +152,7 @@ def test_conflict_and_failure_leave_configuration_whole(env, fail):
                    after="Sleep", open_at_login=True)
     result = planner.save(plan, True)
     assert not result.ok and result.text
+    assert isinstance(result, SetupWarning) == (fail == "conflict")
     assert cfg.values == before and login.legacy
     if fail == "undo":
         assert "file denied" in result.text and "恢复" in result.text
@@ -167,6 +169,7 @@ def test_malformed_schedule_list_is_preserved(env):
     assert planner.read().mode == "manual"
     result = planner.save(replace(planner.read(), mode="daily", after="None"), False)
     assert not result.ok and "定时计划" in result.text
+    assert not isinstance(result, SetupWarning)
     assert not save_rows.called and not cfg.writes and not login.enable.called
 
 
@@ -195,7 +198,7 @@ def test_refresh_hour_only_when_visible_and_keep_external_changes(env):
     assert planner.save(replace(old, refresh_hour=8), False).ok and not cfg.writes
     assert planner.save(replace(planner.read(), refresh_hour=23), True).ok
     assert cfg.writes == [{"refresh_hour": 23}]
-    assert not planner.save(replace(planner.read(), refresh_hour=24), True).ok
+    assert isinstance(planner.save(replace(planner.read(), refresh_hour=24), True), SetupWarning)
     assert "RunScript" in dict(planner.after_options("manual"))
     login.is_supported.return_value = False
     assert not planner.save(replace(planner.read(), mode="login"), False).ok

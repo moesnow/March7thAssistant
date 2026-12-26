@@ -3,8 +3,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from qfluentwidgets import InfoBar
 
+from app.components.notice_bar import InfoBar
 from module.localization import tr
 from utils import external_config
 

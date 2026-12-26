@@ -12,6 +12,7 @@ import top.m7a.CurrencyWarsStrategy
 import top.m7a.CurrencyWarsType
 import top.m7a.PermissionState
 import top.m7a.RunMode
+import top.m7a.SpecialTask
 import top.m7a.StepId
 import top.m7a.TaskConfig
 import top.m7a.TaskId
@@ -34,7 +35,7 @@ class TaskPagesTest {
         for (task in TaskId.entries) {
             assertEquals(task.name, 1, TaskPage.entries.count { task in it.tasks })
         }
-        val listed = TaskGroup.entries.flatMap { it.pages }
+        val listed = TaskGroup.entries.flatMap { it.pages } + SpecialTask.entries.map { it.task.page }
         assertEquals(listed.size, listed.toSet().size)
         assertTrue(TaskId.entries.all { it.page in listed })
     }

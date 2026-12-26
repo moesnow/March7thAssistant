@@ -337,7 +337,7 @@ def test_queue_exit_keeps_time_for_game_loading(cloud_run):
     assert run.clock.now > 118
 
 
-@pytest.mark.parametrize("minutes", [float("inf"), float("nan"), 1e308, -1, "invalid"])
+@pytest.mark.parametrize("minutes", [float("inf"), float("nan"), 1e308, -1, "invalid", False, True])
 def test_invalid_queue_time_never_becomes_an_unbounded_wait(cloud_run, minutes):
     run = cloud_run
     run.config.cloud_game_max_queue_time = minutes
@@ -790,3 +790,40 @@ def test_exit_confirm_during_startup_propagates_inject_denied(cloud_run):
     with pytest.raises(AdbError) as error:
         run.run()
     assert error.value.code == "inject_denied"
+
+
+def test_unlimited_queue_time_waits_without_timeout_and_keeps_infinite_deadline_safe(cloud_run):
+    """cloud_game_max_queue_time=0 表示无限制排队：超长排队不超时，进串流后恢复有限加载预算，且 ADB 调用不因 inf 溢出。"""
+    import math
+
+    run = cloud_run
+    run.config.start_game_timeout = 10 / 60
+    run.config.cloud_game_max_queue_time = 0
+    # 覆盖默认 Clock 的 300s 守卫，模拟真实无限制排队超过 3 小时。
+    run.clock.sleep = lambda seconds: setattr(run.clock, "now", run.clock.now + seconds)
+    run.session.add_scene("queue", [row("排队中"), row("预计等待时间")])
+    run.session.add_scene("stream_loading", [])
+    run.session.next_scene["lobby"] = "queue"
+
+    queue_ticks = [0]
+
+    def advance_long_queue():
+        if run.session.scene == "queue":
+            queue_ticks[0] += 1
+            # 第 1 次识别排队界面时先让 CloudAppStartup 进入排队态并设置 queue_deadline=inf，随后再推进超长等待时间。
+            if 2 <= queue_ticks[0] <= 4:
+                run.clock.now += 3600.0  # 累计推进 3 小时（> 120 分钟）
+            elif queue_ticks[0] > 4:
+                run.session.delayed_scene = "click_enter"
+                run.session.delayed_until = run.clock.now + 4
+                run.session.scene = "stream_loading"
+
+    run.session.on_ocr = advance_long_queue
+    run.run()
+    assert run.clock.now > 10_800.0
+    assert [tap[0] for tap in run.session.taps] == ["lobby", "click_enter"]
+
+    # 直接验证 deadline=math.inf 时 _capture_virtual 不会因 int(inf * 1000) 抛出 OverflowError。
+    frame = run.controller._capture_virtual((0, 0, 1280, 720), fresh=False, deadline=math.inf)
+    assert frame is not False
+

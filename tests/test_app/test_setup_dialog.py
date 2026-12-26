@@ -10,7 +10,7 @@ import pytest
 import shiboken6
 from PySide6.QtCore import QDateTime, QObject, QPoint, QSize, Qt, QThread, QTimer
 from PySide6.QtWidgets import QApplication, QPushButton, QSystemTrayIcon, QWidget
-from qfluentwidgets import Theme, qconfig, setTheme, setThemeColor
+from qfluentwidgets import InfoBarIcon, Theme, qconfig, setTheme, setThemeColor
 from ruamel.yaml import YAML
 
 from app.common.design_tokens import EVERNIGHT_RED, MARCH7TH_PINK
@@ -24,6 +24,7 @@ from module.localization import tr
 from module.overview.run_data import Outcome
 from module.setup import tasks
 from module.setup.run_plan import RunPlan, RunInfo
+from module.setup.validation import SetupWarning
 from tests.test_app.test_language_switch import window
 
 LEFT = Qt.MouseButton.LeftButton
@@ -55,7 +56,7 @@ class FakeSetupModel(setup.SetupModel):
 
     def set_backend(self, value):
         if self.block:
-            return Outcome(False, tr("请先停止任务，再切换游戏运行位置"))
+            return SetupWarning(tr("请先停止任务，再切换游戏运行位置"))
         self.calls.append(("backend", value))
         self.mode = value
         return Outcome(True)
@@ -230,6 +231,33 @@ def test_keyboard_tasks_drafts_schedule_and_done(panel, qtbot):
     click(qtbot, dialog.runButton)
     assert events == [True, "run"] and model.calls[-1] == "finish"
     qtbot.waitUntil(lambda: not shiboken6.isValid(dialog))
+
+
+def test_setup_warning_and_failure_do_not_depend_on_text(panel, qtbot, monkeypatch):
+    model, dialog = panel()
+    step = dialog.currentStep()
+    for result, icon in ((SetupWarning("同一提示"), InfoBarIcon.WARNING),
+                         (Outcome(False, "同一提示"), InfoBarIcon.ERROR)):
+        monkeypatch.setattr(model, "set_backend", Mock(return_value=result))
+        click(qtbot, dialog.nextButton)
+        assert dialog.currentStep() is step
+        assert step.errorStrip.isVisible() and step.errorStrip.iconWidget._icon == icon
+
+
+def test_invalid_game_selection_warns_without_changing_path(panel, qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QFileDialog
+
+    model, dialog = panel()
+    click(qtbot, dialog.nextButton)
+    game = dialog.currentStep().page()
+    original = game.path()
+    other = tmp_path / "other.exe"
+    other.touch()
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(other), ""))
+    click(qtbot, game.browseButton)
+    assert game.path() == original and game.missing.isVisible()
+    assert game.missing.iconWidget._icon == InfoBarIcon.WARNING
+    assert game.missing.textLabel.text() == model.check_game(other)
 
 
 def test_search_skip_epic_error_and_reopen(panel, qtbot):
@@ -495,6 +523,7 @@ def test_full_window_from_disclaimer_to_saved_setup(qtbot, isolated_layout, tmp_
         running = window._setup_dialog
         click(qtbot, running.nextButton)
         assert running.currentIndex() == 0 and running.currentStep().errorStrip.isVisible()
+        assert running.currentStep().errorStrip.iconWidget._icon == InfoBarIcon.WARNING
         click(qtbot, running.closeButton)
         monkeypatch.setattr(window.runController, "setDesktopTwinHosting", Mock())
         monkeypatch.setattr(window.toolsInterface, "setDesktopTwinHosting", Mock())

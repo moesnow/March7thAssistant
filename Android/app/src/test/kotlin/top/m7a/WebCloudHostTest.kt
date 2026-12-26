@@ -97,9 +97,42 @@ class WebCloudHostTest {
     fun webViewVersionParsingAndCompatibilityEvaluation() {
         assertEquals(156, parseWebViewMajorVersion("156.0.8078.47"))
         assertEquals(82, parseWebViewMajorVersion("82.0.4068.5"))
+        assertEquals(1, parseWebViewMajorVersion("1.0.2.300"))
         assertNull(parseWebViewMajorVersion(null))
         assertNull(parseWebViewMajorVersion(""))
         assertNull(parseWebViewMajorVersion("unknown"))
+
+        // User-Agent 中的真实 Chromium 版本解析（忽略固定值 AppleWebKit/537.36）。
+        val honorUa = "Mozilla/5.0 (Linux; Android 14; PGT-AN10 Build/HONORPGT-AN10; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.5845.163 Mobile Safari/537.36"
+        val huaweiUa = "Mozilla/5.0 (Linux; Android 12; ELS-AN00 Build/HUAWEIELS-AN00; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/99.0.4844.88 Mobile Safari/537.36"
+        val oldVendorUa = "Mozilla/5.0 (Linux; Android 10; K; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/78.0.3904.108 Mobile Safari/537.36"
+        val webkitOnlyUa = "Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Mobile Safari/537.36"
+        assertEquals(116, parseChromeMajorFromUserAgent(honorUa))
+        assertEquals(99, parseChromeMajorFromUserAgent(huaweiUa))
+        assertEquals(78, parseChromeMajorFromUserAgent(oldVendorUa))
+        assertNull(parseChromeMajorFromUserAgent(webkitOnlyUa))
+        assertNull(parseChromeMajorFromUserAgent("Mozilla/5.0 Chrome/1.0.2.300 Safari/537.36"))
+        assertNull(parseChromeMajorFromUserAgent("Mozilla/5.0 HeadlessChrome/120.0.0.0 Safari/537.36"))
+        assertNull(parseChromeMajorFromUserAgent(null))
+
+        // 荣耀、华为及常见国内厂商定制 WebView：壳版本号（1.0.2.300 / 14.0.0.331 / 114.0.5.302）绝不当作 Chromium 主版本，以 UA 为准。
+        assertNull(resolveWebViewMajorVersion("com.hihonor.webview", "1.0.2.300", null))
+        assertEquals(116, resolveWebViewMajorVersion("com.hihonor.webview", "1.0.2.300", honorUa))
+        assertNull(resolveWebViewMajorVersion("com.huawei.webview", "14.0.0.331", null))
+        assertEquals(99, resolveWebViewMajorVersion("com.huawei.webview", "14.0.0.331", huaweiUa))
+        assertNull(resolveWebViewMajorVersion("com.huawei.webview", "114.0.5.302", null))
+        assertEquals(78, resolveWebViewMajorVersion("com.huawei.webview", "114.0.5.302", oldVendorUa))
+        for (vendorPkg in listOf("com.heytap.webview", "com.coloros.webview", "com.vivo.webview", "com.miui.webview", "com.sec.android.webview")) {
+            assertNull(vendorPkg, resolveWebViewMajorVersion(vendorPkg, "1.0.0", null))
+            assertEquals(vendorPkg, 116, resolveWebViewMajorVersion(vendorPkg, "1.0.0", honorUa))
+        }
+
+        // 标准包名在无 UA 时回退 versionName 首段；若被 ROM 改写成系统号（< 37）则不误信。
+        assertEquals(135, resolveWebViewMajorVersion("com.google.android.webview", "135.0.7049.111", null))
+        assertEquals(101, resolveWebViewMajorVersion("com.android.webview", "101.0.4951.61", null))
+        assertEquals(120, resolveWebViewMajorVersion("com.android.chrome", "120.0.6099.144", null))
+        assertNull(resolveWebViewMajorVersion("com.android.webview", "14.0.1", null))
+        assertEquals(116, resolveWebViewMajorVersion("com.android.webview", "14.0.1", honorUa))
 
         assertEquals(
             WebViewCheckStatus.READY,
@@ -121,6 +154,18 @@ class WebCloudHostTest {
             WebViewCheckStatus.INDETERMINATE,
             evaluateWebViewCompatibility(null, 82, webMessageSupported = true),
         )
+        assertEquals(
+            WebViewCheckStatus.INDETERMINATE,
+            evaluateWebViewCompatibility("1.0.2.300", 82, webMessageSupported = true, provider = "com.hihonor.webview"),
+        )
+        assertEquals(
+            WebViewCheckStatus.READY,
+            evaluateWebViewCompatibility("1.0.2.300", 82, webMessageSupported = true, provider = "com.hihonor.webview", userAgent = honorUa),
+        )
+        assertEquals(
+            WebViewCheckStatus.VERSION_TOO_LOW,
+            evaluateWebViewCompatibility("1.0.2.300", 82, webMessageSupported = true, provider = "com.hihonor.webview", userAgent = oldVendorUa),
+        )
     }
 
     @Test
@@ -134,6 +179,9 @@ class WebCloudHostTest {
         assertTrue(mobile.contains("Android"))
         assertTrue(mobile.contains("Mobile"))
         assertTrue(mobile.contains("Chrome/156.0.0.0"))
+
+        val fallback = uaForViewportMode(WebCloudHost.MODE_GAME_1080, null)
+        assertTrue(fallback.contains("Chrome/131.0.0.0"))
 
         assertEquals(WebCloudHost.OFFICIAL_URL, defaultUrlForViewportMode(WebCloudHost.MODE_GAME_1080))
         assertEquals(WebCloudHost.OFFICIAL_MOBILE_URL, defaultUrlForViewportMode(WebCloudHost.MODE_LOGIN_PORTRAIT))
@@ -334,8 +382,16 @@ class WebCloudHostTest {
         assertTrue(isProbeDisconnected("""{"ok":true,"connected":false,"started":false}"""))
         assertFalse(isProbeDisconnected("""{"ok":true,"entryState":"game_running","player":{"connected":true,"started":true,"pcEventLayer":true}}"""))
         assertFalse(isProbeDisconnected("""{"ok":true,"entryState":"game_loading","player":{"connected":false,"started":false,"pcEventLayer":false}}"""))
+        assertFalse(isProbeDisconnected("""{"ok":true,"entryState":"in_queue","queue":{"queuing":true},"player":{"connected":false,"started":false,"pcEventLayer":false}}"""))
+        assertFalse(isProbeDisconnected("""{"ok":true,"entryState":null,"queue":{"queuing":true},"player":{"connected":false,"started":false,"pcEventLayer":false}}"""))
         assertFalse(isProbeDisconnected("""{"ok":true,"entryState":"signed_in_lobby","player":{"connected":false,"started":true,"pcEventLayer":false}}"""))
         assertFalse(isProbeDisconnected("""{"ok":false,"code":"webview_bridge_mismatch"}"""))
+
+        assertTrue(isProbeQueuing("""{"ok":true,"entryState":"in_queue","queue":{"queuing":true}}"""))
+        assertTrue(isProbeQueuing("""{"ok":true,"entryState":"in_queue","queue":{"queuing":false}}"""))
+        assertTrue(isProbeQueuing("""{"ok":true,"entryState":null,"queue":{"queuing":true}}"""))
+        assertFalse(isProbeQueuing("""{"ok":true,"entryState":"signed_in_lobby","queue":{"queuing":false}}"""))
+        assertFalse(isProbeQueuing("""{"ok":false,"entryState":"in_queue"}"""))
 
         assertEquals(true, isProbeLoggedIn("""{"ok":true,"loggedIn":true,"entryState":"signed_in_lobby"}"""))
         assertEquals(false, isProbeLoggedIn("""{"ok":true,"loggedIn":false,"entryState":"login"}"""))

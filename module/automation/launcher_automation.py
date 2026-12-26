@@ -1,47 +1,160 @@
-import time
 import math
+import time
+from typing import Callable, Optional
+
 import cv2
 import numpy as np
 
-from .screenshot import Screenshot
-from utils.logger.logger import Logger
-from typing import Optional
-from utils.image_utils import ImageUtils
-from utils.pause import pause_guard
-from module.game import get_game_controller
-from module.config import cfg
-from module.config.platform import get_control_backend
+from .input_base import InputBase
+from .launcher_uia import (
+    LauncherUiaMatch,
+    Win32LauncherApi,
+    Win32UiaClient,
+    has_dialog_element,
+    normalize_targets,
+    select_best_match,
+)
 from module.ocr import ocr
+from utils.image_utils import ImageUtils
+from utils.logger.logger import Logger
+from utils.pause import pause_ctl, pause_guard
 
 
-class LauncherAutomation():
+class LauncherBackgroundInput(InputBase):
+    """启动器专用后台输入：直接向 CEF 的 Chrome_RenderWidgetHostHWND 投递鼠标消息。
+
+    不激活窗口、不抢占焦点、不移动物理光标，也不借用游戏窗口句柄；窗口被遮挡或最小化时均可工作。
     """
-    自动化管理类，用于管理与游戏窗口相关的自动化操作。
-    """
 
-    def __init__(self, window_title, logger: Optional[Logger] = None):
+    is_background = True
+
+    def __init__(self, resolve_hwnd: Callable[[], Optional[int]], win32_api: Win32LauncherApi, logger: Optional[Logger] = None):
+        self._resolve_hwnd = resolve_hwnd
+        self._win32 = win32_api
+        self.logger = logger
+
+    def mouse_click(self, x, y):
+        top_hwnd = self._resolve_hwnd()
+        if not top_hwnd:
+            if self.logger:
+                self.logger.debug("启动器后台点击取消：未找到启动器窗口")
+            return False
+        return self._win32.post_click_screen(top_hwnd, int(x), int(y))
+
+    def mouse_down(self, x, y):
+        return self.mouse_click(x, y)
+
+    def mouse_up(self):
+        return True
+
+    def mouse_move(self, x, y):
+        top_hwnd = self._resolve_hwnd()
+        if not top_hwnd:
+            return False
+        target_hwnd = self._win32.find_render_hwnd(top_hwnd) or top_hwnd
+        geometry = self._win32.get_client_geometry(target_hwnd)
+        if geometry is None:
+            return False
+        origin, size = geometry
+        cx = int(round(x - origin[0]))
+        cy = int(round(y - origin[1]))
+        if not (0 <= cx < size[0] and 0 <= cy < size[1]):
+            return False
+        self._win32._ensure_win32()
+        return self._win32._post(target_hwnd, 0x0200, 0, (cx & 0xFFFF) | ((cy & 0xFFFF) << 16))
+
+    def mouse_drag(self, start_x, start_y, end_x, end_y, duration=0.5, end_pause=0.0, repeats=1):
+        raise NotImplementedError("启动器后台输入不支持鼠标拖动")
+
+    def mouse_scroll(self, count, direction=-1, pause=True):
+        raise NotImplementedError("启动器后台输入不支持鼠标滚轮")
+
+    def press_key(self, key, wait_time=0.2):
+        raise NotImplementedError("启动器后台输入不支持键盘按键")
+
+    def press_key_down(self, key):
+        raise NotImplementedError("启动器后台输入不支持键盘按键")
+
+    def press_key_up(self, key):
+        raise NotImplementedError("启动器后台输入不支持键盘按键")
+
+    def secretly_press_key(self, key, wait_time=0.2):
+        raise NotImplementedError("启动器后台输入不支持键盘按键")
+
+    def press_mouse(self, wait_time=0.2):
+        raise NotImplementedError("启动器后台输入不支持无坐标点击")
+
+    def secretly_write(self, text, interval=0.1):
+        raise NotImplementedError("启动器后台输入不支持文本输入")
+
+
+class LauncherAutomation:
+    """启动器自动化管理类：优先使用 Windows UIA 读取 CEF DOM 并后台点击，失败时回退 PrintWindow 后台截图 + OCR。"""
+
+    def __init__(
+        self,
+        window_title,
+        logger: Optional[Logger] = None,
+        *,
+        hwnd_resolver: Optional[Callable[[], Optional[int]]] = None,
+        process_name: Optional[str] = None,
+        win32_api: Optional[Win32LauncherApi] = None,
+        uia_client: Optional[Win32UiaClient] = None,
+    ):
         """
-        :param window_title: 游戏窗口的标题。
-        :param logger: 用于记录日志的Logger对象，可选参数。
+        :param window_title: 启动器窗口的标题。
+        :param logger: 用于记录日志的 Logger 对象，可选参数。
+        :param hwnd_resolver: 可选的窗口句柄定位回调（例如 LauncherController.get_window_handle）。
+        :param process_name: 可选的进程名过滤（例如 "HYP"），在未传入 hwnd_resolver 时避免误匹配同名窗口。
         """
         self.window_title = window_title
         self.logger = logger
+        self.process_name = process_name
+        self._hwnd_resolver = hwnd_resolver
+        self._win32 = win32_api or Win32LauncherApi(logger)
+        self._uia = uia_client or Win32UiaClient(logger)
         self.screenshot = None
+        self.screenshot_pos = (0, 0, 0, 0)
+        self.screenshot_scale_factor = 1.0
+        self.ocr_result = []
+        self.matched_text = None
+        self._last_uia_match: Optional[LauncherUiaMatch] = None
+        self._last_uia_ready: bool = False
         self._init_input()
         self.img_cache = {}
 
-    def _init_input(self):
-        """
-        初始化输入处理器，将输入操作如点击、移动等绑定至实例变量。
+    def resolve_hwnd(self) -> Optional[int]:
+        """定位当前启动器顶层窗口句柄。"""
+        resolver = getattr(self, "_hwnd_resolver", None)
+        if resolver is not None:
+            return resolver()
+        win32_api = getattr(self, "_win32", None)
+        if win32_api is None:
+            win32_api = Win32LauncherApi(getattr(self, "logger", None))
+            self._win32 = win32_api
+        return win32_api.find_window(getattr(self, "window_title", ""), getattr(self, "process_name", None))
 
-        所有输入均包一层暂停卡点（`pause_guard`）：暂停期间任何键鼠输入都会停在发出之前。
+    def resolve_target_hwnd(self, top_hwnd: Optional[int] = None) -> Optional[int]:
+        """定位启动器用于接收消息与读取 UIA 的渲染子窗口（无 CEF 子窗口时回退顶层窗口）。"""
+        top = self.resolve_hwnd() if top_hwnd is None else top_hwnd
+        if not top:
+            return None
+        return self._win32.find_render_hwnd(top) or top
+
+    def _init_input(self):
+        """初始化输入处理器，绑定 pause_guard 暂停卡点。
+
+        米哈游启动器 / HoYoPlay 始终是本地 Windows 桌面窗口，独立于游戏的本地/云游戏/ADB 后端，
+        统一使用面向 CEF 子窗口的专用后台输入，不借用游戏控制器。
         """
-        if get_control_backend(cfg) != 'local':
-            self.input_handler = get_game_controller().get_input_handler()
-        else:
-            # 启动器独立于游戏 HWND，继续使用原有前台输入。
-            from .local_input import LocalInput
-            self.input_handler = LocalInput(self.logger)
+        win32_api = getattr(self, "_win32", None)
+        if win32_api is None:
+            win32_api = Win32LauncherApi(getattr(self, "logger", None))
+            self._win32 = win32_api
+        resolver = getattr(self, "resolve_hwnd", None)
+        if resolver is None:
+            resolver = lambda: None
+        self.input_handler = LauncherBackgroundInput(resolver, win32_api, getattr(self, "logger", None))
         self.mouse_click = pause_guard(self.input_handler.mouse_click)
         self.mouse_down = pause_guard(self.input_handler.mouse_down)
         self.mouse_up = pause_guard(self.input_handler.mouse_up)
@@ -55,37 +168,79 @@ class LauncherAutomation():
         self.secretly_write = pause_guard(self.input_handler.secretly_write)
 
     def take_screenshot(self, crop=(0, 0, 1, 1)):
-        """
-        捕获游戏窗口的截图。
-        :param crop: 截图的裁剪区域，格式为(x1, y1, x2, y2)，默认为全屏。
-        :return: 成功时返回截图及其位置和缩放因子，失败时抛出异常。
-        """
-        start_time = time.monotonic()
+        """仅使用 PrintWindow 后台捕获启动器窗口客户区，绝不回退桌面截屏。"""
+        top_hwnd = self.resolve_hwnd()
+        if not top_hwnd:
+            return None
+        result = self._win32.capture_window(top_hwnd, crop=crop)
+        if not result:
+            return None
+        self.screenshot, self.screenshot_pos, self.screenshot_scale_factor = result
+        return result
+
+    def capture_notification_screenshot(self):
+        """为通知获取一张干净的启动器后台截图；窗口最小化或不可用时返回 None，避免泄露桌面画面。"""
+        result = self.take_screenshot((0, 0, 1, 1))
+        return result[0] if result else None
+
+    def find_text_uia(self, target, *, include=False, crop=(0, 0, 1, 1)) -> Optional[LauncherUiaMatch]:
+        """优先通过 Windows UIA 读取启动器 CEF DOM 节点，兼容被遮挡与最小化状态。"""
+        self._last_uia_ready = False
+        top_hwnd = self.resolve_hwnd()
+        if not top_hwnd:
+            return None
+        target_hwnd = self._win32.find_render_hwnd(top_hwnd) or top_hwnd
+        geometry = self._win32.get_client_geometry(target_hwnd)
+        if geometry is None:
+            return None
+        client_origin, client_size = geometry
+        elements = self._uia.snapshot_elements(target_hwnd, top_hwnd=top_hwnd, client_size=client_size)
+        if not elements:
+            return None
+        # 仅当 UIA 返回有效多节点 DOM 树（排除未激活时的单节点 Chrome Legacy Window）时才视为健康可用。
+        self._last_uia_ready = len(elements) > 1
+        return select_best_match(
+            elements,
+            normalize_targets(target),
+            include=bool(include),
+            crop=crop,
+            client_origin=client_origin,
+            client_size=client_size,
+            top_hwnd=top_hwnd,
+            target_hwnd=target_hwnd,
+        )
+
+    def has_dialog(self) -> bool:
+        """检查启动器内当前是否打开了前端模态对话框（如更新弹窗、预下载确认框）。"""
+        top_hwnd = self.resolve_hwnd()
+        if not top_hwnd:
+            return False
+        target_hwnd = self._win32.find_render_hwnd(top_hwnd) or top_hwnd
+        geometry = self._win32.get_client_geometry(target_hwnd)
+        if geometry is None:
+            return False
+        _, client_size = geometry
+        elements = self._uia.snapshot_elements(target_hwnd, top_hwnd=top_hwnd, client_size=client_size)
+        return has_dialog_element(elements)
+
+    def wait_for_ready(self, targets, timeout: float = 20.0, poll_interval: float = 0.5, *, crop=(0, 0, 1, 1), include=False) -> bool:
+        """等待启动器前端页面加载出任意预期文案（暂停期间不计入超时）。"""
+        deadline = time.monotonic() + max(0.0, float(timeout))
         while True:
-            try:
-                result = Screenshot.take_screenshot(self.window_title, crop=crop)
-                if result:
-                    self.screenshot, self.screenshot_pos, self.screenshot_scale_factor = result
-                    return result
-                else:
-                    self.logger.error("截图失败：没有找到游戏窗口")
-            except Exception as e:
-                self.logger.error(f"截图失败：{e}")
-            time.sleep(1)
-            if time.monotonic() - start_time > 60:
-                raise RuntimeError("截图超时")
+            before_pause = time.monotonic()
+            pause_ctl.checkpoint()
+            deadline += time.monotonic() - before_pause
+            if self.find_element(targets, "text", crop=crop, include=include):
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(poll_interval, remaining))
 
     def calculate_positions(self, template, max_loc, relative):
-        """
-        计算匹配位置。
-        :param template: 模板图片。
-        :param max_loc: 最佳匹配位置。
-        :param relative: 是否返回相对位置。
-        :return: 匹配位置的顶点坐标和相似度。
-        """
         try:
             channels, width, height = template.shape[::-1]
-        except:
+        except Exception:
             width, height = template.shape[::-1]
 
         scale_factor = self.screenshot_scale_factor if not relative else 1
@@ -95,47 +250,25 @@ class LauncherAutomation():
         return top_left, bottom_right
 
     def find_image_element(self, target, threshold, scale_range, relative=False, cacheable=True):
-        """
-        查找图像元素。
-        :param target: 目标图像路径。
-        :param threshold: 相似度阈值。
-        :param scale_range: 缩放范围。
-        :param relative: 是否返回相对位置。
-        :return: 最佳匹配位置和相似度。
-        """
         try:
             if cacheable and target in self.img_cache:
                 mask = self.img_cache[target]['mask']
                 template = self.img_cache[target]['template']
             else:
-                mask = ImageUtils.read_template_with_mask(target)  # 读取模板图片掩码
-                template = ImageUtils.read_image(target)  # 读取模板图片
+                mask = ImageUtils.read_template_with_mask(target)
+                template = ImageUtils.read_image(target)
                 if template is None:
                     raise ValueError(f"读取图片失败：{target}")
                 if cacheable:
                     self.img_cache[target] = {'mask': mask, 'template': template}
-            screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2RGB)  # 将截图转换为RGB
+            screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2RGB)
             if mask is not None:
-                matchVal, matchLoc = ImageUtils.scale_and_match_template(screenshot, template, threshold, scale_range, mask)  # 执行缩放并匹配模板
+                matchVal, matchLoc = ImageUtils.scale_and_match_template(screenshot, template, threshold, scale_range, mask)
             else:
-                matchVal, matchLoc = ImageUtils.scale_and_match_template(screenshot, template, threshold, scale_range)  # 执行缩放并匹配模板
+                matchVal, matchLoc = ImageUtils.scale_and_match_template(screenshot, template, threshold, scale_range)
 
-            # 这里的相似度文本说明有问题，对于无mask匹配相似度越高越好。有mask匹配则是越低越好
-            self.logger.debug(f"目标图片：{target.replace('./assets/images/', '')} 相似度：{matchVal:.2f} 匹配阈值：{threshold}")
-
-            # # 获取模板图像的宽度和高度
-            # template_width = template.shape[1]
-            # template_height = template.shape[0]
-
-            # # 在输入图像上绘制矩形框
-            # top_left = matchLoc
-            # bottom_right = (top_left[0] + template_width, top_left[1] + template_height)
-            # cv2.rectangle(screenshot, top_left, bottom_right, (0, 255, 0), 2)
-
-            # # 显示标记了匹配位置的图像
-            # cv2.imshow('Matched Image', screenshot)
-            # cv2.waitKey(0)
-            # cv2.destroyAllWindows()
+            if self.logger:
+                self.logger.debug(f"目标图片：{target.replace('./assets/images/', '')} 相似度：{matchVal:.2f} 匹配阈值：{threshold}")
 
             if mask is not None:
                 if not math.isinf(matchVal) and (threshold is None or matchVal <= threshold):
@@ -146,34 +279,17 @@ class LauncherAutomation():
                     top_left, bottom_right = self.calculate_positions(template, matchLoc, relative)
                     return top_left, bottom_right, matchVal
         except Exception as e:
-            self.logger.error(f"寻找图片出错：{e}")
+            if self.logger:
+                self.logger.error(f"寻找图片出错：{e}")
         return None, None, None
 
     def generate_black_white_map(self, pixel_bgr):
-        """生成黑白图，标记与目标像素相似的区域。
-
-        参数:
-        - pixel_bgr: 目标像素的BGR值。
-
-        返回:
-        - 黑白图数组。
-        """
         screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2RGB)
         bw_map = np.zeros(screenshot.shape[:2], dtype=np.uint8)
         bw_map[np.sum((screenshot - pixel_bgr) ** 2, axis=-1) <= 800] = 255
         return bw_map
 
     def find_image_and_count(self, target, threshold, pixel_bgr):
-        """在屏幕截图中查找与目标图片相似的图片，并计算匹配数量。
-
-        参数:
-        - target: 目标图片路径。
-        - threshold: 匹配阈值。
-        - pixel_bgr: 目标像素的BGR值，用于生成黑白图。
-
-        返回:
-        - 匹配的数量，或在出错时返回 None。
-        """
         try:
             template = ImageUtils.read_image(target, cv2.IMREAD_GRAYSCALE)
             if template is None:
@@ -181,7 +297,8 @@ class LauncherAutomation():
             bw_map = self.generate_black_white_map(pixel_bgr)
             return ImageUtils.count_template_matches(bw_map, template, threshold)
         except Exception as e:
-            self.logger.error(f"寻找图片并计数出错：{e}")
+            if self.logger:
+                self.logger.error(f"寻找图片并计数出错：{e}")
             return None
 
     def find_image_with_multiple_targets(self, target, threshold, scale_range, relative=False):
@@ -199,92 +316,64 @@ class LauncherAutomation():
                 new_matches.append((top_left, bottom_right))
             return new_matches
         except Exception as e:
-            self.logger.error(f"寻找图片出错：{e}")
+            if self.logger:
+                self.logger.error(f"寻找图片出错：{e}")
             return []
 
     def calculate_text_position(self, box, relative):
-        """
-        计算文本的位置坐标。
-        :param box: 文本的边界框。
-        :param relative: 是否返回相对位置。
-        :return: 文本的顶点和底点坐标。
-        """
-        # 先计算相对坐标
         top_left_relative = (int(box[0][0] / self.screenshot_scale_factor), int(box[0][1] / self.screenshot_scale_factor))
         bottom_right_relative = (int(box[2][0] / self.screenshot_scale_factor), int(box[2][1] / self.screenshot_scale_factor))
 
         if not relative:
-            # 如果需要返回绝对位置，就加上偏移量
             top_left = (top_left_relative[0] + self.screenshot_pos[0], top_left_relative[1] + self.screenshot_pos[1])
             bottom_right = (bottom_right_relative[0] + self.screenshot_pos[0], bottom_right_relative[1] + self.screenshot_pos[1])
         else:
-            # 否则直接返回相对坐标
             top_left = top_left_relative
             bottom_right = bottom_right_relative
 
         return top_left, bottom_right
 
     def is_text_match(self, text, targets, include):
-        """
-        判断文本是否符合搜索条件，并返回匹配的文本。
-        :param text: OCR识别出的文本。
-        :param targets: 目标文本列表。
-        :param include: 是否包含目标字符串。
-        :return: (是否匹配, 匹配的目标文本)
-        """
+        cleaned = (text or "").strip()
         if include:
             for target in targets:
-                if target in text:
-                    return True, target  # 直接返回匹配成功及匹配的目标文本
-            return False, None  # 如果没有匹配，返回False和None
+                if target in cleaned:
+                    return True, target
+            return False, None
         else:
-            return (text in targets, text if text in targets else None)
+            return (cleaned in targets, cleaned if cleaned in targets else None)
 
     def search_text_in_ocr_results(self, targets, include, relative):
-        """
-        在OCR结果中搜索目标文本。
-        :param targets: 目标文本列表。
-        :param include: 是否包含目标字符串。
-        :param relative: 是否返回相对位置。
-        :return: 如果找到，返回文本的位置坐标。
-        """
         for box, (text, confidence) in self.ocr_result:
             match, matched_text = self.is_text_match(text, targets, include)
             if match:
-                self.matched_text = matched_text  # 更新匹配的文本变量
-                self.logger.debug(f"目标文字：{matched_text} 相似度：{confidence:.2f}")
+                self.matched_text = matched_text
+                if self.logger:
+                    self.logger.debug(f"目标文字：{matched_text} 相似度：{confidence:.2f}")
                 return self.calculate_text_position(box, relative)
-        self.logger.debug(f"目标文字：{', '.join(targets)} 未找到匹配文字")
+        if self.logger:
+            self.logger.debug(f"目标文字：{', '.join(targets)} 未找到匹配文字")
         return None, None
 
     def perform_ocr(self):
-        """执行OCR识别，并更新OCR结果列表。如果未识别到文字，保留ocr_result为一个空列表。"""
         try:
             self.ocr_result = ocr.recognize_multi_lines(np.array(self.screenshot))
             if not self.ocr_result:
-                self.logger.debug(f"未识别出任何文字")
+                if self.logger:
+                    self.logger.debug("未识别出任何文字")
                 self.ocr_result = []
         except Exception as e:
-            self.logger.error(f"OCR识别失败：{e}")
-            self.ocr_result = []  # 确保在异常情况下，ocr_result为列表类型
+            if self.logger:
+                self.logger.error(f"OCR识别失败：{e}")
+            self.ocr_result = []
 
     def find_text_element(self, target, include, need_ocr=True, relative=False):
-        """
-        查找文本元素。
-        :param target: 目标文本或包含目标文本的元组。
-        :param include: 如果为True，寻找包含目标字符串的文本；如果为False，寻找与目标字符串精确匹配的文本。
-        :param need_ocr: 是否需要执行OCR识别来识别屏幕上的文本。
-        :param relative: 如果为True，返回相对于截图的位置；如果为False，返回绝对位置。
-        :return: 文本的位置坐标，如果找到的话。
-        """
-        target_texts = [target] if isinstance(target, str) else list(target)  # 确保目标文本是列表格式
+        target_texts = [target] if isinstance(target, str) else list(target)
         if need_ocr:
-            self.perform_ocr()  # 执行OCR识别
-
+            self.perform_ocr()
         return self.search_text_in_ocr_results(target_texts, include, relative)
 
     def calculate_text_position2(self, pos):
-        """计算文本的位置坐标。"""
         top_left = (int(pos[0][0] / self.screenshot_scale_factor) + self.screenshot_pos[0],
                     int(pos[0][1] / self.screenshot_scale_factor) + self.screenshot_pos[1])
         bottom_right = (int(pos[2][0] / self.screenshot_scale_factor) + self.screenshot_pos[0],
@@ -292,7 +381,6 @@ class LauncherAutomation():
         return top_left, bottom_right
 
     def is_position_matched(self, target_pos, source_pos, position):
-        """根据方位判断目标位置是否符合条件。"""
         dx = target_pos[0][0] - source_pos[0]
         dy = target_pos[0][1] - source_pos[1]
         if position == 'bottom_right':
@@ -306,8 +394,7 @@ class LauncherAutomation():
         return False
 
     def find_target_near_source(self, target, include, source_pos, position):
-        """在指定方位查找距离源最近的目标文本。"""
-        target_texts = [target] if isinstance(target, str) else list(target)  # 确保目标文本是列表格式
+        target_texts = [target] if isinstance(target, str) else list(target)
         min_distance = float('inf')
         target_pos = None
         for box in self.ocr_result:
@@ -317,96 +404,97 @@ class LauncherAutomation():
                 pos = box[0]
                 if self.is_position_matched(pos, source_pos, position):
                     distance = math.sqrt((pos[0][0] - source_pos[0]) ** 2 + (pos[0][1] - source_pos[1]) ** 2)
-                    self.logger.debug(f"目标文字：{matched_text} 距离：{distance}")
+                    if self.logger:
+                        self.logger.debug(f"目标文字：{matched_text} 距离：{distance}")
                     if distance < min_distance:
-                        self.matched_text = matched_text  # 更新匹配的文本变量
+                        self.matched_text = matched_text
                         min_distance = distance
                         target_pos = pos
         if target_pos is None:
-            self.logger.debug(f"目标文字：{', '.join(target_texts)} 未找到匹配文字")
+            if self.logger:
+                self.logger.debug(f"目标文字：{', '.join(target_texts)} 未找到匹配文字")
             return None, None
         return self.calculate_text_position2(target_pos)
 
     def find_source_position(self, source, source_type, include):
-        """根据源类型查找源位置。"""
         if source_type == 'text':
             for box in self.ocr_result:
                 text, confidence = box[1]
-                match, matched_text = self.is_text_match(text, [source], include)
+                match, _ = self.is_text_match(text, [source], include)
                 if match:
-                    self.logger.debug(f"目标文字：{source} 相似度：{confidence:.2f}")
-                    return box[0][0]  # 返回文本的起始位置
+                    if self.logger:
+                        self.logger.debug(f"目标文字：{source} 相似度：{confidence:.2f}")
+                    return box[0][0]
         elif source_type == 'image':
             top_left, _, _ = self.find_image_element(source, 0.7, None, True)
             return top_left
         return None
 
     def find_min_distance_text_element(self, target, source, source_type, include, need_ocr=True, position='bottom_right'):
-        """
-        查找距离特定源最近的文本元素。
-        :param target: 目标文本或包含目标文本的元组。
-        :param source: 源文本或图片路径。
-        :param source_type: 源类型，'text'或'image'。
-        :param include: 是否包含目标字符串。
-        :param need_ocr: 是否需要执行OCR识别。
-        :param position: 查找方位，'top_left', 'top_right', 'bottom_left', 或 'bottom_right'。
-        :return: 最近的文本位置。
-        """
         if need_ocr:
-            self.perform_ocr()  # 执行OCR识别
-
+            self.perform_ocr()
         source_pos = self.find_source_position(source, source_type, include)
-
         if source_pos is None:
-            self.logger.debug(f"目标内容：{source.replace('./assets/images/', '')} 未找到")
+            if self.logger:
+                self.logger.debug(f"目标内容：{source.replace('./assets/images/', '')} 未找到")
             return None, None
-
         return self.find_target_near_source(target, include, source_pos, position)
 
     def calculate_click_position(self, coordinates, offset=(0, 0)):
-        """
-        计算实际点击位置的坐标。
-
-        参数:
-        - coordinates: 元组，表示元素的坐标，格式为((left, top), (right, bottom))。
-        - offset: 元组，表示相对于元素中心的偏移量，格式为(x_offset, y_offset)。
-
-        返回:
-        - (x, y): 元组，表示计算后的点击位置坐标。
-        """
         (left, top), (right, bottom) = coordinates
         x = (left + right) // 2 + offset[0]
         y = (top + bottom) // 2 + offset[1]
         return x, y
 
-    def find_element(self, target, find_type, threshold=None, max_retries=1, crop=(0, 0, 1, 1), take_screenshot=True, relative=False, scale_range=None, include=None, need_ocr=True, source=None, source_type=None, pixel_bgr=None, position="bottom_right", retry_delay: float = 1.0):
-        """
-        查找元素，并根据指定的查找类型执行不同的查找策略。
-        :param target: 查找目标，可以是图像路径或文字。
-        :param find_type: 查找类型，例如'image', 'text'等。
-        :param threshold: 查找阈值，用于图像查找时的相似度匹配。
-        :param max_retries: 最大重试次数。
-        :param crop: 截图的裁剪区域，格式为（x坐标百分比，y坐标百分比，长百分比，宽百分比）。
-        :param take_screenshot: 是否需要先截图。
-        :param relative: 返回相对位置还是绝对位置。
-        :param scale_range: 图像查找时的缩放范围。
-        :param include: 文字查找时是否包含目标字符串。
-        :param need_ocr: 是否需要执行OCR识别。
-        :param source: 查找参照物，用于距离最小化查找。
-        :param source_type: 查找参照物的类型。
-        :param pixel_bgr: 颜色查找时的BGR值。
-        :param position: 查找方位，'top_left', 'top_right', 'bottom_left', 或 'bottom_right'。
-        :param retry_delay: 每次重试之间的等待时间（秒），默认1.0秒。
-        :return: 查找到的元素位置，或者在图像计数查找时返回计数。
-        """
+    def find_element(
+        self,
+        target,
+        find_type,
+        threshold=None,
+        max_retries=1,
+        crop=(0, 0, 1, 1),
+        take_screenshot=True,
+        relative=False,
+        scale_range=None,
+        include=None,
+        need_ocr=True,
+        source=None,
+        source_type=None,
+        pixel_bgr=None,
+        position="bottom_right",
+        retry_delay: float = 1.0,
+        use_uia: bool = True,
+    ):
+        self._last_uia_match = None
         take_screenshot = take_screenshot and need_ocr
         max_retries = 1 if not take_screenshot else max_retries
         for i in range(max_retries):
+            pause_ctl.checkpoint()
+            if find_type == 'text' and take_screenshot and use_uia and not relative:
+                uia_match = self.find_text_uia(target, include=bool(include), crop=crop)
+                if uia_match is not None:
+                    self._last_uia_match = uia_match
+                    self.matched_text = uia_match.matched_text
+                    if self.logger:
+                        self.logger.debug(
+                            f"启动器 UIA 命中：{uia_match.matched_text} 控件={uia_match.element.control_type} "
+                            f"区域={uia_match.coordinates}"
+                        )
+                    return uia_match.coordinates
+                if self._last_uia_ready:
+                    if self.logger:
+                        self.logger.debug(f"启动器 UIA 未找到目标文字：{', '.join(normalize_targets(target))}（DOM 已就绪，跳过冗余 OCR）")
+                    if i < max_retries - 1:
+                        time.sleep(retry_delay)
+                    continue
+
             if take_screenshot:
                 screenshot_result = self.take_screenshot(crop)
                 if not screenshot_result:
-                    continue  # 如果截图失败，则跳过本次循环
-            if find_type in ['image', 'image_threshold', 'text', "min_distance_text", 'crop']:
+                    if i < max_retries - 1:
+                        time.sleep(retry_delay)
+                    continue
+            if find_type in ['image', 'image_threshold', 'text', 'min_distance_text', 'crop']:
                 if find_type in ['image', 'image_threshold']:
                     top_left, bottom_right, image_threshold = self.find_image_element(target, threshold, scale_range, relative)
                 elif find_type == 'text':
@@ -428,75 +516,84 @@ class LauncherAutomation():
                 raise ValueError("错误的类型")
 
             if i < max_retries - 1:
-                time.sleep(retry_delay)  # 在重试前等待一定时间
+                time.sleep(retry_delay)
         return None
 
     def click_element_with_pos(self, coordinates, offset=(0, 0), action="click", cnt=1):
-        """
-        在指定坐标上执行点击操作。
-
-        参数:
-        - coordinates: 元素的坐标。
-        - offset: 坐标的偏移量。
-        - action: 执行的动作，包括'click', 'down', 'move'。
-
-        返回:
-        - 如果操作成功，则返回True；否则返回False。
-        """
         x, y = self.calculate_click_position(coordinates, offset)
-        # 动作到方法的映射
         action_map = {
             "click": self.mouse_click,
             "down": self.mouse_down,
             "move": self.mouse_move,
         }
 
-        if action in action_map:
-            for _ in range(cnt):
-                action_map[action](x, y)
-        else:
+        if action not in action_map:
             raise ValueError(f"未知的动作类型： {action}")
 
-        return True
+        succeeded = True
+        for _ in range(cnt):
+            result = action_map[action](x, y)
+            if result is False:
+                succeeded = False
+        return succeeded
 
-    def click_element(self, target, find_type, threshold=None, max_retries=1, crop=(0, 0, 1, 1), take_screenshot=True, relative=False, scale_range=None, include=None, need_ocr=True, source=None, source_type=None, pixel_bgr=None, position="bottom_right", offset=(0, 0), action="click", retry_delay: float = 1.0):
-        """
-        查找并点击屏幕上的元素。
-
-        参数:
-        同 find_element 方法的参数，以及：
-        offset: 点击坐标的偏移量。
-        action: 执行的动作。
-        retry_delay: 每次重试之间的等待时间（秒），默认1.0秒。
-
-        返回:
-        如果找到元素并点击成功，则返回True；否则返回False。
-        """
-        coordinates = self.find_element(target, find_type, threshold, max_retries, crop, take_screenshot, relative,
-                                        scale_range, include, need_ocr, source, source_type, pixel_bgr, position, retry_delay)
-        if coordinates:
-            return self.click_element_with_pos(coordinates, offset, action)
+    def click_match(self, coordinates, offset=(0, 0), action="click", cnt=1) -> bool:
+        """执行后台点击；若坐标投递失败且该坐标来自最近一次 UIA 命中，则回退 LegacyIAccessible.DoDefaultAction()。"""
+        clicked = self.click_element_with_pos(coordinates, offset, action, cnt)
+        if clicked:
+            return True
+        if (
+            self._last_uia_match is not None
+            and action == "click"
+            and offset == (0, 0)
+            and cnt == 1
+            and self._last_uia_match.coordinates == coordinates
+        ):
+            pause_ctl.checkpoint()
+            return self._uia.do_default_action_for_match(self._last_uia_match)
         return False
 
+    def click_element(
+        self,
+        target,
+        find_type,
+        threshold=None,
+        max_retries=1,
+        crop=(0, 0, 1, 1),
+        take_screenshot=True,
+        relative=False,
+        scale_range=None,
+        include=None,
+        need_ocr=True,
+        source=None,
+        source_type=None,
+        pixel_bgr=None,
+        position="bottom_right",
+        offset=(0, 0),
+        action="click",
+        retry_delay: float = 1.0,
+        use_uia: bool = True,
+    ):
+        coordinates = self.find_element(
+            target, find_type, threshold, max_retries, crop, take_screenshot, relative,
+            scale_range, include, need_ocr, source, source_type, pixel_bgr, position, retry_delay,
+            use_uia=use_uia,
+        )
+        if not coordinates:
+            return False
+        return self.click_match(coordinates, offset, action)
+
     def get_single_line_text(self, crop=(0, 0, 1, 1), blacklist=None, max_retries=3, retry_delay=0.0):
-        """
-        尝试多次获取屏幕截图中的单行文本。
-
-        参数:
-        crop: 裁剪区域，格式为(x1, y1, x2, y2)。
-        blacklist: 需要过滤掉的字符列表。
-        max_retries: 尝试识别的最大次数。
-        retry_delay: 每次重试之间的等待时间（秒），默认0.0秒。
-
-        返回:
-        识别到的文本，如果多次尝试后仍未识别到，则返回None。
-        """
         for i in range(max_retries):
-            self.take_screenshot(crop)
+            if not self.take_screenshot(crop):
+                if retry_delay > 0 and i < max_retries - 1:
+                    time.sleep(retry_delay)
+                continue
             ocr_result = ocr.recognize_single_line(np.array(self.screenshot), blacklist)
             if ocr_result:
                 return ocr_result[0]
             if retry_delay > 0 and i < max_retries - 1:
                 time.sleep(retry_delay)
-        self.logger.debug("OCR未识别到任何文字")
+        if self.logger:
+            self.logger.debug("OCR未识别到任何文字")
         return None

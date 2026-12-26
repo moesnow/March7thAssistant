@@ -5,6 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 
+from app.common.christmas import christmas_clock
 from app.common.signal_bus import signalBus
 from module.localization import tr
 from module.overview.snapshot import build_snapshot
@@ -42,6 +43,7 @@ class OverviewModel(QObject):
             history.changed.connect(self.request_refresh)
         signalBus.uiLanguageChanged.connect(self.request_refresh)
         self._minute = QTimer(self, interval=60_000)
+        self._minute.timeout.connect(christmas_clock().refresh)
         self._minute.timeout.connect(self.refresh)
         self._minute.start()
         self.refresh()

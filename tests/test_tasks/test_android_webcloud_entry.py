@@ -253,7 +253,7 @@ def test_task_is_supported_android_webcloud_whitelist(monkeypatch):
     expected = frozenset({
         "main", "routine", "daily", "power", "redemption",
         "currencywars", "currencywarsloop", "divergent", "divergentloop",
-        "forgottenhall", "purefiction", "apocalyptic", "unknowable",
+        "forgottenhall", "purefiction", "apocalyptic", "unknowable", "dreamland",
     })
     assert ANDROID_WEBCLOUD_TASKS == expected
     for allowed in expected:
@@ -303,6 +303,7 @@ def test_webcloud_fixed_settings_align_with_template_and_kotlin_to_settings(entr
     assert settings["asset_lc3_star_superimpose_enable"] is False
     assert settings["weekly_divergent_stable_mode"] is True
     assert settings["unknowable_debug"] is False
+    assert settings["dreamland_skip_story"] is True
     assert settings["cloud_game_login_timeout"] == 10
 
     adb_settings = entry.build_settings(make_payload(entry))
@@ -884,6 +885,50 @@ def test_wait_for_webcloud_game_ready_does_not_false_positive_when_frames_change
     ) is True
 
 
+def test_wait_for_webcloud_game_ready_dismisses_startup_popup(entry, webcloud_env, monkeypatch):
+    controller = webcloud_env(FakeWebCloudController())
+    bridge = Bridge()
+    clock = {"now": 0.0}
+    dismissed = {"done": False}
+    popup_calls = []
+
+    monkeypatch.setattr(entry.time, "monotonic", lambda: clock["now"])
+
+    def fake_sleep(seconds, _bridge):
+        clock["now"] += max(0.0, float(seconds))
+
+    def fake_get_current_screen(*args, **kwargs):
+        if dismissed["done"]:
+            module.screen.screen.current_screen = "main"
+            return True
+        if clock["now"] == 0.0:
+            module.screen.screen.current_screen = "click_enter"
+            return True
+        module.screen.screen.current_screen = None
+        return False
+
+    def fake_dismiss_startup_popup(*, take_screenshot=True):
+        popup_calls.append(take_screenshot)
+        dismissed["done"] = True
+        return True
+
+    monkeypatch.setattr(module.screen.screen, "get_current_screen", fake_get_current_screen)
+    monkeypatch.setattr(module.screen.screen, "dismiss_startup_popup", fake_dismiss_startup_popup)
+    monkeypatch.setattr(module.automation.auto, "take_screenshot", Mock(return_value=(controller.frame, (0, 0, 1920, 1080), 1.0)))
+    monkeypatch.setattr(
+        module.automation.auto,
+        "click_element",
+        lambda target, *a, **kw: clock["now"] == 0.0 and target.endswith("click_enter.png"),
+    )
+    monkeypatch.setattr(entry, "_sleep_webcloud_startup", fake_sleep)
+
+    assert entry._wait_for_webcloud_game_ready(
+        controller, module.screen.screen, module.automation.auto, bridge, cfg, log,
+        timeout_seconds=30.0, poll_interval=1.0,
+    ) is True
+    assert popup_calls == [False]
+
+
 # ==================== 5. 第二批电脑版任务编排、循环止损与清理 ====================
 
 
@@ -1066,7 +1111,14 @@ def test_webcloud_single_pc_tasks_and_yolo_cleanup(entry, webcloud_env, monkeypa
     monkeypatch.setattr(CurrencyWars, "start", lambda self, **kw: called.append(("cw", kw)) or True)
     monkeypatch.setattr(DivergentUniverse, "start", lambda self, **kw: called.append(("div", kw)) or True)
     monkeypatch.setattr(pc_challenge, "start", lambda mode: called.append(("ch", mode)) or None)
-    monkeypatch.setattr(UnknowableDomain, "start", lambda self, **kw: called.append(("unk", kw)) or True)
+
+    def fake_unknowable(self, **kw):
+        called.append(("unk", kw))
+        self.completed = 2
+        return True
+
+    monkeypatch.setattr(UnknowableDomain, "start", fake_unknowable)
+    summaries = {"UNKNOWABLE": "通关 2 次"}
 
     cases = [
         ("REDEEM", "兑换码", "redeem"),
@@ -1087,8 +1139,178 @@ def test_webcloud_single_pc_tasks_and_yolo_cleanup(entry, webcloud_env, monkeypa
         )
         assert res == "success", task_id
         assert called == [expected_call]
-        assert bridge.steps == [(step_name, "started", None), (step_name, "succeeded", None)]
+        summary = summaries.get(task_id)
+        assert bridge.steps == [(step_name, "started", None), (step_name, "succeeded", summary)]
+        assert bridge.summary == summary
     assert clear_spy.call_count == len(cases)
+
+
+def run_task(entry, task, bridge, **settings):
+    return entry.run(
+        str(ROOT), "tok", 34, "14", "Pixel", False, task,
+        make_payload(entry, **settings), False, True, "zh_CN", bridge,
+        run_mode="WEBVIEW_CLOUD", web_host=object(),
+    )
+
+
+def test_unknowable_summary_tells_endings_without_a_win_apart(entry, monkeypatch):
+    from tasks.weekly.unknowable import UnknowableDomain
+
+    endings = [
+        ({"mode": "庸众集", "completed": 6}, "六个关卡都已打勾"),
+        ({"completed": 3, "defeats": 1}, "通关 3 次"),
+        ({"fourth_skipped": True}, "打完第三位面，轮次不够没进第四位面"),
+        ({"battle_lost": True}, "战败，没有通关"),
+    ]
+    for fields, expected in endings:
+        def start(self, **kw):
+            vars(self).update(fields)
+            return True
+
+        monkeypatch.setattr(UnknowableDomain, "start", start)
+        summaries = []
+        assert entry._run_webcloud_unknowable(summaries.append) is True
+        assert summaries == [expected]
+
+
+def test_webcloud_dreamland_runs_the_desktop_flow_and_skips_story(entry, webcloud_env, monkeypatch):
+    import tools.dreamland as dreamland
+
+    controller = webcloud_env(FakeWebCloudController())
+    calls = []
+
+    def enter(*, timeout, echo):
+        calls.append(("enter", timeout, dreamland.io.should_skip_story()))
+
+    def flow(*, max_minutes, echo):
+        calls.append(("flow", max_minutes))
+        echo("领取最终限时奖励「名誉传奇绳匠」")
+        return completed
+
+    monkeypatch.setattr(dreamland, "enter_dreamland", enter)
+    monkeypatch.setattr(dreamland, "run_flow", flow)
+
+    completed = True
+    bridge = Bridge()
+    assert run_task(entry, "DREAMLAND", bridge) == "success"
+    assert calls == [("enter", 90, True), ("flow", 180)]
+    assert bridge.steps == [("二相乐园游梦记", "started", None), ("二相乐园游梦记", "succeeded", "奖励全部领完")]
+    assert bridge.summary == "奖励全部领完"
+    assert ("log", "INFO", "领取最终限时奖励「名誉传奇绳匠」") in bridge.calls
+    assert controller.finished is True
+
+    # 三轮后还有限时项没清完，算这一步没完成。
+    completed = False
+    bridge = Bridge()
+    assert run_task(entry, "DREAMLAND", bridge) == "task_failed"
+    assert bridge.steps[-1][:2] == ("二相乐园游梦记", "failed")
+    assert "限时奖励" in bridge.steps[-1][2]
+    assert bridge.summary is None
+
+
+def test_webcloud_dreamland_errors_are_step_failures_except_known_codes(entry, webcloud_env, monkeypatch):
+    from module.game.cloud_errors import WebCloudError
+    import tools.dreamland as dreamland
+
+    controller = webcloud_env(FakeWebCloudController())
+    monkeypatch.setattr(dreamland, "enter_dreamland", lambda **_: "hub")
+
+    def run(error):
+        monkeypatch.setattr(dreamland, "run_flow", Mock(side_effect=error))
+        bridge = Bridge()
+        return run_task(entry, "DREAMLAND", bridge), bridge
+
+    # 活动脚本自己抛出的说明（含前置失败 PrerequisiteRequired）：写进这一步的失败原因，不当成程序出错。
+    for error in (
+        RuntimeError("未能回到活动主界面"),
+        dreamland.GameUnavailable("无法截取游戏画面"),
+        dreamland.PrerequisiteRequired("请先手动完成前置任务「『嗯呢』乐园交响·序奏」"),
+    ):
+        result, bridge = run(error)
+        assert result == "task_failed"
+        assert bridge.steps[-1] == ("二相乐园游梦记", "failed", f"二相乐园游梦记未完成：{error}")
+
+    # enter_dreamland 阶段抛出 PrerequisiteRequired 同样按步骤失败回退并展示清晰提示。
+    monkeypatch.setattr(
+        dreamland,
+        "enter_dreamland",
+        Mock(side_effect=dreamland.PrerequisiteRequired("请手动完成序奏并解锁深潜探索-二维市区")),
+    )
+    bridge = Bridge()
+    assert run_task(entry, "DREAMLAND", bridge) == "task_failed"
+    assert bridge.steps[-1] == (
+        "二相乐园游梦记",
+        "failed",
+        "二相乐园游梦记未完成：请手动完成序奏并解锁深潜探索-二维市区",
+    )
+    monkeypatch.setattr(dreamland, "enter_dreamland", lambda **_: "hub")
+
+    # 云游戏断开保留错误码，代码错误仍按运行时异常上报。
+    assert run(WebCloudError("webview_disconnected"))[0] == "webview_disconnected"
+    assert run(KeyError("board"))[0] == "runtime_error"
+    assert run(RunStopRequested())[0] == "stopped"
+    assert controller.finished is not None
+
+
+def test_webcloud_handoffs_return_their_reason_instead_of_a_failure(entry, webcloud_env, monkeypatch):
+    from tasks.weekly import unknowable
+    import tools.dreamland as dreamland
+
+    webcloud_env(FakeWebCloudController())
+    monkeypatch.setattr(dreamland, "enter_dreamland", Mock(side_effect=dreamland.EpilogueWalkRequired("请手动跑图")))
+    cases = [("DREAMLAND", "二相乐园游梦记", dreamland.EpilogueWalkRequired)] + [
+        ("UNKNOWABLE", "模拟宇宙·不可知域", kind)
+        for kind in (unknowable.UnknowableTombLocked, unknowable.UnknowableStoryRequired, unknowable.UnknowableTimeout)
+    ]
+    assert entry.WEBCLOUD_HANDOFFS.keys() == {kind.reason for _, _, kind in cases}
+    for task, step, kind in cases:
+        monkeypatch.setattr(unknowable.UnknowableDomain, "start", Mock(side_effect=kind("停在这里")))
+        bridge = Bridge()
+        assert run_task(entry, task, bridge) == kind.reason
+        # 这一步停在进行中，由 App 按结果显示为已停止。
+        assert bridge.steps == [(step, "started", None)]
+        assert ("log", "WARNING", entry.WEBCLOUD_HANDOFFS[kind.reason]) in bridge.calls
+        assert not [call for call in bridge.calls if call[:2] == ("log", "ERROR")]
+
+
+def test_app_special_tasks_match_the_entry_and_desktop_catalog(entry):
+    """App 里的交接码、活动结束时间和步骤名，与 Python 入口、电脑版专项任务目录一致。"""
+    from module.special_catalog import BY_ID
+
+    source = (ROOT / "Android/app/src/main/kotlin/top/m7a/SpecialTasks.kt").read_text(encoding="utf-8")
+    handoffs = re.findall(r'^    [A-Z_]+\("(\w+)", TaskId\.(\w+)\)[,;]$', source, re.M)
+    assert dict(handoffs).keys() == entry.WEBCLOUD_HANDOFFS.keys()
+    assert {task for _, task in handoffs} == {"DREAMLAND", "UNKNOWABLE"}
+
+    fields = re.search(r"DREAMLAND\(TaskId\.DREAMLAND, ZonedDateTime\.of\(([\d, ]+), SERVER_TIME\)\)", source).group(1)
+    year, month, day, hour, minute, *rest = map(int, fields.split(","))
+    ends = BY_ID["dreamland"].ends
+    assert (year, month, day, hour, minute) == (ends.year, ends.month, ends.day, ends.hour, ends.minute) and rest == [0, 0]
+
+    model = (ROOT / "Android/app/src/main/kotlin/top/m7a/TaskModel.kt").read_text(encoding="utf-8")
+    for task in ("DREAMLAND", "UNKNOWABLE"):
+        assert f'{task}("{entry.WEBCLOUD_SINGLE_STEPS[task]}")' in model
+
+
+def test_android_unknowable_messages_leave_out_the_desktop_takeover(monkeypatch):
+    from tasks.weekly import unknowable
+
+    def messages():
+        domain = unknowable.UnknowableDomain()
+        for mode in ("分形档案", "庸众集"):
+            domain.mode = mode
+            for in_progress in (True, False):
+                frame = SimpleNamespace(has=lambda *_, shown=in_progress, **__: shown)
+                for resume_only in (True, False):
+                    yield str(domain._tomb_locked_error(frame, resume_only=resume_only))
+        yield str(unknowable._story_required_error())
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert any("中途接管" in text for text in messages())
+    monkeypatch.setattr(sys, "platform", "android")
+    for text in messages():
+        assert "中途接管" not in text and "unknowabletemp" not in text
+        assert text.endswith(("再运行", "任务"))
 
 
 def test_webcloud_loop_tasks_cancel_and_consecutive_failure_cutoff(entry, webcloud_env, monkeypatch):

@@ -247,7 +247,7 @@ def test_repeatable_steps_use_the_accounts_game_day_and_observed_results(tmp_pat
     states = {row.id: row.status for row in snapshot.plan}
     assert states["activity"] == states["power"] == "done_repeat"
     assert states["reward"] == states["redemption"] == "pending"
-    assert states["lc3"] == "suspended"
+    assert states["lc3"] == "pending"
     cfg.activity_enable = False
     rows = cards.preview(cfg, now, current_step="power", completed_steps=hist.completed_steps)
     assert {r.id: r.status for r in rows if r.id in ("power", "activity")} == {"power": "running", "activity": "disabled"}

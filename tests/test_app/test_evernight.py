@@ -469,7 +469,7 @@ def test_unavailable_saved_theme_keeps_the_unlocked_option(unavailable_evernight
 
 
 @pytest.mark.macos  # 标题栏装饰在 macOS 上对齐原生红绿灯按钮
-def test_evey_artwork_positions_preserve_controls(window, qtbot, monkeypatch, tmp_path):
+def test_evey_artwork_positions_preserve_controls(window, qtbot, monkeypatch, tmp_path, christmas_day):
     from PySide6.QtCore import QRect
     monkeypatch.setattr(cfg, 'set_value', Mock(side_effect=lambda key, value: cfg.config.__setitem__(key, value)))
     settings = window.settingInterface
@@ -544,6 +544,16 @@ def test_evey_artwork_positions_preserve_controls(window, qtbot, monkeypatch, tm
         assert window.grab(nav_region).save(str(tmp_path / f'settings-button-{width}.png'))
         assert window.grab().save(str(tmp_path / f'window-{width}.png'))
 
+    # 三种姿态共用日期，覆雪不改变原图位置，跨日后恢复原画。
+    artwork = (title_art, card_art, nav_art)
+    before = [(art.geometry(), art.grab().toImage()) for art in artwork]
+    christmas_day(24)
+    for art, (rect, original) in zip(artwork, before):
+        assert art.isVisible() and art.geometry() == rect and art.grab().toImage() != original
+    assert settings.themeCard.height() == 70 and combo.currentData() == 'evernight'
+    christmas_day(28)
+    assert [(art.geometry(), art.grab().toImage()) for art in artwork] == before
+
     qtbot.mouseClick(combo, Qt.MouseButton.LeftButton)
     assert combo.dropMenu is not None and combo.dropMenu.isVisible()
     combo.dropMenu.close()
@@ -565,6 +575,50 @@ def test_evey_artwork_positions_preserve_controls(window, qtbot, monkeypatch, tm
     assert all(art.isHidden() for art in (title_art, card_art, nav_art))
     assert settings.themeCard.height() == 70
     assert nav_settings.icon().pixmap(32, 32).toImage() == original_nav_icon
+
+
+@pytest.mark.parametrize('window', [{'ui_theme': 'light'}], indirect=True)
+def test_christmas_corner_art_follows_the_gear_and_theme(window, qtbot, christmas_day, monkeypatch):
+    from app.overview import style
+
+    monkeypatch.setattr(style, 'animations_enabled', lambda: False)
+    monkeypatch.setattr(cfg, 'set_value', cfg.config.__setitem__)
+    gear = window.navigationInterface.widget('settingInterface')
+    pom, crown = window._evey_settings_decoration, window._evey_title_decoration
+    original = window.sidebar.button.icon().pixmap(28, 28).toImage()
+    christmas_day(24)
+    assert not window._evernight.unlocked
+    assert window.settingInterface.themeCard.eveyDecoration.isHidden()
+    assert pom._sprite is None and crown._sprite is None
+    for mode in ('light', 'dark'):
+        if mode == 'dark':
+            assert window.set_ui_theme(mode)
+        assert pom.isVisible() and crown.isVisible()
+        flake = QIcon(f'./assets/app/images/christmas/{mode}-flake.webp')
+        for _ in range(2):
+            window.sidebar.button.click()
+            qtbot.wait(20)
+            target = pom._motif_rect.translated(pom.pos() - gear.pos())
+            assert target.getRect() == (-5, 1, 42, 42)
+            assert window.sidebar.button.icon().pixmap(28, 28).toImage() == flake.pixmap(28, 28).toImage()
+            hit = gear.parentWidget().childAt(gear.pos() + QPoint(20, 18))
+            assert hit is gear or gear.isAncestorOf(hit)
+        for art, name in ((pom, 'pom'), (crown, 'crown')):
+            assert art.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            source = QPixmap(f'./assets/app/images/christmas/{mode}-{name}.webp').toImage()
+            if art is crown:
+                assert art._holiday.toImage() == source
+            else:
+                # 帽檐上三个原本不透明的点，分别位于齿轮下方、过渡区和蒙版外。
+                image = art._holiday.toImage()
+                scale = image.width() / 42
+                for x, opacity in ((22, .36), (17.5, .57), (13, 1)):
+                    point = QPoint(round(x * scale), round(17 * scale))
+                    assert source.pixelColor(point).alpha() == 255
+                    assert image.pixelColor(point).alphaF() == pytest.approx(.91 * opacity, abs=.035)
+    christmas_day(28)
+    assert pom.isHidden() and crown.isHidden()
+    assert window.sidebar.button.icon().pixmap(28, 28).toImage() == original
 
 
 def test_custom_background_and_shortcut_survive_language_and_evernight(window, qtbot, monkeypatch, tmp_path):

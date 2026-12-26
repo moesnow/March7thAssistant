@@ -33,11 +33,18 @@ REASONS = {
     "unknowable_timeout": "到了单局时限，对局已保留",
     "unknowable_review_required": "开发模式下已停住，对局已保留",
     "unknowable_unavailable": "没能继续，对局已保留",
+    "dreamland_epilogue_walk": "主线 10 关已完成，请在游戏里手动跑完尾声「回旋」剧情后再次运行",
     "unsupported_backend": "当前运行方式不支持",
 }
 OUTCOMES = {"success": "已完成", "running": "正在运行", "stopped": "已停止", "interrupted": "已停止", "failed": "没有完成"}
 # 这些原因停下时对局还保留着，下次能接着打，算「已停止」而不是「没完成」。
-PAUSED = {"unknowable_story_required", "unknowable_tomb_locked", "unknowable_timeout", "unknowable_review_required"}
+PAUSED = {
+    "unknowable_story_required",
+    "unknowable_tomb_locked",
+    "unknowable_timeout",
+    "unknowable_review_required",
+    "dreamland_epilogue_walk",
+}
 
 
 @dataclass(frozen=True)

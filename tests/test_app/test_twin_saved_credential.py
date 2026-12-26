@@ -113,6 +113,7 @@ def editor_store(monkeypatch, storage):
 
 def test_password_editor_round_trip(qtbot, editor_parent, monkeypatch, storage, editor_store):
     from PySide6.QtWidgets import QLineEdit, QMessageBox
+    from qfluentwidgets import InfoBarIcon
     from app.tools.desktop_twin_password_dialog import TwinPasswordDialog
     from module.localization import tr
 
@@ -128,6 +129,13 @@ def test_password_editor_round_trip(qtbot, editor_parent, monkeypatch, storage, 
     assert box.password.echoMode() == QLineEdit.EchoMode.Password
     assert box.yesButton.text() == tr("保存密码")
 
+    box.account.clear()
+    box.password.setText("example")
+    box.yesButton.click()
+    writer.assert_not_called()
+    assert box.feedback.isVisible() and box.feedback.iconWidget._icon == InfoBarIcon.WARNING
+    assert box.feedback.content() == tr("请填写有效的 Windows 账户名。")
+
     box.account.setText(r"PC\corrected")
     box.password.setText(" initial 🔑 ")
     box.yesButton.click()
@@ -137,6 +145,7 @@ def test_password_editor_round_trip(qtbot, editor_parent, monkeypatch, storage, 
         "Persist": creds.win32cred.CRED_PERSIST_LOCAL_MACHINE,
     }, 0)
     assert box.feedback.content() == tr("已保存分身密码") and box.feedback.isVisible()
+    assert box.feedback.iconWidget._icon == InfoBarIcon.SUCCESS
     assert box.hint.isVisible() and box.hint.text() == tr("若保存的密码有误，启动分身时仍会要求输入")
     assert box.account.text() == r"PC\corrected" and box.account.isReadOnly()
     assert box.password.isHidden() and not box.password.text()
@@ -348,6 +357,7 @@ def test_credential_action_preserves_connection_error(qtbot, monkeypatch, storag
 @pytest.mark.parametrize("saved_account", [None, ""], ids=["save", "delete-entry-with-empty-account"])
 def test_failed_credential_action_can_be_retried(qtbot, editor_parent, monkeypatch, storage, saved_account):
     from PySide6.QtWidgets import QDialog
+    from qfluentwidgets import InfoBarIcon
     from app.tools.desktop_twin_password_dialog import TwinPasswordDialog
 
     creds, _ = storage
@@ -365,6 +375,7 @@ def test_failed_credential_action_can_be_retried(qtbot, editor_parent, monkeypat
         deleter.side_effect = [creds.pywintypes.error(5, "CredDelete", "denied"), None]
     box.yesButton.click()
     assert not box.feedback.isHidden() and "fictional-value" not in box.feedback.content()
+    assert box.feedback.iconWidget._icon == InfoBarIcon.ERROR
     assert box.result() != QDialog.DialogCode.Accepted
     box.yesButton.click()
     qtbot.waitUntil(box.yesButton.isEnabled)

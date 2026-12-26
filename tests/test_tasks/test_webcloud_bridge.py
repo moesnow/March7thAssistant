@@ -445,6 +445,34 @@ function createHarness(config) {
     };
   }
 
+  if (cfg.spawnQueueExitConfirmOnQuitClick) {
+    onClickHandlers.spawnQueueExitConfirm = () => {
+      addNode({
+        tagName: 'DIV',
+        className: 'van-popup van-dialog clg-confirm-dialog',
+        attrs: { role: 'dialog', 'aria-labelledby': '提示' },
+        children: [
+          { tagName: 'DIV', className: 'van-dialog__header', text: '提示' },
+          {
+            tagName: 'DIV',
+            className: 'van-dialog__content',
+            children: [
+              { tagName: 'DIV', className: 'van-dialog__message', text: '退出排队后再次进入将重新排队' },
+            ],
+          },
+          {
+            tagName: 'DIV',
+            className: 'van-dialog__footer',
+            children: [
+              { tagName: 'BUTTON', id: 'btn-keep-queue', className: 'van-dialog__cancel', text: '继续排队' },
+              { tagName: 'BUTTON', id: 'btn-confirm-exit-queue', className: 'van-dialog__confirm', text: '确认退出' },
+            ],
+          },
+        ],
+      }, body || root);
+    };
+  }
+
   function DocumentCtor() {}
   function ElementCtor() {}
   ElementCtor.prototype = MockElement.prototype;
@@ -1827,6 +1855,129 @@ process.stdout.write(JSON.stringify({ r1, afterInit, r2, afterDisable, r3 }));
     assert out["r3"]["storageChanged"] is True
 
 
+def test_apply_stream_settings_locks_game_lang_and_prewrites_at_document_start():
+    """非简中系统下同步将 settings/gameLang 与 localStorage 锁定为 zh-CN，且仅在 document-start 预写。"""
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+
+function runCase(opts) {
+  const storageMap = new Map(opts.initialStorage || []);
+  const localStorage = {
+    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => { storageMap.set(k, String(v)); },
+  };
+  const memSettings = Object.assign({}, opts.initialMem || {});
+  function makeSettingStore(key, defaultVal) {
+    return {
+      current: defaultVal,
+      updateCalls: [],
+      async update(val) {
+        this.updateCalls.push(val);
+        memSettings[key] = val;
+        this.current = val;
+        localStorage.setItem('clgm_web_app_settings_hkrpg_cn', JSON.stringify(memSettings));
+      },
+      init() {
+        this.current = memSettings[key] !== undefined ? memSettings[key] : defaultVal;
+      },
+    };
+  }
+  const stores = new Map();
+  const cs = opts.withCompat === false ? null : makeSettingStore('compatibleModeSwitch', false);
+  const gl = opts.withGameLang === false ? null : makeSettingStore('gameLang', 'zh-TW');
+  if (cs) stores.set('settings/compatibleModeSwitch', cs);
+  if (gl) stores.set('settings/gameLang', gl);
+  const appEl = { __vue_app__: { config: { globalProperties: { $pinia: { _s: stores } } } } };
+  const sandbox = {
+    window: { localStorage, location: opts.location || { hostname: 'sr.mihoyo.com' } },
+    document: {
+      readyState: opts.readyState || 'complete',
+      querySelector: (sel) => (sel === '#app' ? appEl : null),
+    },
+    performance: { now: () => 1000 },
+    Map, Set, Promise, Object, Array, Number, String, Boolean, Math, JSON, Error, RegExp, Date,
+    setTimeout, clearTimeout,
+  };
+  sandbox.window.window = sandbox.window;
+  sandbox.window.document = sandbox.document;
+  vm.runInNewContext(src, sandbox);
+
+  const afterLoadLs = localStorage.getItem('clgm_web_app_settings_hkrpg_cn');
+  const res = opts.callApply === false
+    ? null
+    : sandbox.window.m7cloud.applyStreamSettings({
+        compatibleMode: true,
+        fps: 30,
+        hideSettingGuide: true,
+        gameLang: 'zh-CN',
+      });
+  if (gl) gl.init();
+  return {
+    afterLoadLs: afterLoadLs ? JSON.parse(afterLoadLs) : null,
+    res,
+    gameLangAfterInit: gl ? gl.current : null,
+    finalLs: localStorage.getItem('clgm_web_app_settings_hkrpg_cn')
+      ? JSON.parse(localStorage.getItem('clgm_web_app_settings_hkrpg_cn'))
+      : null,
+  };
+}
+
+// 1. 繁体系统下 settings/gameLang 初始为 zh-TW，applyStreamSettings 应同步改回 zh-CN 且 init() 不重置
+const c1 = runCase({ readyState: 'complete' });
+// 2. settings/gameLang 尚未挂载时，即便 compatibleModeSwitch 已挂载，appliedViaStore 也应为 false 以触发重载
+const c2 = runCase({
+  readyState: 'complete',
+  withGameLang: false,
+  initialStorage: [['clgm_web_app_settings_hkrpg_cn', JSON.stringify({ gameLang: 'zh-TW' })]],
+});
+// 3. document-start（readyState=loading）注入时，Vue 启动前即把旧 zh-TW 预写为 zh-CN
+const c3 = runCase({
+  readyState: 'loading',
+  callApply: false,
+  initialStorage: [['clgm_web_app_settings_hkrpg_cn', JSON.stringify({ gameLang: 'zh-TW', fpsSetting: 60 })]],
+});
+// 4. onPageFinished（readyState=complete）注入时不提前改写 localStorage，避免掩盖 storageChanged
+const c4 = runCase({
+  readyState: 'complete',
+  withCompat: false,
+  withGameLang: false,
+  initialStorage: [['clgm_web_app_settings_hkrpg_cn', JSON.stringify({ compatibleModeSwitch: true, fpsSetting: 30, showGameMenuSettingGuide: false, showGameMenuSettingGuideMigratedFromUseConfig: true, gameLang: 'zh-TW' })]],
+});
+
+process.stdout.write(JSON.stringify({ c1, c2, c3, c4 }));
+"""
+    proc = subprocess.run(
+        [NODE_BIN, "-e", script, str(BRIDGE_JS_PATH)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+
+    assert out["c1"]["res"]["ok"] is True
+    assert out["c1"]["res"]["appliedViaStore"] is True
+    assert out["c1"]["res"]["gameLang"] == "zh-CN"
+    assert out["c1"]["gameLangAfterInit"] == "zh-CN"
+    assert out["c1"]["finalLs"]["gameLang"] == "zh-CN"
+
+    assert out["c2"]["res"]["ok"] is True
+    assert out["c2"]["res"]["appliedViaStore"] is False
+    assert out["c2"]["res"]["storageChanged"] is True
+    assert out["c2"]["finalLs"]["gameLang"] == "zh-CN"
+
+    assert out["c3"]["afterLoadLs"]["gameLang"] == "zh-CN"
+    assert out["c3"]["afterLoadLs"]["fpsSetting"] == 60
+
+    assert out["c4"]["afterLoadLs"]["gameLang"] == "zh-TW"
+    assert out["c4"]["res"]["appliedViaStore"] is False
+    assert out["c4"]["res"]["storageChanged"] is True
+    assert out["c4"]["finalLs"]["gameLang"] == "zh-CN"
+
+
 def test_set_clipboard_hooks_read_text_and_dispatches_paste():
     """bridge.setClipboard 同时覆写 navigator.clipboard.readText 并派发 paste 事件以适配云游戏粘贴。"""
     # 1. 有 navigator.clipboard（即使原 readText 拒绝权限）也应通过 readText hook 返回文本并派发 paste
@@ -2046,6 +2197,7 @@ const sandbox = {
       return {};
     },
   },
+  navigator: scenario.userAgent ? { userAgent: scenario.userAgent } : undefined,
   WebSocket: scenario.noWebSocket ? undefined : function WebSocket() {},
   RTCPeerConnection: scenario.noWebRTC ? undefined : FakeRTCPeerConnection,
   RTCDataChannel: scenario.noWebRTC ? undefined : FakeDataChannel,
@@ -2090,10 +2242,12 @@ def test_capability_check_html_syntax_and_all_probe_branches():
     assert "||=" not in script
     assert "=>" not in script
 
-    # 1. 全量支持场景
-    ok_res = _run_capability_probe_scenario({})
+    # 1. 全量支持场景（同时透传 navigator.userAgent 供厂商包解析真实 Chromium 主版本）
+    honor_ua = "Mozilla/5.0 (Linux; Android 14; PGT-AN10; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.5845.163 Mobile Safari/537.36"
+    ok_res = _run_capability_probe_scenario({"userAgent": honor_ua})
     p = ok_res["posted"]
     assert p is not None and p["ok"] is True
+    assert p["userAgent"] == honor_ua
     assert p["proxy"] is True
     assert p["webSocket"] is True
     assert p["rtcPeerConnection"] is True
@@ -2199,3 +2353,442 @@ def test_keyboard_location_and_mouse_modifier_forwarding():
     wheel_events = out["state"]["bodyEvents"]
     assert len(wheel_events) == 1
     assert wheel_events[0]["ctrlKey"] is True and wheel_events[0]["altKey"] is False
+
+
+def test_queue_select_dialog_official_dom_not_misclassified_as_paid_confirm():
+    """官方「请选择排队队列」弹窗含「消耗星云币时长」副文案且卡片可能为 hide-info，不得误判为付费确认或报改版。"""
+    official_queue_dom = [
+        {
+            "tagName": "DIV",
+            "className": "clg-custom-dialog__scroll-overlay",
+            "children": [
+                {
+                    "tagName": "DIV",
+                    "className": "van-popup van-dialog clg-confirm-dialog custom-dialog clg-coin-prior-choose-dialog",
+                    "attrs": {"role": "dialog", "aria-labelledby": "请选择排队队列"},
+                    "children": [
+                        {"tagName": "DIV", "className": "van-dialog__header", "text": "请选择排队队列"},
+                        {
+                            "tagName": "DIV",
+                            "className": "van-dialog__content",
+                            "children": [
+                                {
+                                    "tagName": "DIV",
+                                    "id": "fast-q",
+                                    "className": "coin-prior-choose-item coin-prior-choose-item-include-info choose-item",
+                                    "text": "加速排队 星云币时长快速通道队列 此队列仅能消耗星云币时长进入游戏 预计等待 <15 秒",
+                                },
+                                {
+                                    "tagName": "DIV",
+                                    "id": "normal-q",
+                                    "className": "coin-prior-choose-item coin-prior-choose-item-hide-info choose-item",
+                                    "text": "普通队列 此队列优先消耗免费时长进入游戏",
+                                },
+                            ],
+                        },
+                        {"tagName": "DIV", "className": "cutom-dialog-close-btn"},
+                    ],
+                }
+            ],
+        }
+    ]
+
+    # 1. probe() 识别为 select_queue，且不误报 paidTimeConfirm / insufficientTime
+    probed = _run_node_scenario(
+        config={"elements": official_queue_dom},
+        steps=[{"op": "call", "method": "probe"}],
+    )
+    p = probed["results"][0]
+    assert p["entryState"] == "select_queue"
+    assert p["dialogs"]["paidTimeConfirm"] is False
+    assert p["dialogs"]["insufficientTime"] is False
+
+    # 2. 关闭付费时长：点普通队列（hide-info 卡片），不误报 cloud_paid_time_disabled
+    sel_normal = _run_node_scenario(
+        config={
+            "elements": official_queue_dom,
+            "piniaStores": {"common": {"walletInfo": {"free_time": {"free_time": 416}, "coin": {"coin_num": 100}}}},
+        },
+        steps=[{"op": "call", "method": "selectQueue", "args": [False]}],
+    )
+    assert sel_normal["results"][0]["ok"] is True
+    assert sel_normal["results"][0]["queueIndex"] == 1
+    assert sel_normal["results"][0]["queueType"] == "normal"
+    assert sel_normal["state"]["clicks"] == ["normal-q"]
+
+    # 3. 开启付费时长且有星云币余额：点快速通道队列，不抛 Paid time confirmation button not found
+    sel_fast = _run_node_scenario(
+        config={
+            "elements": official_queue_dom,
+            "piniaStores": {"common": {"walletInfo": {"free_time": {"free_time": 600}, "coin": {"coin_num": 20}}}},
+        },
+        steps=[{"op": "call", "method": "selectQueue", "args": [True]}],
+    )
+    assert sel_fast["results"][0]["ok"] is True
+    assert sel_fast["results"][0]["queueIndex"] == 0
+    assert sel_fast["results"][0]["queueType"] == "fast"
+    assert sel_fast["state"]["clicks"] == ["fast-q"]
+
+    # 4. 仅凭 .clg-coin-prior-choose-dialog（无 aria-labelledby）也能兜底识别并点击
+    class_only_dom = [
+        {
+            "tagName": "DIV",
+            "className": "van-dialog clg-confirm-dialog clg-coin-prior-choose-dialog",
+            "attrs": {"role": "dialog"},
+            "children": [
+                {"tagName": "DIV", "id": "fast-only", "className": "coin-prior-choose-item coin-prior-choose-item-hide-info"},
+                {"tagName": "DIV", "id": "normal-only", "className": "coin-prior-choose-item coin-prior-choose-item-hide-info"},
+            ],
+        }
+    ]
+    cls_res = _run_node_scenario(
+        config={"elements": class_only_dom},
+        steps=[
+            {"op": "call", "method": "probe"},
+            {"op": "call", "method": "selectQueue", "args": [False]},
+        ],
+    )
+    assert cls_res["results"][0]["entryState"] == "select_queue"
+    assert cls_res["results"][1]["ok"] is True
+    assert cls_res["state"]["clicks"] == ["normal-only"]
+
+
+def test_paid_time_confirm_official_vant_dom_not_insufficient_and_finds_buttons():
+    """官方 Vant 付费二次确认弹窗含「无法消耗免费时长」和嵌套 header/content，应准确识别且找到确认/取消按钮。"""
+    vant_paid_confirm_dom = [
+        {
+            "tagName": "DIV",
+            "className": "van-popup van-dialog clg-confirm-dialog",
+            "attrs": {"role": "dialog", "aria-labelledby": "是否使用星云币时长进入游戏"},
+            "children": [
+                {"tagName": "DIV", "className": "van-dialog__header", "text": "是否使用星云币时长进入游戏"},
+                {
+                    "tagName": "DIV",
+                    "className": "van-dialog__content",
+                    "children": [
+                        {
+                            "tagName": "DIV",
+                            "className": "van-dialog__message",
+                            "text": "使用后可优先排队进入游戏，本次游戏仅可使用星云币时长，无法消耗免费时长",
+                        }
+                    ],
+                },
+                {
+                    "tagName": "DIV",
+                    "className": "van-dialog__footer",
+                    "children": [
+                        {"tagName": "BUTTON", "id": "btn-cancel", "className": "van-dialog__cancel", "text": "暂不使用"},
+                        {"tagName": "BUTTON", "id": "btn-ok", "className": "van-dialog__confirm", "text": "确认使用"},
+                    ],
+                },
+            ],
+        }
+    ]
+
+    probed = _run_node_scenario(
+        config={"elements": vant_paid_confirm_dom},
+        steps=[{"op": "call", "method": "probe"}],
+    )
+    dialogs = probed["results"][0]["dialogs"]
+    assert dialogs["paidTimeConfirm"] is True
+    assert dialogs["insufficientTime"] is False
+
+    confirm_res = _run_node_scenario(
+        config={"elements": vant_paid_confirm_dom},
+        steps=[{"op": "call", "method": "selectQueue", "args": [True]}],
+    )
+    assert confirm_res["results"][0]["ok"] is True
+    assert confirm_res["results"][0]["action"] == "confirm_paid_time"
+    assert confirm_res["state"]["clicks"] == ["btn-ok"]
+
+    decline_res = _run_node_scenario(
+        config={"elements": vant_paid_confirm_dom},
+        steps=[{"op": "call", "method": "selectQueue", "args": [False]}],
+    )
+    assert decline_res["results"][0]["ok"] is False
+    assert decline_res["results"][0]["code"] == "cloud_paid_time_disabled"
+    assert decline_res["results"][0]["declined"] is True
+    assert decline_res["state"]["clicks"] == ["btn-cancel"]
+
+
+def test_leave_queue_clicks_quit_and_confirms_vant_dialog():
+    """退出排队应点击 .waiting-in-queue-footer 并确认官方 Vant 弹窗「确认退出」，触发服务端 leaveDispatchQueue。"""
+    # 1. 不在排队时返回 not_queuing
+    idle = _run_node_scenario(
+        config={"elements": [{"tagName": "DIV", "className": "user-aid wel-card__aid"}]},
+        steps=[{"op": "call", "method": "leaveQueue"}],
+    )
+    assert idle["results"][0]["ok"] is True
+    assert idle["results"][0]["action"] == "not_queuing"
+    assert idle["results"][0]["queuing"] is False
+
+    # 2. 点击退出排队同步弹出确认弹窗 -> 一次完成两步点击
+    sync_out = _run_node_scenario(
+        config={
+            "spawnQueueExitConfirmOnQuitClick": True,
+            "elements": [
+                {
+                    "tagName": "DIV",
+                    "className": "waiting-in-queue",
+                    "children": [
+                        {
+                            "tagName": "DIV",
+                            "id": "queue-quit",
+                            "className": "waiting-in-queue-footer waiting-in-queue__bottom__footer",
+                            "text": "退出排队",
+                            "onClick": "spawnQueueExitConfirm",
+                        }
+                    ],
+                }
+            ],
+            "piniaStores": {"dispatch": {"isQueuing": True}},
+        },
+        steps=[{"op": "call", "method": "leaveQueue"}],
+    )
+    assert sync_out["results"][0]["ok"] is True
+    assert sync_out["results"][0]["action"] == "clicked_and_confirmed"
+    assert sync_out["state"]["clicks"] == ["queue-quit", "btn-confirm-exit-queue"]
+
+    # 3. 确认弹窗已打开时只点「确认退出」且不会被 dismissOverlays 误关
+    confirm_only_dom = [
+        {
+            "tagName": "DIV",
+            "className": "waiting-in-queue",
+            "children": [
+                {"tagName": "DIV", "id": "queue-quit", "className": "waiting-in-queue-footer", "text": "退出排队"}
+            ],
+        },
+        {
+            "tagName": "DIV",
+            "className": "van-popup van-dialog clg-confirm-dialog",
+            "attrs": {"role": "dialog", "aria-labelledby": "提示"},
+            "children": [
+                {"tagName": "DIV", "className": "van-dialog__header", "text": "提示"},
+                {
+                    "tagName": "DIV",
+                    "className": "van-dialog__content",
+                    "children": [
+                        {"tagName": "DIV", "className": "van-dialog__message", "text": "退出排队后再次进入将重新排队"}
+                    ],
+                },
+                {
+                    "tagName": "DIV",
+                    "className": "van-dialog__footer",
+                    "children": [
+                        {"tagName": "BUTTON", "id": "btn-keep", "className": "van-dialog__cancel", "text": "继续排队"},
+                        {"tagName": "BUTTON", "id": "btn-exit", "className": "van-dialog__confirm", "text": "确认退出"},
+                    ],
+                },
+            ],
+        },
+    ]
+    step2 = _run_node_scenario(
+        config={"elements": confirm_only_dom, "piniaStores": {"dispatch": {"isQueuing": True}}},
+        steps=[
+            {"op": "call", "method": "dismissOverlays"},
+            {"op": "call", "method": "leaveQueue"},
+        ],
+    )
+    assert step2["results"][0]["dismissed"] == 0
+    assert step2["results"][1]["ok"] is True
+    assert step2["results"][1]["action"] == "confirm_leave_queue"
+    assert step2["state"]["clicks"] == ["btn-exit"]
+
+
+def test_game_uid_fetch_starts_polls_and_handles_failures():
+    """bridge.startGameUidFetch / readGameUidFetch 应非阻塞拉取角色 UID，过滤非法值并在异常/超时时降级。"""
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+
+let fetchImpl = null;
+const sandbox = {
+  window: { localStorage: { getItem: () => null, setItem: () => {} } },
+  document: { querySelector: () => null, querySelectorAll: () => [] },
+  performance: { now: () => 1000 },
+  fetch: (url, opts) => fetchImpl(url, opts),
+  AbortController,
+  Map, Set, Promise, Object, Array, Number, String, Boolean, Math, JSON, Error, RegExp, Date, isFinite,
+  setTimeout, clearTimeout,
+};
+sandbox.window.window = sandbox.window;
+sandbox.window.document = sandbox.document;
+vm.runInNewContext(src, sandbox);
+
+(async () => {
+  const api = sandbox.window.m7cloud;
+  let resolver = null;
+  let seenCredentials = null;
+  fetchImpl = (_url, opts) => {
+    seenCredentials = opts && opts.credentials;
+    return new Promise((res) => { resolver = res; });
+  };
+
+  const started = api.startGameUidFetch(1000);
+  const pending = api.readGameUidFetch(started.reqId);
+  resolver({
+    ok: true,
+    async json() {
+      return {
+        retcode: 0,
+        data: {
+          list: [
+            { game_biz: 'hkrpg_cn', game_uid: '100000001' },
+            { game_biz: 'hk4e_cn', game_uid: '100000099' },
+            { game_biz: 'hkrpg_cn', game_uid: '100000002' },
+            { game_biz: 'hkrpg_cn', game_uid: '100000001' },
+            { game_biz: 'hkrpg_cn', game_uid: '0' },
+          ],
+        },
+      };
+    },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  const finished = api.readGameUidFetch(started.reqId);
+
+  // 超时自动 abort 并置 done=true, uids=[]
+  let aborted = false;
+  fetchImpl = (_url, opts) => new Promise((_res, rej) => {
+    opts.signal.addEventListener('abort', () => { aborted = true; rej(new Error('aborted')); });
+  });
+  const startedTimeout = api.startGameUidFetch(35);
+  await new Promise((r) => setTimeout(r, 80));
+  const timedOut = api.readGameUidFetch(startedTimeout.reqId);
+
+  // 未知 reqId 安全返回 done=true, uids=[]
+  const unknown = api.readGameUidFetch('uid_missing');
+
+  process.stdout.write(JSON.stringify({ seenCredentials, started, pending, finished, timedOut, aborted, unknown }));
+})();
+"""
+    proc = subprocess.run(
+        [NODE_BIN, "-e", script, str(BRIDGE_JS_PATH)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["seenCredentials"] == "include"
+    assert out["started"]["ok"] is True
+    assert out["started"]["done"] is False
+    assert out["pending"]["done"] is False
+    assert out["finished"]["ok"] is True
+    assert out["finished"]["done"] is True
+    assert out["finished"]["uids"] == ["100000001", "100000002"]
+    assert out["timedOut"]["done"] is True
+    assert out["timedOut"]["uids"] == []
+    assert out["aborted"] is True
+    assert out["unknown"]["done"] is True
+    assert out["unknown"]["uids"] == []
+
+
+def test_keep_playing_uses_pinia_and_sdk_fallback():
+    """bridge.keepPlaying 应优先通过 Pinia client.onAnyAction 保活，未连接时不发包，缺接口时回退 SDK。"""
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+
+function runCase(opts) {
+  const piniaCalls = [];
+  const sdkCalls = [];
+  const sdkObj = opts.withSdk ? {
+    mouseMove(a, b) {},
+    keepPlaying() { sdkCalls.push('keepPlaying'); },
+  } : null;
+  const stores = new Map();
+  if (opts.clientStore) {
+    stores.set('client', opts.clientStore(piniaCalls));
+  }
+  const appEl = opts.noApp ? null : {
+    __vue_app__: { config: { globalProperties: { $pinia: { _s: stores } } } },
+  };
+  const chunks = [];
+  if (sdkObj) {
+    chunks.push = function (chunk) {
+      const cb = chunk[2];
+      cb({ c: { 10: { exports: { default: { core: sdkObj } } } } });
+      return 1;
+    };
+  }
+  const sandbox = {
+    window: {
+      localStorage: { getItem: () => null, setItem: () => {} },
+      webpackChunkcloudgame_web_app: sdkObj ? chunks : undefined,
+    },
+    document: {
+      querySelector: (sel) => (sel === '#app' ? appEl : null),
+      querySelectorAll: () => [],
+    },
+    performance: { now: () => 1000 },
+    Map, Set, Promise, Object, Array, Number, String, Boolean, Math, JSON, Error, RegExp, Date, Symbol, isFinite,
+    setTimeout, clearTimeout,
+  };
+  sandbox.window.window = sandbox.window;
+  sandbox.window.document = sandbox.document;
+  vm.runInNewContext(src, sandbox);
+  const res = sandbox.window.m7cloud.keepPlaying();
+  return { res, piniaCalls, sdkCalls };
+}
+
+const c1 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({ isConnect: true, onAnyAction(a, b, c) { calls.push([a, b, c]); } }),
+});
+const c2 = runCase({
+  withSdk: true,
+  clientStore: (calls) => ({ isConnect: false, onAnyAction(a, b, c) { calls.push([a, b, c]); } }),
+});
+const c3 = runCase({
+  withSdk: true,
+  clientStore: () => ({ isConnect: true }),
+});
+const c4 = runCase({
+  withSdk: true,
+  clientStore: () => ({ isConnect: true, onAnyAction() { throw new Error('boom'); } }),
+});
+const c5 = runCase({ withSdk: false, noApp: true });
+
+process.stdout.write(JSON.stringify({ c1, c2, c3, c4, c5 }));
+"""
+    proc = subprocess.run(
+        [NODE_BIN, "-e", script, str(BRIDGE_JS_PATH)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=15,
+    )
+    out = json.loads(proc.stdout)
+    assert out["c1"]["res"]["ok"] is True
+    assert out["c1"]["res"]["sent"] is True
+    assert out["c1"]["res"]["via"] == "pinia.onAnyAction"
+    assert out["c1"]["piniaCalls"] == [[True, False, True]]
+    assert out["c1"]["sdkCalls"] == []
+
+    assert out["c2"]["res"]["ok"] is True
+    assert out["c2"]["res"]["sent"] is False
+    assert out["c2"]["res"]["via"] == "not_connected"
+    assert out["c2"]["piniaCalls"] == []
+    assert out["c2"]["sdkCalls"] == []
+
+    assert out["c3"]["res"]["ok"] is True
+    assert out["c3"]["res"]["sent"] is True
+    assert out["c3"]["res"]["via"] == "sdk.keepPlaying"
+    assert out["c3"]["sdkCalls"] == ["keepPlaying"]
+
+    assert out["c4"]["res"]["ok"] is True
+    assert out["c4"]["res"]["sent"] is True
+    assert out["c4"]["res"]["via"] == "sdk.keepPlaying"
+    assert out["c4"]["sdkCalls"] == ["keepPlaying"]
+
+    assert out["c5"]["res"]["ok"] is True
+    assert out["c5"]["res"]["sent"] is False
+    assert out["c5"]["res"]["via"] == "unavailable"
+
+
+
+

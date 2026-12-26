@@ -1,5 +1,7 @@
 from PySide6.QtCore import Qt
-from qfluentwidgets import InfoBar, InfoBarPosition
+from qfluentwidgets import InfoBarPosition
+
+from app.components.notice_bar import InfoBar
 
 from ..card.messagebox_custom import MessageBoxDisclaimer
 from module.config import cfg

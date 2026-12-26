@@ -103,6 +103,23 @@ def install_macos_dock_activate_filter(app, window_getter):
     return event_filter
 
 
+def configure_application_fonts(app):
+    """Load the font settings before creating any desktop widgets."""
+    from qfluentwidgets import setFontFamilies
+    from app.common.fonts import install_fluent_font_escaping, load_font_preferences, ui_font_families
+    from module.config import cfg
+
+    load_font_preferences(cfg)
+    if families := list(ui_font_families()):
+        install_fluent_font_escaping()
+        setFontFamilies(families, save=False)
+        font = app.font()
+        font.setFamilies(families)
+        app.setFont(font)
+    elif sys.platform == "darwin":
+        setFontFamilies(["PingFang SC"], save=False)
+
+
 def create_application(argv):
     app = QApplication(argv)
     # 对话框关闭后保留托盘任务，退出由主窗口显式调用 quit。

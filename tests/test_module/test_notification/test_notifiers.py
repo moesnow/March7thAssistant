@@ -980,6 +980,90 @@ class TestQqBotOpenIdBinder:
                 binder.capture("user", "1234", timeout=0.2)
 
 
+class TestServerChanMaxNotifier:
+    def test_init_requires_sendkey(self):
+        from module.notification.serverchanmax import ServerChanMaxNotifier
+        logger = MagicMock()
+        with pytest.raises(ValueError, match="Sendkey"):
+            ServerChanMaxNotifier({}, logger)
+        with pytest.raises(ValueError, match="Sendkey"):
+            ServerChanMaxNotifier({"sendkey": "   "}, logger)
+
+    def test_send_posts_v1_json_with_bearer_and_optional_fields(self):
+        from module.notification.serverchanmax import ServerChanMaxNotifier
+        logger = MagicMock()
+        key = "scx-12345-AbCdEfGhIjKlMnOpQrStUvWx"
+        n = ServerChanMaxNotifier({
+            "sendkey": f" {key} ",
+            "short": " 共 31.6 GB，耗时 18 分钟 ",
+            "tags": " 生产|备份 ",
+            "noip": True,
+        }, logger)
+        with patch("module.notification.serverchanmax.requests.post") as mock_post:
+            n.send("标题", "内容")
+        assert mock_post.call_args.args[0] == "https://12345.max.ft07.com/v1/send"
+        assert mock_post.call_args.kwargs["json"] == {
+            "title": "标题",
+            "desp": "内容",
+            "short": "共 31.6 GB，耗时 18 分钟",
+            "tags": "生产|备份",
+            "noip": True,
+        }
+        assert mock_post.call_args.kwargs["headers"] == {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+        }
+
+    def test_send_omits_empty_optional_fields(self):
+        from module.notification.serverchanmax import ServerChanMaxNotifier
+        logger = MagicMock()
+        n = ServerChanMaxNotifier({"sendkey": "scx-12345-AbCdEf", "short": " ", "tags": "", "noip": False}, logger)
+        with patch("module.notification.serverchanmax.requests.post") as mock_post:
+            n.send("标题", "内容")
+        assert mock_post.call_args.kwargs["json"] == {"title": "标题", "desp": "内容"}
+
+    def test_send_returns_http_failure_code(self):
+        from requests import Response
+        from module.notification.serverchanmax import ServerChanMaxNotifier
+        logger = MagicMock()
+        key = "scx-12345-AbCdEfGhIjKlMnOpQrStUvWx"
+        n = ServerChanMaxNotifier({"sendkey": key}, logger)
+        response = Response()
+        response.status_code = 401
+        response.reason = "Unauthorized"
+        response.url = "https://12345.max.ft07.com/v1/send"
+        with patch("module.notification.serverchanmax.requests.post", return_value=response):
+            result = n.send("标题", "内容")
+        assert not result and result.code == "http_401"
+        logger.error.assert_called_once()
+        assert key not in str(logger.mock_calls)
+
+    def test_build_url_supports_20_digit_uid(self):
+        from module.notification.serverchanmax import build_serverchanmax_url
+        key = "scx-12345678901234567890-AbCdEf"
+        assert build_serverchanmax_url(f" {key} ") == "https://12345678901234567890.max.ft07.com/v1/send"
+
+    @pytest.mark.parametrize("bad_key", [
+        "SCT12345TAbCdEf",
+        "SCX-12345-AbCdEf",
+        "scx-0-abc",
+        "scx-01-abc",
+        "scx-abc-def",
+        "scx-1-",
+        "scx-1",
+        "scx-123456789012345678901-abc",
+    ])
+    def test_invalid_key_raises_without_request_or_leak(self, bad_key):
+        from module.notification.serverchanmax import ServerChanMaxNotifier
+        logger = MagicMock()
+        n = ServerChanMaxNotifier({"sendkey": bad_key}, logger)
+        with patch("module.notification.serverchanmax.requests.post") as mock_post:
+            with pytest.raises(ValueError, match="Invalid sendkey") as exc_info:
+                n.send("标题", "内容")
+        mock_post.assert_not_called()
+        assert bad_key not in str(exc_info.value)
+
+
 class TestServerChanTurboNotifier:
     def test_init_requires_sctkey(self):
         from module.notification.serverchanturbo import ServerChanTurboNotifier
@@ -1253,6 +1337,13 @@ class TestNotifierFactory:
         logger = MagicMock()
         notif = NotifierFactory.create_notifier("serverchanturbo", {"sctkey": "SCT1"}, logger)
         assert isinstance(notif, ServerChanTurboNotifier)
+
+    def test_create_serverchanmax(self):
+        from module.notification import NotifierFactory
+        from module.notification.serverchanmax import ServerChanMaxNotifier
+        logger = MagicMock()
+        notif = NotifierFactory.create_notifier("serverchanmax", {"sendkey": "scx-12345-AbCdEf"}, logger)
+        assert isinstance(notif, ServerChanMaxNotifier)
 
     def test_create_unknown_returns_none(self):
         from module.notification import NotifierFactory

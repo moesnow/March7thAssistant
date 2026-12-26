@@ -13,6 +13,7 @@ from .screenshot import Screenshot
 from .debug_overlay import get_debug_overlay, DebugOverlay
 from .input_base import input_deadline, input_deadline_reached
 from utils.logger.logger import Logger
+from utils.memory_diagnostics import report_memory
 from typing import Optional
 from utils.singleton import SingletonMeta
 from utils.image_utils import ImageUtils
@@ -418,6 +419,7 @@ class Automation(metaclass=SingletonMeta):
                     top_left, bottom_right = self.calculate_positions(template, matchLoc, relative)
                     return top_left, bottom_right, matchVal
         except Exception as e:
+            report_memory(self.logger, "图片匹配", error=e)
             self.logger.error(f"寻找图片出错：{e}")
         return None, None, None
 
@@ -485,6 +487,7 @@ class Automation(metaclass=SingletonMeta):
                 new_matches.append((top_left, bottom_right))
             return new_matches
         except Exception as e:
+            report_memory(self.logger, "图片匹配", error=e)
             self.logger.error(f"寻找图片出错：{e}")
             return []
 

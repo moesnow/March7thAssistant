@@ -80,7 +80,7 @@ def runner(monkeypatch):
     scope.update(os=os, sys=sys, contextmanager=contextmanager, nullcontext=nullcontext,
                  pin_game_connection=pin_game_connection, time=SimpleNamespace(time=lambda: 0, sleep=MagicMock()))
     scope["EXCLUSIVE_ACTIONS"] = PAUSABLE_TASKS | {
-        "game", "game_update", "game_pre_download", "app_update", "adb_check", "kitchen",
+        "game", "game_update", "game_pre_download", "app_update", "adb_check", "kitchen", "dreamland",
     }
     # 仅加载入口函数，避免导入 CLI 时触发权限检查或游戏操作。
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), "exec"), scope)
@@ -171,6 +171,46 @@ def test_kitchen_progress_images_require_explicit_sample_dir(runner, monkeypatch
     assert (tmp_path / "failed.jpg").is_file()
     kitchen._save_sample(image, tmp_path / "standalone.jpg", progress=True)
     assert (tmp_path / "standalone.jpg").is_file()
+
+
+@pytest.mark.parametrize("backend", ["local", "cloud"])
+def test_dreamland_cli_uses_entry_and_flow(runner, monkeypatch, backend):
+    import tools.dreamland as dreamland
+
+    calls = []
+    runner.game.start.side_effect = lambda **kwargs: calls.append(("start", (), kwargs))
+    monkeypatch.setattr(dreamland, "enter_dreamland", lambda *args, **kwargs: calls.append(("entry", args, kwargs)))
+    monkeypatch.setattr(dreamland, "run_flow", lambda *args, **kwargs: calls.append(("flow", args, kwargs)) or True)
+    runner.cfg.control_backend = backend
+    runner.cfg.ui_profile = "pc_1080"
+
+    assert runner.main(action="dreamland") is True
+    assert [call[0] for call in calls] == ["start", "entry", "flow"]
+    entry_echo, flow_echo = calls[1][2].pop("echo"), calls[2][2].pop("echo")
+    assert entry_echo is flow_echo and callable(flow_echo)
+    assert calls[1][2] == {"timeout": 90}
+    assert calls[2][2] == {"max_minutes": 90}
+    runner.game.start.assert_called_once_with(
+        screen_ready=dreamland.game_screen_ready, preserve_cloud_session=True,
+    )
+
+
+def test_dreamland_cli_records_epilogue_walk_reason(runner, monkeypatch):
+    import tools.dreamland as dreamland
+
+    def stop_at_epilogue(*args, **kwargs):
+        raise dreamland.EpilogueWalkRequired("请手动跑完尾声「回旋」剧情")
+
+    monkeypatch.setattr(dreamland, "enter_dreamland", lambda *args, **kwargs: "hub")
+    monkeypatch.setattr(dreamland, "run_flow", stop_at_epilogue)
+    runner.cfg.control_backend = "local"
+    runner.cfg.ui_profile = "pc_1080"
+
+    assert runner.main(action="dreamland") is False
+    runner.run_session.note.assert_called_once_with(
+        reason="dreamland_epilogue_walk",
+        error="请手动跑完尾声「回旋」剧情",
+    )
 
 
 @pytest.mark.parametrize("backend", ["local", "cloud"])
@@ -358,7 +398,8 @@ def test_page_retry_rejects_unrelated_steps_before_startup(runner, monkeypatch, 
     ("assets", "resin", "local", {}, "resin"),
     ("assets", "ember", "local", {}, "ember"),
     ("assets", "relic_cleanup", "local", {}, "relic_cleanup"),
-    ("assets", "lc3", "local", {}, None),
+    ("assets", "lc3", "local", {}, "lc3"),
+    ("assets", "lc3", "local", {"asset_lc3_star_superimpose_enable": False}, None),
     ("assets", "resin", "adb", {}, None),
     ("assets", "resin", "local", {"asset_self_molding_resin_enable": False}, None),
     ("assets", "relic_cleanup", "local", {"break_down_level_four_relicset": False}, None),
@@ -508,10 +549,11 @@ PC_TASK_HANDLERS = {
     "redemption": "Redemption.start",
     "screen_test": "screen_test.run",
     "character_export": "character_export.run",
+    "preset_sync": "challenge.sync_presets",
 }
 
 
-@pytest.mark.parametrize("action", [k for k in AVAILABLE_TASKS if k != "kitchen"])
+@pytest.mark.parametrize("action", [k for k in AVAILABLE_TASKS if k not in ("kitchen", "dreamland")])
 def test_pc_command_dispatches_to_expected_handler(runner, action):
     if action in ("unknowable", "unknowabletemp") and sys.platform != "win32":
         pytest.skip("不可知域只支持 Windows 本地客户端")
@@ -1686,6 +1728,26 @@ def test_interrupted_full_run_never_applies_completion_action(runner, full_run_c
     full_run_cleanup.training.assert_not_called()
     runner.game.stop.assert_not_called()
     full_run_cleanup.controller.shutdown.assert_not_called()
+
+
+@pytest.mark.parametrize("exited", [False, True])
+def test_memory_failure_reaches_record_and_notification(runner, monkeypatch, exited):
+    from utils import memory_diagnostics as memory
+
+    monkeypatch.setattr(memory, "_snapshot", lambda: "测试快照")
+
+    def fail():
+        if exited:
+            memory.report_memory(runner.log, "OCR", error=RuntimeError("bad allocation"))
+            raise task_steps.GameWindowLost(memory.game_exit_message())
+        raise MemoryError()
+
+    runner.Daily.start.side_effect = fail
+    record = run_currency_wars_cli(runner, "main")
+    assert record["exit_code"] == EXIT_FAILED
+    assert "申请内存失败" in record["error"]
+    assert ("游戏进程已退出" in record["error"]) is exited
+    assert record["error"] in runner.notif.notify.call_args.kwargs["content"]
 
 
 def test_stop_requested_after_last_step_prevents_completion_action(runner, full_run_cleanup):

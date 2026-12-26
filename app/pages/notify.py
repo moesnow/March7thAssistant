@@ -11,8 +11,9 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, ComboBox, FluentIcon, InfoB
 
 from app.common.icon import NoticeIcon
 from app.common.mascot import Mascot
+from app.common.notice import NoticeLevel
 from app.components.mascot_dialog import add_mascot
-from app.components.notice_bar import InfoBar
+from app.components.notice_bar import InfoBar, show_notice
 from app.overview.style import accent, format_when, text_color, tone
 from app.overview.widgets import IconTile, LinkButton
 from module.channel_catalog import CHANNEL_BY_ID
@@ -20,6 +21,11 @@ from module.localization import tr
 from .common import Divider, bare_switch, border_color, icon_of, is_evernight, secondary, style_primary, surface_color
 
 VISIBLE_TILES = 11
+
+
+def _form_level(errors):
+    # 渠道字段可以补填，空键表示配置写入被拒或实际失败。
+    return NoticeLevel.ERROR if "" in errors else NoticeLevel.WARNING
 
 
 def _delivery_time(at):
@@ -313,8 +319,8 @@ class ChannelPanel(QWidget):
     def _enable(self, channel_id, enabled):
         errors = self.model.set_enabled(channel_id, enabled)
         if errors:
-            InfoBar.error(tr("无法启用这个渠道") if enabled else tr("无法停用这个渠道"), "\n".join(errors.values()),
-                          duration=5000, parent=self.window_)
+            title = tr("无法启用这个渠道") if enabled else tr("无法停用这个渠道")
+            show_notice(_form_level(errors), "\n".join(errors.values()), title=title, duration=5000, parent=self.window_)
             self.refresh()
 
     def locateWidget(self, channel_id):
@@ -462,14 +468,15 @@ class ChannelDialog(MessageBoxBase):
         return values
 
     def _showErrors(self, errors):
-        color = tone("error")[1]
+        warning = tone("warning")[1]
         for key, label in self.errors.items():
             message = errors.get(key, "")
-            label.setTextColor(color, color)
+            label.setTextColor(warning, warning)
             label.setText(message)
             label.setVisible(bool(message))
         general = errors.get("", "") or "\n".join(m for k, m in errors.items() if k and k not in self.errors)
         self._bindingErrorKey = None
+        color = tone(_form_level(errors).value)[1]
         self.formError.setTextColor(color, color)
         self.formError.setText(general)
         self.formError.setVisible(bool(general))

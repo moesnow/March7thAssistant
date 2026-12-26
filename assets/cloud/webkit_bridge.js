@@ -5,6 +5,130 @@
     return;
   }
 
+  var GAME_ROLES_API_URL = 'https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie?game_biz=hkrpg_cn';
+
+  function normalizeGameUid(value) {
+    if (value === null || value === undefined || typeof value === 'boolean') return null;
+    var text = String(value).trim();
+    return /^[1-9]\d*$/.test(text) ? text : null;
+  }
+
+  function fetchGameUids(timeoutMs) {
+    var ms = (typeof timeoutMs === 'number' && isFinite(timeoutMs) && timeoutMs > 0)
+      ? Math.floor(timeoutMs)
+      : 4000;
+    return new Promise(function (resolve) {
+      var settled = false;
+      var controller = null;
+      var timer = null;
+      function finish(uids) {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) {
+          try { clearTimeout(timer); } catch (_) {}
+          timer = null;
+        }
+        resolve(uids);
+      }
+      if (typeof fetch !== 'function') {
+        finish([]);
+        return;
+      }
+      try {
+        if (typeof AbortController === 'function') {
+          controller = new AbortController();
+        }
+      } catch (_) {}
+      timer = setTimeout(function () {
+        try {
+          if (controller) controller.abort();
+        } catch (_) {}
+        finish([]);
+      }, ms);
+      var opts = { credentials: 'include' };
+      if (controller) opts.signal = controller.signal;
+      fetch(GAME_ROLES_API_URL, opts)
+        .then(function (resp) {
+          return (resp && resp.ok) ? resp.json() : null;
+        })
+        .then(function (body) {
+          if (!body || body.retcode !== 0 || !body.data || !Array.isArray(body.data.list)) {
+            finish([]);
+            return;
+          }
+          var seen = Object.create(null);
+          var uids = [];
+          for (var i = 0; i < body.data.list.length; i++) {
+            var role = body.data.list[i];
+            if (!role || typeof role !== 'object') continue;
+            if (role.game_biz && role.game_biz !== 'hkrpg_cn') continue;
+            var uid = normalizeGameUid(role.game_uid);
+            if (uid && !seen[uid]) {
+              seen[uid] = true;
+              uids.push(uid);
+            }
+          }
+          finish(uids);
+        })
+        .catch(function () {
+          finish([]);
+        });
+    });
+  }
+
+  function applyAutoBattleConfig(enabled, extraUids) {
+    try {
+      var flag = enabled ? 1 : 0;
+      var prevRaw = window.localStorage.getItem('cg_hkrpg_cn_cloudData') || '';
+      var cloud;
+      try {
+        cloud = JSON.parse(prevRaw || '{}');
+      } catch (_) {
+        cloud = {};
+      }
+      if (!cloud || typeof cloud !== 'object' || Array.isArray(cloud)) cloud = {};
+      if (!cloud.value || typeof cloud.value !== 'object' || Array.isArray(cloud.value)) cloud.value = {};
+      var save;
+      try {
+        save = JSON.parse(cloud.value.RPGCloudSave || '{}') || {};
+      } catch (_) {
+        save = {};
+      }
+      if (!save || typeof save !== 'object' || Array.isArray(save)) save = {};
+      if (!save.IntDicts || typeof save.IntDicts !== 'object' || Array.isArray(save.IntDicts)) save.IntDicts = {};
+      save.IntDicts.OtherSettings_AutoBattleOpen = flag;
+      save.IntDicts.OtherSettings_IsSaveBattleSpeed = flag;
+      var seen = Object.create(null);
+      var uids = [];
+      var lastUid = normalizeGameUid(save.IntDicts.App_LastUserID);
+      if (lastUid) {
+        seen[lastUid] = true;
+        uids.push(lastUid);
+      }
+      if (Array.isArray(extraUids)) {
+        for (var i = 0; i < extraUids.length; i++) {
+          var uid = normalizeGameUid(extraUids[i]);
+          if (uid && !seen[uid]) {
+            seen[uid] = true;
+            uids.push(uid);
+          }
+        }
+      }
+      for (var j = 0; j < uids.length; j++) {
+        save.IntDicts['User_' + uids[j] + '_SpeedUpOpen'] = flag;
+      }
+      cloud.value.RPGCloudSave = JSON.stringify(save);
+      var nextRaw = JSON.stringify(cloud);
+      var changed = (nextRaw !== prevRaw);
+      if (changed) {
+        window.localStorage.setItem('cg_hkrpg_cn_cloudData', nextRaw);
+      }
+      return { ok: true, hasUid: uids.length > 0, uidCount: uids.length, changed: changed };
+    } catch (e) {
+      return { ok: false, error: String(e), changed: false };
+    }
+  }
+
   var pageInstanceId = 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
 
   // 0. Virtual clipboard shim so cloudGetClipboardData (navigator.clipboard.readText) works
@@ -191,9 +315,13 @@
       if (raw) {
         try { obj = JSON.parse(raw) || {}; } catch (_) { obj = {}; }
       }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+        obj = {};
+      }
       obj.compatibleModeSwitch = true;
       obj.fpsSetting = 30;
       obj.showGameMenuSettingGuide = false;
+      obj.gameLang = 'zh-CN';
       localStorage.setItem(lsKey, JSON.stringify(obj));
     }
   } catch (_) {}
@@ -889,7 +1017,7 @@
       var state = null;
       if (hasVisibleSelector('.game-loading')) state = 'game_loading';
       else if (hasVisibleSelector('.game-player')) state = 'game_running';
-      else if (hasVisibleSelector("[aria-labelledby*='请选择排队队列']")) state = 'select_queue';
+      else if (hasVisibleSelector("[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog")) state = 'select_queue';
       else if (hasVisibleSelector("[class*='waiting-in-queue']")) state = 'in_queue';
       else if (hasVisibleSelector('#mihoyo-login-platform-iframe')) state = 'login';
       else {
@@ -913,7 +1041,9 @@
       for (var w = 0; w < warmDialogs.length; w++) {
         if (!isElementVisible(warmDialogs[w])) continue;
         var wt = normText(warmDialogs[w]);
-        if (wt.indexOf('星云币时长不足') !== -1 || wt.indexOf('无法消耗免费时长') !== -1) {
+        if (wt.indexOf('是否使用星云币时长进入游戏') === -1 &&
+            wt.indexOf('使用星云币时长进入游戏') === -1 &&
+            (wt.indexOf('星云币时长不足') !== -1 || wt.indexOf('无法消耗免费时长') !== -1)) {
           timeInsufficientDialog = true;
           break;
         }
@@ -995,6 +1125,22 @@
         if (!signedIn || !isElementVisible(signedIn)) {
           return { ok: false, reason: 'not_logged_in' };
         }
+        try {
+          var glStore = getStore('settings/gameLang');
+          if (!glStore) {
+            var rootSettingsStore = getStore('settings');
+            glStore = rootSettingsStore && rootSettingsStore.gameLang ? rootSettingsStore.gameLang : null;
+          }
+          if (glStore && glStore.current !== 'zh-CN') {
+            if (typeof glStore.update === 'function') {
+              var langRet = glStore.update('zh-CN');
+              if (langRet && typeof langRet.catch === 'function') langRet.catch(function () {});
+            } else {
+              if ('storage' in glStore) glStore.storage = 'zh-CN';
+              glStore.current = 'zh-CN';
+            }
+          }
+        } catch (_) {}
         startBtn.click();
         return { ok: true, clicked: 'wel-card__content--start' };
       }
@@ -1002,7 +1148,7 @@
       if (action === 'select_queue') {
         var usePaid = !!opts.usePaid;
         var queueIndex = usePaid ? 0 : 1;
-        var dialogs = document.querySelectorAll("[aria-labelledby*='请选择排队队列']");
+        var dialogs = document.querySelectorAll("[aria-labelledby*='请选择排队队列'], .clg-coin-prior-choose-dialog");
         var dialog = null;
         for (var dIdx = 0; dIdx < dialogs.length; dIdx++) {
           if (isElementVisible(dialogs[dIdx])) {
@@ -1011,7 +1157,13 @@
           }
         }
         if (dialog) {
-          var items = dialog.getElementsByClassName('coin-prior-choose-item-include-info');
+          var items = dialog.querySelectorAll('.coin-prior-choose-item, .coin-prior-choose-item-include-info');
+          if (!items.length && typeof dialog.getElementsByClassName === 'function') {
+            items = dialog.getElementsByClassName('coin-prior-choose-item');
+            if (!items.length) {
+              items = dialog.getElementsByClassName('coin-prior-choose-item-include-info');
+            }
+          }
           if (items && items.length > queueIndex && isElementVisible(items[queueIndex])) {
             items[queueIndex].click();
             return { ok: true, via: 'index', queueIndex: queueIndex };
@@ -1051,6 +1203,79 @@
           }
         }
         return { ok: !!(clickedText || confirmText), via: 'text', clicked: clickedText, confirm: confirmText };
+      }
+
+      if (action === 'leave_queue') {
+        var dispatchStore = null;
+        try {
+          var appEl = document.querySelector('#app');
+          var pinia = appEl && appEl.__vue_app__ && appEl.__vue_app__.config && appEl.__vue_app__.config.globalProperties && appEl.__vue_app__.config.globalProperties.$pinia;
+          dispatchStore = pinia && pinia._s && typeof pinia._s.get === 'function' ? pinia._s.get('dispatch') : null;
+        } catch (_) {}
+        var isQueuingNow = function () {
+          return hasVisibleSelector("[class*='waiting-in-queue']") || !!(dispatchStore && dispatchStore.isQueuing);
+        };
+        var findConfirmExit = function () {
+          var nodes = document.querySelectorAll('[role="dialog"], [aria-modal="true"], .van-dialog, .clg-confirm-dialog, [class*="dialog"], [class*="modal"]');
+          var sawDialog = false;
+          for (var i = 0; i < nodes.length; i++) {
+            if (!isElementVisible(nodes[i])) continue;
+            if (normText(nodes[i]).indexOf('退出排队后再次进入将重新排队') === -1) continue;
+            sawDialog = true;
+            var btns = nodes[i].querySelectorAll('button, [role="button"], a, div[class*="btn"], span[class*="btn"]');
+            for (var b = 0; b < btns.length; b++) {
+              if (!isElementVisible(btns[b])) continue;
+              var t = normText(btns[b]);
+              if (!t || t.length > 24 || t.indexOf('继续排队') !== -1 || t.indexOf('取消') !== -1) continue;
+              if (t.indexOf('确认退出') !== -1 || t.indexOf('确定退出') !== -1 || t === '确定' || t === '确认') {
+                return { sawDialog: true, btn: btns[b] };
+              }
+            }
+          }
+          return { sawDialog: sawDialog, btn: null };
+        };
+        var c0 = findConfirmExit();
+        if (c0.sawDialog) {
+          if (c0.btn) {
+            c0.btn.click();
+            return { ok: true, action: 'confirm_leave_queue', queuing: isQueuingNow() };
+          }
+          return { ok: false, action: 'confirm_button_missing', queuing: isQueuingNow() };
+        }
+        if (!isQueuingNow()) {
+          return { ok: true, action: 'not_queuing', queuing: false };
+        }
+        var quitBtns = document.querySelectorAll('.waiting-in-queue-footer, .waiting-in-queue__bottom__footer');
+        var quitBtn = null;
+        for (var qi = 0; qi < quitBtns.length; qi++) {
+          if (isElementVisible(quitBtns[qi])) {
+            quitBtn = quitBtns[qi];
+            break;
+          }
+        }
+        if (!quitBtn) {
+          var qRoots = document.querySelectorAll("[class*='waiting-in-queue']");
+          for (var qr = 0; qr < qRoots.length && !quitBtn; qr++) {
+            if (!isElementVisible(qRoots[qr])) continue;
+            var qCands = qRoots[qr].querySelectorAll('button, div, span');
+            for (var qc = 0; qc < qCands.length; qc++) {
+              if (isElementVisible(qCands[qc]) && normText(qCands[qc]) === '退出排队') {
+                quitBtn = qCands[qc];
+                break;
+              }
+            }
+          }
+        }
+        if (!quitBtn) {
+          return { ok: false, action: 'quit_button_missing', queuing: true };
+        }
+        quitBtn.click();
+        var c1 = findConfirmExit();
+        if (c1.btn) {
+          c1.btn.click();
+          return { ok: true, action: 'clicked_and_confirmed', queuing: isQueuingNow() };
+        }
+        return { ok: true, action: 'clicked_quit', queuing: isQueuingNow() };
       }
 
       if (action === 'dismiss_render_fail') {
@@ -1678,31 +1903,59 @@
       return { ok: true, count: count };
     },
 
-    changeAutoBattle: function (enabled) {
-      try {
-        var flag = enabled ? 1 : 0;
-        var prevRaw = window.localStorage.getItem('cg_hkrpg_cn_cloudData') || '';
-        var cloud = JSON.parse(prevRaw || '{}');
-        if (!cloud || typeof cloud !== 'object') cloud = {};
-        if (!cloud.value || typeof cloud.value !== 'object') cloud.value = {};
-        var save = JSON.parse(cloud.value.RPGCloudSave || '{}') || {};
-        if (!save.IntDicts || typeof save.IntDicts !== 'object') save.IntDicts = {};
-        save.IntDicts.OtherSettings_AutoBattleOpen = flag;
-        save.IntDicts.OtherSettings_IsSaveBattleSpeed = flag;
-        var uid = save.IntDicts.App_LastUserID;
-        if (uid) {
-          save.IntDicts['User_' + uid + '_SpeedUpOpen'] = flag;
+    changeAutoBattle: function (enabled, extraUids) {
+      return applyAutoBattleConfig(enabled, extraUids);
+    },
+
+    fetchGameUids: function (timeoutMs) {
+      return fetchGameUids(timeoutMs);
+    },
+
+    changeAutoBattleAsync: function (enabled, timeoutMs) {
+      return fetchGameUids(timeoutMs).then(function (uids) {
+        var result = applyAutoBattleConfig(enabled, uids);
+        result.fetchedCount = uids.length;
+        return JSON.stringify(result);
+      });
+    },
+
+    keepPlaying: function () {
+      var clientStore = getStore('client') || getStore('gameClient') || getStore('game');
+      if (clientStore && typeof clientStore === 'object') {
+        if (clientStore.isConnect === false) {
+          return { ok: true, sent: false, via: 'not_connected' };
         }
-        cloud.value.RPGCloudSave = JSON.stringify(save);
-        var nextRaw = JSON.stringify(cloud);
-        var changed = (nextRaw !== prevRaw);
-        if (changed) {
-          window.localStorage.setItem('cg_hkrpg_cn_cloudData', nextRaw);
+        if (typeof clientStore.onAnyAction === 'function') {
+          if (!clientStore.isConnect) {
+            return { ok: true, sent: false, via: 'not_connected' };
+          }
+          try {
+            clientStore.onAnyAction(true, false, true);
+            return { ok: true, sent: true, via: 'pinia.onAnyAction' };
+          } catch (e) {
+            var fallbackOnErr = findSdkInstance();
+            if (fallbackOnErr.sdk && typeof fallbackOnErr.sdk.keepPlaying === 'function') {
+              try {
+                fallbackOnErr.sdk.keepPlaying();
+                return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+              } catch (e2) {
+                return { ok: false, sent: false, error: String(e2) };
+              }
+            }
+            return { ok: false, sent: false, error: String(e) };
+          }
         }
-        return { ok: true, hasUid: !!uid, changed: changed };
-      } catch (e) {
-        return { ok: false, error: String(e), changed: false };
       }
+      var sdkHit = findSdkInstance();
+      if (sdkHit.sdk && typeof sdkHit.sdk.keepPlaying === 'function') {
+        try {
+          sdkHit.sdk.keepPlaying();
+          return { ok: true, sent: true, via: 'sdk.keepPlaying' };
+        } catch (e) {
+          return { ok: false, sent: false, error: String(e) };
+        }
+      }
+      return { ok: true, sent: false, via: 'unavailable' };
     },
 
     stopGame: function () {

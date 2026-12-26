@@ -12,6 +12,13 @@ from .input_base import (
 from .windows_input import (WINDOW_EMPTY, WINDOW_EXITED, WINDOW_HIDDEN, WINDOW_MINIMIZED, WINDOW_MISSING,
                             CursorUnavailable, WindowGoneError)
 from utils.pause import pause_ctl
+from utils.memory_diagnostics import game_exit_message
+
+
+class BackgroundInputDeadlineExceeded(InputInterrupted):
+    """后台输入等待超过调用方设置的输入时限。"""
+
+    operation_succeeded = False
 
 
 class _PauseRequested(Exception):
@@ -197,7 +204,7 @@ class BackgroundInput(InputBase):
         deadline = time.monotonic() + timeout
         while problem is not None:
             if problem == WINDOW_EXITED:
-                raise GameWindowLost('游戏进程已退出，游戏窗口已关闭')
+                raise GameWindowLost(game_exit_message())
             if time.monotonic() >= deadline:
                 self._window_wait_expired = timeout > 0
                 error = self._window_timeout(problem, timeout)
@@ -227,7 +234,7 @@ class BackgroundInput(InputBase):
     def _check(self):
         self._pause.check_stop()
         if input_deadline_reached(time.monotonic()):
-            raise InputInterrupted('后台输入等待已达到任务总时限')
+            raise BackgroundInputDeadlineExceeded('后台输入等待已达到任务总时限')
         if self._closed:
             raise InputInterrupted('后台输入已取消')
         if self._pause.is_paused():
@@ -400,7 +407,7 @@ class BackgroundInput(InputBase):
     def _check_mouse_context(self, context):
         self._pause.check_stop()
         if input_deadline_reached(time.monotonic()):
-            raise InputInterrupted('后台输入等待已达到任务总时限')
+            raise BackgroundInputDeadlineExceeded('后台输入等待已达到任务总时限')
         if self._closed:
             raise InputInterrupted('后台输入已取消')
         if self._pause.is_paused():
@@ -578,6 +585,10 @@ class BackgroundInput(InputBase):
                     if self._mouse_notice:
                         self.banner.hide(immediate=True)
                         self._mouse_notice = False
+        except BackgroundInputDeadlineExceeded as error:
+            # 只有操作本身已返回成功才算完成，异常清理时补发的释放不算。
+            error.operation_succeeded = done and outcome is True
+            raise
         except _RECOVERABLE as error:
             return self._interrupted(error, done, outcome)
         except CursorUnavailable as error:
@@ -649,7 +660,7 @@ class BackgroundInput(InputBase):
         self._pause.check_stop()
         now = time.monotonic()
         if input_deadline_reached(now):
-            raise InputInterrupted('后台输入等待已达到任务总时限')
+            raise BackgroundInputDeadlineExceeded('后台输入等待已达到任务总时限')
         return now
 
     def _down(self):

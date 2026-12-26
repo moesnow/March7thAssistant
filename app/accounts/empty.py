@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, FluentIcon, PrimaryPushButton, SimpleCardWidget, TitleLabel, qconfig
 
-from app.common.mascot import Mascot, load_mascot
+from app.common.mascot import Mascot, MascotLabel
 from app.pages import style
 from app.pages.common import is_evernight, secondary, style_primary
 from module.localization import tr
@@ -40,7 +40,7 @@ class EmptyAccounts(QWidget):
         self.card = SimpleCardWidget(self)
         self.card.setBorderRadius(8)
         self.card.setMaximumWidth(860)
-        self.mascot = QLabel(self.card)
+        self.mascot = MascotLabel(Mascot.OK, MASCOT_HEIGHT, self.card)
         self.titleLabel = TitleLabel(self.card)
         self.titleLabel.setWordWrap(True)
         self.textLabel = secondary(BodyLabel(self.card))
@@ -102,7 +102,7 @@ class EmptyAccounts(QWidget):
 
     def restyle(self, *_):
         evernight = is_evernight()
-        self.mascot.setPixmap(load_mascot(Mascot.OK, MASCOT_HEIGHT, self.devicePixelRatioF(), evernight=evernight))
+        self.mascot.refresh()
         for step in self.steps:
             step.restyle()
         style_primary(self.addButton, evernight)

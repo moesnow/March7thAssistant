@@ -193,7 +193,7 @@ internal fun FeedbackScreen(
             BodyText(tr(R.string.feedback_intro), Modifier.padding(horizontal = 4.dp))
             when {
                 state.runActive -> Notice(tr(R.string.feedback_busy), tone = NoticeEvent.IN_PROGRESS.level.tone, icon = M7Icons.Hourglass)
-                state.busy -> Notice(tr(R.string.service_recovering_detail))
+                state.busy -> Notice(state.service.noticeLevel, tr(R.string.service_recovering_detail))
                 files == FeedbackFiles.PREPARING -> Notice(tr(R.string.feedback_preparing))
                 files == FeedbackFiles.UNAVAILABLE -> Notice(NoticeEvent.FAILED.level, tr(R.string.feedback_unavailable))
                 !ready -> Notice(tr(R.string.feedback_empty))
@@ -348,7 +348,7 @@ private fun RunCard(record: RunRecord, busy: Boolean, sentCode: String?, onCopy:
             }
             if (result == null) StatusPill(tr(R.string.pill_running), Tone.ACTIVE) else StatusPill(result)
         }
-        if (result == RunNotice.PARTIAL || result == RunNotice.FAILED) {
+        if (result == RunNotice.PARTIAL || result == RunNotice.HANDOFF || result == RunNotice.FAILED) {
             val detail = if (result == RunNotice.PARTIAL) {
                 tr(R.string.home_partial, record.failedStepCount)
             } else {

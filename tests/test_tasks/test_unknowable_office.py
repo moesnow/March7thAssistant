@@ -89,7 +89,8 @@ def office_reentry_world(runtime, monkeypatch, *, fault=None, key='f', task_clas
         elif fault == 'deadline':
             clock.now = task.deadline
 
-    task._prompt = Mock(side_effect=lambda frame: fault != 'no_key' and frame.has('黑塔的办公室'))
+    # 导航会逐帧检查交互提示。这里无需记录调用，避免 Mock 持有所有帧的像素缓存。
+    task._prompt = lambda frame: fault != 'no_key' and frame.has('黑塔的办公室')
     auto.take_screenshot.side_effect = capture
     auto.press_key.side_effect = press
     auto.click_element_with_pos.side_effect = click

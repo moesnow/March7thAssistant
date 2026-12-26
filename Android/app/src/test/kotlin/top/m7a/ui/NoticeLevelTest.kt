@@ -3,6 +3,8 @@ package top.m7a.ui
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
+import top.m7a.R
+import top.m7a.SystemNotice
 
 class NoticeLevelTest {
     @Test fun sharedCasesCoverEveryEvent() {
@@ -17,6 +19,21 @@ class NoticeLevelTest {
         }
         assertEquals(NoticeEvent.entries.toSet(), tested)
         assertEquals(NoticeLevel.entries.toSet(), tested.map { it.level }.toSet())
+    }
+
+    @Test fun systemPromptsDistinguishPermissionFromLaunchAndPreparationFailures() {
+        val expected = mapOf(
+            SystemNotice.INSTALL_PERMISSION to (NoticeLevel.WARNING to R.string.update_install_permission),
+            SystemNotice.INSTALLER_FAILED to (NoticeLevel.ERROR to R.string.update_install_failed),
+            SystemNotice.SHIZUKU_FAILED to (NoticeLevel.ERROR to R.string.shizuku_install_failed),
+            SystemNotice.OPEN_FAILED to (NoticeLevel.ERROR to R.string.no_app_to_open),
+        )
+        assertEquals(SystemNotice.entries.toSet(), expected.keys)
+        for ((notice, outcome) in expected) {
+            assertEquals(outcome, notice.level to notice.text)
+            val label = if (outcome.first == NoticeLevel.WARNING) R.string.logs_filter_warning else R.string.logs_filter_error
+            assertEquals(label, notice.label)
+        }
     }
 
     @Test fun eachLevelProvidesTheDefaultToneAndIcon() {

@@ -163,7 +163,7 @@ class TaskStepsTest {
         for (task in listOf(
             TaskId.CURRENCY_WARS, TaskId.CURRENCY_WARS_LOOP,
             TaskId.DIVERGENT, TaskId.DIVERGENT_LOOP,
-            TaskId.FORGOTTEN_HALL, TaskId.PURE_FICTION, TaskId.APOCALYPTIC, TaskId.UNKNOWABLE,
+            TaskId.FORGOTTEN_HALL, TaskId.PURE_FICTION, TaskId.APOCALYPTIC, TaskId.UNKNOWABLE, TaskId.DREAMLAND,
         )) {
             assertFalse(task.name, plannedSteps(task, webMain, monday).idle)
             assertTrue(task.name, plannedSteps(task, webMain.copy(runMode = RunMode.ADB), monday).idle)
@@ -262,6 +262,10 @@ class TaskStepsTest {
             ),
             running.finished("stopped").map { it.status },
         )
+        // 停在要用户自己处理的地方和主动停止一样，不算这一步失败。
+        for (handOff in HandOff.entries) {
+            assertEquals(handOff.name, running.finished("stopped"), running.finished(handOff.code))
+        }
         val failed = running.finished("device_asleep")
         assertEquals(StepResult(StepId.REWARDS, "日常领奖", StepStatus.FAILED), failed.of(StepId.REWARDS))
         assertEquals(StepStatus.PENDING, failed.of(StepId.DAILY).status)

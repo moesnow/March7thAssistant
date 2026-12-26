@@ -135,12 +135,13 @@ class SpecialInterface(QWidget):
         self.stack = None
         self.empty = None
         self.pages = {}
+        self._pending_state = {}
         self._build()
         self.model.changed.connect(self.refresh)
         qconfig.themeChanged.connect(self._restyle)
         qconfig.themeColorChanged.connect(self._restyle)
 
-    def _build(self):
+    def _build(self, *, initial=None):
         stack = QStackedWidget(self)
         try:
             # 只构造当前显示的那一页，其余在第一次点开时再建。
@@ -162,7 +163,7 @@ class SpecialInterface(QWidget):
         panel.currentChanged.connect(self.showTask)
         self.body.addWidget(self.listPanel)
         self.body.addWidget(self.stack, 1)
-        first = panel.firstActive()
+        first = initial if (initial in pages and initial in panel.rows) else panel.firstActive()
         if first:
             self.showTask(first)
         else:
@@ -172,17 +173,59 @@ class SpecialInterface(QWidget):
         target = stack if stack is not None else self.stack
         page = SpecialPage(self, task, target)
         target.addWidget(page)
+        self._apply_page_state(task.id, page)
         return page
 
+    @staticmethod
+    def _pack_pending_state(state):
+        pending = {}
+        scrolls = state.get("scroll", {})
+        sections = state.get("sections", {})
+        cards = state.get("cards", {})
+        for task_id in set(scrolls) | set(sections) | set(cards):
+            entry = {}
+            if task_id in scrolls:
+                entry["scroll"] = scrolls[task_id]
+            if task_id in sections:
+                entry["sections"] = dict(sections[task_id])
+            if task_id in cards:
+                entry["cards"] = dict(cards[task_id])
+            if entry:
+                pending[task_id] = entry
+        return pending
+
+    def _apply_page_state(self, task_id, page):
+        saved = self._pending_state.pop(task_id, None)
+        if not saved:
+            return
+        for key, expanded in saved.get("sections", {}).items():
+            if key in page.views and page.views[key].header is not None:
+                page.views[key].setExpanded(expanded)
+        if "cards" in saved:
+            try:
+                page.host.restore_card_state(saved["cards"])
+            except Exception:
+                pass
+        scroll = saved.get("scroll", 0)
+        if scroll:
+            def apply_scroll():
+                try:
+                    page.view.layout().activate()
+                    page.verticalScrollBar().setValue(scroll)
+                except RuntimeError:
+                    pass
+            QTimer.singleShot(0, page, apply_scroll)
+
     def rebuild(self, *, account_changed=False):
-        """切换语言或账号后重建列表和各页，保留所选任务、滚动位置和展开状态。"""
+        """切换语言或账号后重建列表和当前页，其余子页延迟恢复并交由空闲预热。"""
         state = self.captureViewState()
         if account_changed:
             state.pop("cards", None)
+        self._pending_state = {}
         self.titleLabel.setText(tr("专项任务"))
         self.subtitleLabel.setText(tr(SUBTITLE))
         self.editing.refresh()
-        self._build()
+        self._build(initial=state.get("task"))
         self.restoreViewState(state)
 
     def retranslateUi(self):
@@ -269,6 +312,13 @@ class SpecialInterface(QWidget):
 
     def captureViewState(self):
         state = {"task": self.currentTask(), "scroll": {}, "sections": {}, "cards": {}}
+        for task_id, saved in self._pending_state.items():
+            if "scroll" in saved:
+                state["scroll"][task_id] = saved["scroll"]
+            if "sections" in saved:
+                state["sections"][task_id] = dict(saved["sections"])
+            if "cards" in saved:
+                state["cards"][task_id] = dict(saved["cards"])
         for task_id, page in self.pages.built().items():
             state["scroll"][task_id] = page.verticalScrollBar().value()
             state["sections"][task_id] = {key: view.isExpanded() for key, view in page.views.items()}
@@ -279,20 +329,10 @@ class SpecialInterface(QWidget):
         return state
 
     def restoreViewState(self, state):
-        # 状态里出现过的页面要全部建出来，否则切语言后已看过的页面会丢展开状态和滚动位置。
-        for task_id in state.get("scroll", {}):
-            self.ensurePage(task_id)
+        # 只立即恢复当前页，其余子页暂存状态，待点开或空闲预热构造时按需恢复。
+        self._pending_state = self._pack_pending_state(state)
+        target = state.get("task")
+        if target in self.pages:
+            self.showTask(target)
         for task_id, page in self.pages.built().items():
-            for key, expanded in state.get("sections", {}).get(task_id, {}).items():
-                if key in page.views and page.views[key].header is not None:
-                    page.views[key].setExpanded(expanded)
-            if task_id in state.get("cards", {}):
-                try:
-                    page.host.restore_card_state(state["cards"][task_id])
-                except Exception:
-                    pass
-        if state.get("task") in self.pages:
-            self.showTask(state["task"])
-        scroll = state.get("scroll", {})
-        QTimer.singleShot(0, self.stack, lambda: [page.verticalScrollBar().setValue(scroll.get(key, 0))
-                                                  for key, page in self.pages.built().items()])
+            self._apply_page_state(task_id, page)

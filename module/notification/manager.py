@@ -4,6 +4,7 @@ from module.logger import log
 from module.notification.notification import Notification, NotificationLevel
 # 导入所有通知器类型
 from module.notification.serverchan3 import ServerChanNotifier
+from module.notification.serverchanmax import ServerChanMaxNotifier
 from module.notification.serverchanturbo import ServerChanTurboNotifier
 if sys.platform == 'win32':
     from module.notification.windows import WindowsNotifier
@@ -50,6 +51,7 @@ class NotifierFactory:
         "custom": CustomNotifier,
         "lark": LarkNotifier,
         "serverchan3": ServerChanNotifier,
+        "serverchanmax": ServerChanMaxNotifier,
         "serverchanturbo": ServerChanTurboNotifier,
         "kook": KOOKNotifier,
         "webhook": WebhookNotifier,

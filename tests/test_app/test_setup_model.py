@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QDialog, QWidget
 from app.common.signal_bus import signalBus
 from app.content import setup_model as setup
 from module.config import cfg
+from module.setup.validation import SetupWarning
 from tests.test_app.test_language_switch import window
 
 
@@ -67,7 +68,8 @@ def test_tasks_settings_run_page_and_overview_update(editable, qtbot, tmp_path, 
     assert model.set_cloud("chrome", True).ok and host.browserTypeCard.comboBox.currentData() == "chrome"
     assert host.browserHeadlessCard.switchButton.isChecked()
     monkeypatch.setattr(window.runController, "isTaskRunning", lambda: True)
-    assert not model.set_backend("cloud").ok
+    blocked = model.set_backend("cloud")
+    assert not blocked.ok and isinstance(blocked, SetupWarning)
 
 
 def test_first_preset_account_plan_and_notify(editable, qtbot, tmp_path, monkeypatch):
@@ -107,6 +109,19 @@ def test_first_preset_account_plan_and_notify(editable, qtbot, tmp_path, monkeyp
         cfg.bind_account(None)
 
 
+def test_setup_selection_and_saved_backend_warnings(editable, monkeypatch):
+    model = editable.setupModel
+    model.begin(False)
+    assert isinstance(model.set_game("", False), SetupWarning)
+    assert isinstance(model.set_cloud("not-a-browser", False), SetupWarning)
+    assert isinstance(model.save_tasks(model.initial_tasks(), ("invalid", "")), SetupWarning)
+    target = "cloud" if model.backend() != "cloud" else "adb"
+    monkeypatch.setattr(editable, "refreshBackendTasks", Mock(side_effect=RuntimeError("refresh failed")))
+    result = model.set_backend(target)
+    assert isinstance(result, SetupWarning) and not result.ok and "refresh failed" in result.text
+    assert model.backend() == target
+
+
 def test_unchanged_steps_and_failed_writes(editable, qtbot, tmp_path, monkeypatch):
     import copy
     from pathlib import Path
@@ -142,7 +157,8 @@ def test_unchanged_steps_and_failed_writes(editable, qtbot, tmp_path, monkeypatc
     assert editable.settingInterface is settings_page and editable._reload_after_setup
     assert model.set_cloud(cloud.browser, cloud.headless).ok
     assert cfg.browser_headless_enable != cloud.headless and not write.called
-    assert not model.set_game(path, True).ok
+    failed = model.set_game(path, True)
+    assert not failed.ok and not isinstance(failed, SetupWarning)
     assert cfg.game_launch_method == "direct"
     monkeypatch.setattr(cfg, "set_value", write)
     assert not model.dismiss().ok and model.pending(cfg)

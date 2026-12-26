@@ -131,13 +131,16 @@ internal class AppActions(
     val startTask: (TaskId) -> Unit,
     /** 首页大按钮固定跑的任务，存在界面自己的偏好里。 */
     val setHomeTask: (TaskId) -> Unit,
+    /** 专项任务页的「标为已领完」（true）和「恢复」（false）。 */
+    val setSpecialDone: (TaskId, Boolean) -> Unit,
     val setWebStreamDimmed: (Boolean) -> Unit,
     /** 运行画面、登录页把承载 WebView 的容器交给宿主，不再显示时收回。 */
     val attachWebView: (ViewGroup) -> Unit,
     val detachWebView: (ViewGroup) -> Unit,
 ) {
     val configSave = SettingsSaveNotice(R.string.settings_save_failed)
-    val updateConfig: (TaskConfig) -> Unit = { configSave.report(tryUpdateConfig(it)) }
+    val applyConfig: (TaskConfig) -> Boolean = { tryUpdateConfig(it).also(configSave::report) }
+    val updateConfig: (TaskConfig) -> Unit = { applyConfig(it) }
 }
 
 /** 不来自任务契约的界面状态。 */
@@ -215,6 +218,8 @@ internal class Demo(
     val pageArg: String? = null,
     /** 首页任务，--es home MAIN。 */
     val homeTask: TaskId? = null,
+    /** 预览非官方签名安装包启动警告弹窗。 */
+    val unofficialSignaturePrompt: Boolean = false,
 )
 
 internal class Navigator(
@@ -246,6 +251,8 @@ internal fun App(
     report: ReportState = ReportState.Idle,
     reportHistory: List<ReportEntry> = emptyList(),
     demoMode: Boolean = false,
+    unofficialSignaturePrompt: Boolean = false,
+    onDismissUnofficialSignaturePrompt: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var routes by rememberSaveable(stateSaver = RoutesSaver) {
@@ -382,7 +389,7 @@ internal fun App(
                                     gamePreview = gamePreview.takeIf { page == null && tab == Tab.HOME },
                                     device = device,
                                 )
-                                Tab.TASKS -> TasksScreen(state, catalog, device, navigator)
+                                Tab.TASKS -> TasksScreen(state, catalog, device, actions, navigator)
                                 Tab.LOGS -> LogsScreen(state, logs, lastRun, device, navigator)
                                 Tab.SETTINGS -> SettingsScreen(
                                     state, device, appearance, actions, navigator, telemetryEnabled, focusTheme,
@@ -405,7 +412,13 @@ internal fun App(
             },
         )
     }
-    if (device.honor && state.honorSmartResolutionPrompt) {
+    if (unofficialSignaturePrompt) {
+        UnofficialSignatureDialog(
+            onOpenGitHub = { actions.openUpdateUrl(UpdateSource.GITHUB.pageUrl) },
+            onOpenMirror = { actions.openUpdateUrl(UpdateSource.MIRROR.pageUrl) },
+            onDismiss = onDismissUnofficialSignaturePrompt,
+        )
+    } else if (device.honor && state.honorSmartResolutionPrompt) {
         HonorSmartResolutionDialog(
             onOpenDisplaySettings = actions.openDisplaySettings,
             onDismissTemporarily = { actions.dismissHonorSmartResolutionPrompt(false) },
@@ -699,6 +712,53 @@ private fun OplusPermissionMonitoringDialog(
         dismissButton = {
             TextButton(onClick = onDismissTemporarily) {
                 Text(tr(R.string.oplus_permission_monitoring_later_button))
+            }
+        },
+    )
+}
+
+/**
+ * 正式构建中检测到安装包签名与官方发布证书不一致时的启动警告弹窗。
+ * 每次打开软件都会提示，不阻断继续使用，引导卸载后从官方渠道重新下载完整包。
+ */
+@Composable
+private fun UnofficialSignatureDialog(
+    onOpenGitHub: () -> Unit,
+    onOpenMirror: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        icon = { Icon(M7Icons.Warning, null, tint = LocalBrand.current.warning) },
+        title = { Text(tr(R.string.unofficial_signature_dialog_title)) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(tr(R.string.unofficial_signature_dialog_body), style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(
+                    onOpenGitHub,
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                ) {
+                    Text(tr(R.string.update_open_github))
+                    Spacer(Modifier.width(6.dp))
+                    Icon(M7Icons.OpenInNew, null, Modifier.size(16.dp))
+                }
+                OutlinedButton(
+                    onOpenMirror,
+                    Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                ) {
+                    Text(tr(R.string.update_open_mirror))
+                    Spacer(Modifier.width(6.dp))
+                    Icon(M7Icons.OpenInNew, null, Modifier.size(16.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(tr(R.string.unofficial_signature_dialog_continue))
             }
         },
     )

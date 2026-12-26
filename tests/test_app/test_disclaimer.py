@@ -100,6 +100,32 @@ def test_unused_config_saves_pending_with_confirmation_once(marker_root, ui, fai
     assert ui.info_bar.error.called == fails
 
 
+def test_early_confirmation_warns_without_skipping_wait(qtbot, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+    from qfluentwidgets import InfoBar, InfoBarIcon
+    from app.card import messagebox_custom
+    from app.common.icon import NoticeIcon
+
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    parent.resize(1000, 700)
+    parent.show()
+    box = messagebox_custom.MessageBoxDisclaimer("test", "test", parent)
+    qtbot.addWidget(box)
+    box.show()
+    now = box._opened_at
+    monkeypatch.setattr(messagebox_custom, "time", MagicMock(monotonic=MagicMock(return_value=now + 1)))
+    box.reject()
+    bar, = box.findChildren(InfoBar)
+    assert box.isVisible() and not box._confirm_waited_long_enough()
+    assert bar.icon == InfoBarIcon.WARNING and isinstance(bar.iconWidget, NoticeIcon)
+    assert bar.duration == 5000
+    messagebox_custom.time.monotonic.return_value = now + 11
+    assert box._confirm_waited_long_enough()
+    box.reject()
+    assert bar.isHidden()
+
+
 def test_disclaimer_runs_before_background_threads():
     """disclaimer 可能 sys.exit，QThread 运行时退出会触发 Qt Fatal 中止进程（0xC0000409）。"""
     source = Path(__file__).parents[2] / "app" / "main_window.py"

@@ -8,6 +8,7 @@ from module.overview.run_data import Outcome
 from module.overview.schedule import (
     find_scheduled_task, format_task_weekdays, schedule_conflict, schedule_time, task_trigger_mode, task_weekdays,
 )
+from module.setup.validation import InvalidSelection, SetupWarning
 
 
 @dataclass(frozen=True)
@@ -131,7 +132,7 @@ class RunPlanner:
         target = None  # None 表示保留系统开关。
         if show_refresh and plan.refresh_hour != before.refresh_hour:
             if type(plan.refresh_hour) is not int or not 0 <= plan.refresh_hour < 24:
-                raise ValueError(tr("游戏刷新时间应在 0 至 23 点之间。"))
+                raise InvalidSelection(tr("游戏刷新时间应在 0 至 23 点之间。"))
             values["refresh_hour"] = plan.refresh_hour
         switched = plan.mode != before.mode
         if plan.mode != "daily" and (switched or plan.after != before.after):
@@ -163,7 +164,7 @@ class RunPlanner:
         if plan.mode == "daily" and (switched or plan.time != before.time or plan.after != before.after):
             clock = schedule_time(plan.time)
             if clock is None or clock.strftime("%H:%M") != plan.time:
-                raise ValueError(tr("请选择有效的运行时间。"))
+                raise InvalidSelection(tr("请选择有效的运行时间。"))
             # 旧计划可能带秒或其它字段，只写用户确实编辑过的部分。
             candidate = dict(row) if row is not None else dict(
                 id=str(uuid.uuid4()), name=tr("完整运行"), trigger_mode="time", weekdays=list(range(1, 8)),
@@ -177,7 +178,7 @@ class RunPlanner:
             conflict = schedule_conflict(rows, schedule_time(candidate.get("time")) or clock,
                                          task_weekdays(candidate), row)
             if conflict:
-                raise ValueError(conflict)
+                raise InvalidSelection(conflict)
         elif switched and before.mode == "daily" and row is not None:
             candidate = {**row, "enabled": False}
         else:
@@ -195,9 +196,9 @@ class RunPlanner:
                 return Outcome(True)
             needs_login = plan.mode == "login" or (plan.mode == "daily" and plan.open_at_login)
             if plan.mode not in ("manual", "daily", "login") or (needs_login and not self.autostart.is_supported()):
-                return Outcome(False, tr("当前系统不支持这种运行方式。"))
+                return SetupWarning(tr("当前系统不支持这种运行方式。"))
             if (plan.after != before.after or plan.mode != before.mode) and plan.after not in dict(self.after_options(plan.mode)):
-                return Outcome(False, tr("请选择可用的完成后操作。"))
+                return SetupWarning(tr("请选择可用的完成后操作。"))
             rows, managed = self._schedule(plan, before)
             values, target = self._settings(plan, before, show_refresh)
             if target is not None and self.autostart.is_supported():
@@ -227,6 +228,8 @@ class RunPlanner:
             if rollback_errors:
                 return Outcome(False, tr("{error}；恢复原开机启动设置失败：{reason}").format(
                     error=error, reason="、".join(rollback_errors)))
+            if isinstance(error, InvalidSelection):
+                return SetupWarning(str(error))
             return Outcome(False, str(error))
         if rows is not None or values or target is not None:
             self.invalidate_autostart()

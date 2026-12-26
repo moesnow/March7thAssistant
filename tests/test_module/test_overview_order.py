@@ -5,10 +5,10 @@ from module.overview import order as od, plan
 from tests.test_module.test_overview_shortcuts import Config
 
 
-def test_daily_stays_after_preparation_and_suspended_step_keeps_its_place():
+def test_daily_stays_after_preparation_and_lc3_is_reorderable():
     cfg = Config()
     editor = od.OrderEditor(cfg)
-    assert "lc3" not in editor.items and editor.is_default()
+    assert "lc3" in editor.items and editor.is_default()
     assert not editor.can_move(editor.items.index("prepare"), -1)
     assert not editor.can_move(editor.items.index("daily"), 1)
     while editor.can_move(editor.items.index("daily"), -1):

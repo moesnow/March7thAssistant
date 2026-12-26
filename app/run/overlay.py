@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLabel
 from qfluentwidgets import qconfig
 
 from app.common.accent import accent_html
+from app.common.fonts import mono_font_families
 from module.config import cfg
 from module.localization import tr
 
@@ -155,14 +156,15 @@ class GameLogOverlay(QWidget):
         self.logLabel.setTextFormat(Qt.TextFormat.PlainText)
         self.logLabel.setWordWrap(False)
         if sys.platform == 'win32':
-            self.logLabel.setFont(QFont('NSimSun', 10))
+            default = ("NSimSun",)
         elif sys.platform == 'darwin':
-            font = QFont()
-            font.setFamilies(['Menlo', 'PingFang SC'])
-            font.setPointSize(10)
-            self.logLabel.setFont(font)
+            default = ("Menlo", "PingFang SC")
         else:
-            self.logLabel.setFont(QFont('DejaVu Sans Mono', 10))
+            default = ("DejaVu Sans Mono",)
+        font = QFont()
+        font.setFamilies(list(mono_font_families(default)))
+        font.setPointSize(10)
+        self.logLabel.setFont(font)
 
         panelLayout.addLayout(headerLayout)
         panelLayout.addWidget(self.logLabel, 1)

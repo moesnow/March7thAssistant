@@ -6,7 +6,8 @@ from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QFileDialog, QTo
 from qfluentwidgets import TimePicker, BodyLabel, PushButton, MessageBox
 from qfluentwidgets import LineEdit, ComboBox, CheckBox
 from app.components.ascii_spin_box import AsciiSpinBox
-from qfluentwidgets import InfoBar, InfoBarPosition
+from app.common.notice import NoticeLevel
+from app.components.mascot_dialog import add_notice_icon
 from qfluentwidgets import FluentIcon as FIF
 from utils.tasks import TASK_NAMES, supported_tasks, task_is_supported, UNSUPPORTED_TASK
 from app.tools.adb_service import display_connection
@@ -379,14 +380,17 @@ class AddEditScheduleDialog(MessageBox):
         # 当程序类型改变时切换参数输入模式
         # 已在构造中连接：self.program_type_combo.currentTextChanged -> _on_program_type_changed
 
+    def _show_input_warning(self, content):
+        box = MessageBox(tr('警告'), content, self)
+        box.cancelButton.hide()
+        box.yesButton.setText(tr('确认'))
+        add_notice_icon(box, NoticeLevel.WARNING)
+        box.exec()
+
     def accept(self):
         """在确认前执行字段校验：名称非空，时间不重复，外部程序路径非空。"""
-        name = self.name_edit.text().strip()
-        if not name:
-            m = MessageBox(tr('错误'), tr('任务名称不能为空'), self)
-            m.cancelButton.hide()
-            m.yesButton.setText(tr('确认'))
-            m.exec()
+        if not self.name_edit.text().strip():
+            self._show_input_warning(tr('任务名称不能为空'))
             return
 
         # 时间重复校验（跳过与当前编辑任务相同的 id）
@@ -394,28 +398,17 @@ class AddEditScheduleDialog(MessageBox):
             content = schedule_conflict(self.existing_tasks, self.time_picker.time.toPython(),
                                         self._selected_weekdays(), self._editing_task)
             if content:
-                message = MessageBox(tr('错误'), content, self)
-                message.cancelButton.hide()
-                message.yesButton.setText(tr('确认'))
-                message.exec()
+                self._show_input_warning(content)
                 return
 
-        # 程序路径不能为空（非本体类型都要求路径）
-        if self._current_program_type() != 'self':
-            prog = self.program_path_edit.text().strip()
-            if self._current_program_type() == 'workflow':
-                if self.workflow_combo.currentText().strip() not in self.workflow_names:
-                    m = MessageBox(tr('错误'), tr('请选择要运行的流程编排'), self)
-                    m.cancelButton.hide()
-                    m.yesButton.setText(tr('确认'))
-                    m.exec()
-                    return
-            elif not prog:
-                m = MessageBox(tr('错误'), tr('程序路径不能为空'), self)
-                m.cancelButton.hide()
-                m.yesButton.setText(tr('确认'))
-                m.exec()
+        program_type = self._current_program_type()
+        if program_type == 'workflow':
+            if self.workflow_combo.currentText().strip() not in self.workflow_names:
+                self._show_input_warning(tr('请选择要运行的流程编排'))
                 return
+        elif program_type != 'self' and not self.program_path_edit.text().strip():
+            self._show_input_warning(tr('程序路径不能为空'))
+            return
 
         # 其他字段（启动参数、消息）可为空，校验通过
         try:

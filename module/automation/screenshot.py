@@ -5,6 +5,7 @@ from .background_input import GameWindowLost
 from .windows_input import WindowsInputApi
 from module.config import cfg
 from module.config.platform import get_control_backend, get_ui_profile, is_touch_device
+from utils.memory_diagnostics import game_exit_message
 
 
 class Screenshot:
@@ -219,5 +220,5 @@ class Screenshot:
                 except Exception:
                     return False
                 if running is False:
-                    raise GameWindowLost("游戏进程已退出，游戏窗口已关闭")
+                    raise GameWindowLost(game_exit_message())
         return False

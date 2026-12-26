@@ -117,11 +117,11 @@ RELIC_EMPTY_SLOT = "./assets/images/share/character_panel/relic_empty_slot.png"
 RELIC_EMPTY_THRESHOLD = 0.7
 RELIC_UNEQUIP = "./assets/images/zh_CN/character_panel/relic_unequip.png"
 RELIC_UNEQUIP_BOX = (1530, 950, 120, 80)
-RELIC_PIECE_BOX = (1470, 205, 400, 385)
-# 副词条右边的强化次数徽标紧贴数值，OCR 会读成 `23.3%3`，识别前涂掉
-RELIC_BADGES = (1854, 335, 16, 155)
-# 主词条在实色色带上，不受星星影响，只有副词条要单独识别
-RELIC_VALUES = {355: (1760, 94), 393: (1760, 94), 431: (1760, 94), 470: (1760, 94)}
+RELIC_PIECE_BOX = (1470, 205, 430, 385)
+# 副词条右边的强化次数徽标紧贴数值，OCR 会读成 `23.3%3`；仅在存在青绿色徽标的行擦除
+RELIC_BADGES = (1854, 335, 32, 155)
+# 主词条在实色色带上，不受星星影响，只有副词条要单独识别；加宽到 1890 以免 +0 遗器右对齐裁切
+RELIC_VALUES = {355: (1760, 130), 393: (1760, 130), 431: (1760, 130), 470: (1760, 130)}
 RELIC_BACK_BOX = (1660, 30, 240, 70)
 RELIC_SET_NAMES = "./assets/config/instance_drops.json"
 RELIC_SET_GROUPS = ("侵蚀隧洞", "饰品提取")
@@ -192,6 +192,29 @@ def _numeric_crop(image):
     return padded, (left - 16, top - 16)
 
 
+def _mask_relic_badges(crop, box):
+    """仅在存在青绿色强化徽标的行擦除徽标列，避免误擦 +0 遗器右移进该区域的数值或百分号。"""
+    pixels = np.asarray(crop.convert("RGB"))
+    bx, _, bw, _ = RELIC_BADGES
+    left = bx - box[0]
+    for y in RELIC_VALUES:
+        row_top = y - VALUE_HEIGHT // 2 - box[1]
+        top = max(0, row_top)
+        bottom = min(pixels.shape[0], row_top + VALUE_HEIGHT)
+        if top >= bottom:
+            continue
+        region = pixels[top:bottom, left:left + bw]
+        if ((region[:, :, 1] > 170) & (region[:, :, 0] < 160)).sum() >= 30:
+            crop.paste((0, 0, 0), (left, top, left + bw, bottom))
+    return crop
+
+
+def _cancel_futures(futures):
+    for future in futures:
+        if hasattr(future, "cancel"):
+            future.cancel()
+
+
 def _recognize(image, origin, *, recognition_only=False):
     try:
         options = {"recognition_only": True} if recognition_only else {}
@@ -258,16 +281,19 @@ class CharacterReader:
         crop = _crop(image, box)
         origin = box[:2]
         if blank is not None:
-            x, y, width, height = blank
-            left, top = x - box[0], y - box[1]
-            crop.paste((0, 0, 0), (left, top, left + width, top + height))
+            if blank == RELIC_BADGES:
+                crop = _mask_relic_badges(crop, box)
+            else:
+                x, y, width, height = blank
+                left, top = x - box[0], y - box[1]
+                crop.paste((0, 0, 0), (left, top, left + width, top + height))
         if white_text:
             crop, offset = _numeric_crop(crop)
             origin = (origin[0] + offset[0], origin[1] + offset[1])
         return self.ocr_pool.submit(_recognize_numeric if white_text else _recognize, crop, origin)
 
-    def _submit_cells(self, image, rows):
-        return {y: self._submit(image, (x, y - VALUE_HEIGHT // 2, width, VALUE_HEIGHT), white_text=True)
+    def _submit_cells(self, image, rows, blank=None):
+        return {y: self._submit(image, (x, y - VALUE_HEIGHT // 2, width, VALUE_HEIGHT), blank=blank, white_text=True)
                 for y, (x, width) in rows.items()}
 
     @staticmethod
@@ -567,13 +593,14 @@ class CharacterReader:
             self._act(lambda: self._click(*STAT_TAB), SKILL_LABELS)
         return skills, []
 
-    def begin_relics(self):
+    def begin_relics(self, skip_slots=()):
         frame = self.open_tab("relics")
         equipped = []
         for slot, (x, y) in RELIC_SLOTS.items():
             if self._score(frame, RELIC_EMPTY_SLOT, (x - 30, y - 30, 60, 60)) < RELIC_EMPTY_THRESHOLD:
                 equipped.append(slot)
-        if not equipped:
+        remaining = [slot for slot in equipped if slot not in skip_slots]
+        if not remaining:
             return []
         # 空槽位也能进入替换页；不点替换页里的任何按钮，遗器就不会变
         frame = self._act(lambda: self._click(*RELIC_SLOTS["头部"]), RIGHT_PANEL, operation="打开遗器详情", still=PANEL_STILL)
@@ -583,17 +610,35 @@ class CharacterReader:
                 if index:
                     frame = self._act(lambda: self._press("e"), RELIC_PIECE_BOX, retries=2,
                                       operation=f"切换遗器部位到{slot}", still=PANEL_STILL)
-                if slot in equipped:
+                if slot in remaining:
                     worn = self._wait_unequip_button(frame)
                     if worn is None:
                         raise PageError(f"未能确认{slot}已装备的遗器")
+                    if index == 0 and hasattr(worn, "crop"):
+                        worn = self._settle(RELIC_PIECE_BOX, timeout=0.5, still=PANEL_STILL) or worn
+                    worn = self._wait_relic_values(worn)
                     pieces.append((slot, self._submit(worn, RELIC_PIECE_BOX, blank=RELIC_BADGES),
-                                   self._submit_cells(worn, RELIC_VALUES)))
-                if slot == equipped[-1]:
+                                   self._submit_cells(worn, RELIC_VALUES, blank=RELIC_BADGES)))
+                if slot == remaining[-1]:
                     break
         finally:
             self._act(lambda: self._press("esc"), RELIC_BACK_BOX, operation="退出遗器详情")
         return pieces
+
+    def _wait_relic_values(self, frame, timeout=0.5):
+        """淡入未完成时白字阈值会把整组副词条过滤成全黑，确认至少有一格可见再提交 OCR。"""
+        if not hasattr(frame, "crop"):
+            return frame
+        deadline = time.monotonic() + timeout
+        current = frame
+        while all(
+            not _white_text(_crop(current, (x, y - VALUE_HEIGHT // 2, width, VALUE_HEIGHT))).any()
+            for y, (x, width) in RELIC_VALUES.items()
+        ):
+            if time.monotonic() >= deadline:
+                return current
+            current = self.grab()
+        return current
 
     def _wait_unequip_button(self, frame):
         """切到空槽时游戏会自动选中一件未装备的遗器，有“卸下”才是身上那件。按钮比面板出现得晚。"""
@@ -610,6 +655,7 @@ class CharacterReader:
         problems = []
         for slot, block, cells in pending:
             if slot in pieces:
+                _cancel_futures((block, *(cells or {}).values()))
                 continue
             try:
                 piece = parser.parse_relic_piece(block.result(), self._cell_texts(cells))

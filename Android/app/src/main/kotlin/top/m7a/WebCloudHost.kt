@@ -189,17 +189,67 @@ internal fun isOfficialDomHrefReady(href: String?, mainFrameLoadFailed: Boolean)
 internal fun isChromeErrorHref(href: String?): Boolean =
     href?.trim()?.startsWith("chrome-error://", ignoreCase = true) == true
 
+/** 仅标准 Google/AOSP/Chrome 发行包的 versionName 首段对应 Chromium 主版本号；厂商定制包常使用独立外壳版本号（如荣耀 1.0.2.300、华为 14.0.0.331）。 */
+private val STANDARD_CHROMIUM_WEBVIEW_PACKAGES = setOf(
+    "com.google.android.webview",
+    "com.google.android.webview.beta",
+    "com.google.android.webview.dev",
+    "com.google.android.webview.canary",
+    "com.google.android.webview.debug",
+    "com.android.webview",
+    "com.android.chrome",
+    "com.chrome.beta",
+    "com.chrome.dev",
+    "com.chrome.canary",
+)
+
+/** Android Chromium WebView 历史最低主版本号，用于排除被 ROM 改写成系统号（如 14.0、1.0）的误判。 */
+internal const val MIN_PLAUSIBLE_CHROMIUM_MAJOR = 37
+
+private val CHROME_UA_MAJOR_PATTERN = Regex("""(?:^|[\s(])Chrome/(\d+)(?:\.\d+)*""", RegexOption.IGNORE_CASE)
+
+internal fun isStandardChromiumWebViewPackage(provider: String?): Boolean {
+    val normalized = provider?.trim()?.lowercase(Locale.ROOT) ?: return false
+    return normalized in STANDARD_CHROMIUM_WEBVIEW_PACKAGES
+}
+
 internal fun parseWebViewMajorVersion(versionName: String?): Int? {
     val head = versionName?.trim()?.substringBefore('.') ?: return null
     return head.toIntOrNull()?.takeIf { it > 0 }
+}
+
+internal fun parseChromeMajorFromUserAgent(userAgent: String?): Int? {
+    if (userAgent.isNullOrBlank()) return null
+    val major = CHROME_UA_MAJOR_PATTERN.find(userAgent)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
+    return major.takeIf { it >= MIN_PLAUSIBLE_CHROMIUM_MAJOR }
+}
+
+/**
+ * 解析系统 WebView 真实的 Chromium 内核主版本号：
+ * 1. 优先取默认 User-Agent 中的 Chrome/<major>（荣耀、华为等厂商定制 WebView 的真实内核版本只能从这里拿到）；
+ * 2. 拿不到 UA 时，仅对标准 Google/AOSP/Chrome 包（或未传包名的兼容路径）且首段 >= 37 时回退取 versionName 首段；
+ * 3. 非标准厂商包的壳版本号（如荣耀 1.0.2.300、华为 14.0.0.331）绝不当作 Chromium 主版本号。
+ */
+internal fun resolveWebViewMajorVersion(
+    provider: String?,
+    versionName: String?,
+    userAgent: String? = null,
+): Int? {
+    parseChromeMajorFromUserAgent(userAgent)?.let { return it }
+    if (!provider.isNullOrBlank() && !isStandardChromiumWebViewPackage(provider)) {
+        return null
+    }
+    return parseWebViewMajorVersion(versionName)?.takeIf { it >= MIN_PLAUSIBLE_CHROMIUM_MAJOR }
 }
 
 internal fun evaluateWebViewCompatibility(
     versionName: String?,
     minVersion: Int,
     webMessageSupported: Boolean,
+    provider: String? = null,
+    userAgent: String? = null,
 ): WebViewCheckStatus {
-    val major = parseWebViewMajorVersion(versionName) ?: return WebViewCheckStatus.INDETERMINATE
+    val major = resolveWebViewMajorVersion(provider, versionName, userAgent) ?: return WebViewCheckStatus.INDETERMINATE
     if (major < minVersion) return WebViewCheckStatus.VERSION_TOO_LOW
     if (!webMessageSupported) return WebViewCheckStatus.UNSUPPORTED
     return WebViewCheckStatus.READY
@@ -421,11 +471,21 @@ internal fun readStreamBytesCompat(input: InputStream, maxBytes: Int = Int.MAX_V
 internal fun sanitizeEvalExpression(expression: String): String =
     expression.trim().trimEnd(';').trim()
 
+internal fun isProbeQueuing(probeJson: String): Boolean {
+    val root = runCatching { Json.decode(probeJson) as? Map<*, *> }.getOrNull() ?: return false
+    if (root["ok"] != true) return false
+    if (root["entryState"] as? String == "in_queue") return true
+    val queue = root["queue"] as? Map<*, *>
+    return queue?.get("queuing") == true
+}
+
 internal fun isProbeDisconnected(probeJson: String): Boolean {
     val root = runCatching { Json.decode(probeJson) as? Map<*, *> }.getOrNull() ?: return false
     if (root["ok"] != true) return false
     val entryState = root["entryState"] as? String
-    if (entryState == "game_running" || entryState == "game_loading") return false
+    if (entryState == "game_running" || entryState == "game_loading" || entryState == "in_queue") return false
+    val queue = root["queue"] as? Map<*, *>
+    if (queue?.get("queuing") == true) return false
     val player = root["player"] as? Map<*, *>
     if (player != null) {
         val connected = player["connected"] as? Boolean
@@ -726,6 +786,8 @@ class WebCloudHost(
 
     private val capabilityCache = WebViewCapabilityCache(SharedPreferencesCapabilityStore.create(appContext))
     @Volatile private var lastCapabilityReportValue: WebViewCapabilityReport? = null
+    @Volatile private var cachedDefaultUaKey: String? = null
+    @Volatile private var cachedDefaultUaValue: String? = null
 
     internal val lastCapabilityReport: WebViewCapabilityReport?
         get() = lastCapabilityReportValue
@@ -733,6 +795,32 @@ class WebCloudHost(
     internal fun clearCapabilityCache() {
         capabilityCache.clear()
         lastCapabilityReportValue = null
+        cachedDefaultUaKey = null
+        cachedDefaultUaValue = null
+    }
+
+    private fun cachedDefaultUserAgentFor(provider: String?, versionName: String?): String? {
+        val key = "${provider.orEmpty()}|${versionName.orEmpty()}"
+        return if (cachedDefaultUaKey == key) cachedDefaultUaValue else null
+    }
+
+    private fun rememberDefaultUserAgent(provider: String?, versionName: String?, userAgent: String?) {
+        val cleaned = userAgent?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        cachedDefaultUaKey = "${provider.orEmpty()}|${versionName.orEmpty()}"
+        cachedDefaultUaValue = cleaned
+    }
+
+    private fun resolveDefaultUserAgentOnWorker(
+        provider: String?,
+        versionName: String?,
+        forceRefresh: Boolean = false,
+    ): String? {
+        if (!forceRefresh) {
+            cachedDefaultUserAgentFor(provider, versionName)?.let { return it }
+        }
+        val ua = runCatching { WebSettings.getDefaultUserAgent(appContext) }.getOrNull()
+        rememberDefaultUserAgent(provider, versionName, ua)
+        return ua
     }
 
     internal fun currentCapabilityKey(): WebViewCapabilityKey? {
@@ -799,10 +887,12 @@ class WebCloudHost(
         )
     }
 
-    internal fun readWebViewPackageInfo(): WebViewPackageInfo {
+    internal fun readWebViewPackageInfo(userAgent: String? = null): WebViewPackageInfo {
         val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(appContext) }.getOrNull()
+        val provider = pkg?.packageName
         val version = pkg?.versionName
-        return WebViewPackageInfo(pkg?.packageName, version, parseWebViewMajorVersion(version))
+        val effectiveUa = userAgent ?: cachedDefaultUserAgentFor(provider, version)
+        return WebViewPackageInfo(provider, version, resolveWebViewMajorVersion(provider, version, effectiveUa))
     }
 
     internal fun checkWebViewVersion(minVersion: Int = DEFAULT_MIN_WEBVIEW_VERSION): WebViewVersionCheckResult {
@@ -810,19 +900,21 @@ class WebCloudHost(
         val msgSupported = runCatching {
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         }.getOrDefault(false)
-        val status = evaluateWebViewCompatibility(pkg.versionName, minVersion, msgSupported)
+        val effectiveUa = cachedDefaultUserAgentFor(pkg.provider, pkg.versionName)
+        val status = evaluateWebViewCompatibility(pkg.versionName, minVersion, msgSupported, pkg.provider, effectiveUa)
         return WebViewVersionCheckResult(status, pkg.provider, pkg.versionName, pkg.majorVersion)
     }
 
     /**
-     * 同步快速预检（不创建检测 WebView，可在主线程安全调用）：
-     * 先实时比对最低版本号与 WEB_MESSAGE_LISTENER，再查 4 维键缓存；未命中缓存返回 UNCHECKED。
+     * 同步快速预检（不创建检测 WebView，也不在主线程触发 getDefaultUserAgent，可在主线程安全调用）：
+     * 先实时比对已知真实内核版本号与 WEB_MESSAGE_LISTENER，再查 4 维键缓存；未命中缓存返回 UNCHECKED。
      */
     internal fun checkWebViewQuick(
         minVersion: Int = DEFAULT_MIN_WEBVIEW_VERSION,
         force: Boolean = false,
+        userAgent: String? = null,
     ): WebViewCapabilityReport {
-        val pkg = readWebViewPackageInfo()
+        val pkg = readWebViewPackageInfo(userAgent)
         val msgSupported = runCatching {
             WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         }.getOrDefault(false)
@@ -843,6 +935,7 @@ class WebCloudHost(
 
     /**
      * 完整 WebView 兼容性检测（必须在工作线程调用）：
+     * 对非标准厂商包或尚未拿到内核主版本的设备，先在工作线程读取默认 UA 解析真实 Chromium 主版本；
      * 版本不达标立刻返回 VERSION_TOO_LOW；命中缓存且 !force 直接返回；否则使用独立临时 WebView + WebViewAssetLoader
      * 加载离线空白检测页（不登录、不联网、不耗云游戏时长），冷启动超时最多有限重试 1 次。
      */
@@ -850,16 +943,31 @@ class WebCloudHost(
         minVersion: Int = DEFAULT_MIN_WEBVIEW_VERSION,
         force: Boolean = false,
     ): WebViewCapabilityReport {
-        val quick = checkWebViewQuick(minVersion, force)
+        val initialQuick = checkWebViewQuick(minVersion, force)
+        if (initialQuick.status != WebViewCheckStatus.UNCHECKED) {
+            recordEvent(
+                "webview_check",
+                "status=${initialQuick.status.name},reason=${initialQuick.reason},cache=${initialQuick.fromCache},ver=${initialQuick.versionName},major=${initialQuick.majorVersion},min=$minVersion",
+            )
+            return initialQuick
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return initialQuick.copy(status = WebViewCheckStatus.INDETERMINATE, reason = "called_on_main_thread")
+        }
+
+        val needsUaResolution = initialQuick.majorVersion == null || !isStandardChromiumWebViewPackage(initialQuick.provider)
+        val defaultUa = if (needsUaResolution) {
+            resolveDefaultUserAgentOnWorker(initialQuick.provider, initialQuick.versionName, forceRefresh = force)
+        } else null
+        val quick = if (defaultUa != null) {
+            checkWebViewQuick(minVersion, force, userAgent = defaultUa)
+        } else initialQuick
         if (quick.status != WebViewCheckStatus.UNCHECKED) {
             recordEvent(
                 "webview_check",
-                "status=${quick.status.name},reason=${quick.reason},cache=${quick.fromCache},ver=${quick.versionName},min=$minVersion",
+                "status=${quick.status.name},reason=${quick.reason},cache=${quick.fromCache},ver=${quick.versionName},major=${quick.majorVersion},min=$minVersion",
             )
             return quick
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            return quick.copy(status = WebViewCheckStatus.INDETERMINATE, reason = "called_on_main_thread")
         }
 
         val docStartSupported = runCatching {
@@ -870,11 +978,24 @@ class WebCloudHost(
         }.getOrDefault(false)
 
         var probeMap: Map<*, *>? = null
+        var resolvedMajor = quick.majorVersion
         var evaluated: Pair<WebViewCheckStatus, String?> = WebViewCheckStatus.INDETERMINATE to "probe_timeout"
         // 冷启动偶发超时仅有限重试 1 次（总上限 2 次），避免误判或无限循环。
         for (attempt in 0 until 2) {
             probeMap = runLocalCapabilityProbe(CAPABILITY_PROBE_TIMEOUT_MS)
-            evaluated = evaluateCapabilityProbeResult(probeMap, webMessageSupported = true)
+            val probedUa = (probeMap["userAgent"] as? String)?.takeIf { it.isNotBlank() }
+            if (probedUa != null) {
+                rememberDefaultUserAgent(quick.provider, quick.versionName, probedUa)
+                if (resolvedMajor == null) {
+                    resolvedMajor = parseChromeMajorFromUserAgent(probedUa)
+                }
+            }
+            evaluated = finalizeCapabilityProbeResult(
+                resolvedMajor = resolvedMajor,
+                minVersion = minVersion,
+                probe = probeMap,
+                webMessageSupported = true,
+            )
             if (evaluated.first != WebViewCheckStatus.INDETERMINATE) break
             if (evaluated.second == "probe_create_failed" || evaluated.second == "probe_render_gone") break
         }
@@ -885,19 +1006,21 @@ class WebCloudHost(
             webMessageSupported = true,
             docStartScriptSupported = docStartSupported,
             arrayBufferSupported = abSupported,
+            chromeMajor = resolvedMajor,
+            chromeMajorProbed = true,
         )
         val key = quick.versionName?.takeIf { it.isNotBlank() }?.let {
             WebViewCapabilityKey(quick.provider.orEmpty(), it, Build.VERSION.SDK_INT, CAPABILITY_CHECK_VERSION)
         }
         if (key != null && (status == WebViewCheckStatus.READY || status == WebViewCheckStatus.UNSUPPORTED)) {
-            capabilityCache.writeCheck(key, status, reason, details)
+            capabilityCache.writeCheck(key, status, reason, details, chromeMajor = resolvedMajor)
         }
         val connect = key?.let { capabilityCache.readConnectOutcome(it) }
         val report = WebViewCapabilityReport(
             status = status,
             provider = quick.provider,
             versionName = quick.versionName,
-            majorVersion = quick.majorVersion,
+            majorVersion = resolvedMajor,
             minVersion = minVersion,
             androidSdk = Build.VERSION.SDK_INT,
             checkVersion = CAPABILITY_CHECK_VERSION,
@@ -910,7 +1033,7 @@ class WebCloudHost(
         lastCapabilityReportValue = report
         recordEvent(
             "webview_check",
-            "status=${status.name},reason=$reason,cache=false,ver=${report.versionName},min=$minVersion,h264=${details["h264Sdp"]},dc=${details["dataChannelLoopback"]}",
+            "status=${status.name},reason=$reason,cache=false,ver=${report.versionName},major=$resolvedMajor,min=$minVersion,h264=${details["h264Sdp"]},dc=${details["dataChannelLoopback"]}",
         )
         return report
     }
@@ -1213,6 +1336,7 @@ class WebCloudHost(
             val current = view.url.orEmpty()
             val needsLoad = modeChanged ||
                 mainFrameLoadFailed ||
+                currentUrl.equals("about:blank", ignoreCase = true) ||
                 current.isBlank() ||
                 current.equals("about:blank", ignoreCase = true) ||
                 !isOfficialCloudHost(current) ||
@@ -2058,17 +2182,79 @@ class WebCloudHost(
             .getOrElse { errorJson("webview_timeout", "releaseAllInputs timed out") }
     }
 
-    /** 11. 调用官方页面 stopGame() 并轮询确认串流断开；永不因任务取消而跳过。 */
+    /** 11. 若在排队先走官方退出排队接口，否则调用 stopGame() 并轮询确认断开；收尾强制重置 WebView 状态，永不因任务取消而跳过。 */
     @JvmOverloads
     fun exitCloudGame(timeoutMs: Int = 8_000): String {
         val effectiveTimeout = timeoutMs.coerceAtLeast(1_000)
         val deadline = SystemClock.elapsedRealtime() + effectiveTimeout
         releaseAllInputs()
 
-        // 未进入游戏（如未登录、大厅、排队前取消或页面尚未加载播放器）时直接确认已断开，避免误触 stopGame 报 cleanup_pending。
-        val preProbe = probePageNoCancel(minOf(effectiveTimeout, 1_500))
+        var preProbe = probePageNoCancel(minOf(effectiveTimeout, 1_500))
+        if (isProbeQueuing(preProbe)) {
+            var leftByAction = false
+            var bridgeFailed = false
+            var transitionedToGame = false
+            while (SystemClock.elapsedRealtime() < deadline) {
+                if (!renderAliveFlag || webView == null) {
+                    resetSessionStateSync()
+                    return Json.encode(linkedMapOf("ok" to true, "disconnected" to true, "leftQueue" to true))
+                }
+                val leaveResp = callLeaveQueueOnMain(minOf(2_000, (deadline - SystemClock.elapsedRealtime()).toInt().coerceAtLeast(400)))
+                val leaveMap = runCatching { Json.decode(leaveResp) as? Map<*, *> }.getOrNull()
+                val leaveOk = leaveMap?.get("ok") == true
+                val leaveCode = (leaveMap?.get("code") as? String) ?: (leaveMap?.get("errorCode") as? String)
+                val action = leaveMap?.get("action") as? String
+                if (action == "confirm_leave_queue" || action == "clicked_and_confirmed") {
+                    leftByAction = true
+                }
+                if (!leaveOk && leaveCode == "webview_bridge_mismatch") {
+                    bridgeFailed = true
+                    break
+                }
+                try {
+                    Thread.sleep(minOf(200L, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L)))
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
+                val probe = probePageNoCancel(minOf(1_500, (deadline - SystemClock.elapsedRealtime()).toInt().coerceAtLeast(300)))
+                preProbe = probe
+                if (!isProbeQueuing(probe)) {
+                    if (isProbeDisconnected(probe)) {
+                        if (leftByAction) {
+                            // 官方 exitQueue() 先切回大厅再异步发 POST /dispatcher/api/leaveDispatchQueue，留出短暂窗口让请求落达服务端。
+                            val settleMs = minOf(700L, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                            if (settleMs > 0L) {
+                                try {
+                                    Thread.sleep(settleMs)
+                                } catch (_: InterruptedException) {
+                                    Thread.currentThread().interrupt()
+                                }
+                            }
+                        }
+                        resetSessionStateSync()
+                        recordEvent("exit_queue_left", "confirmed=$leftByAction,reset=blank")
+                        return Json.encode(linkedMapOf("ok" to true, "disconnected" to true, "leftQueue" to true))
+                    }
+                    // 刚巧在退排瞬间排到并切入游戏加载/串流，继续走下方 stopGame() 断开。
+                    transitionedToGame = true
+                    break
+                }
+            }
+            if (!transitionedToGame) {
+                resetSessionStateSync()
+                recordEvent("exit_queue_timeout_blank", if (bridgeFailed) "bridge_mismatch" else "forced about:blank")
+                return errorJson(
+                    if (bridgeFailed) "webview_bridge_mismatch" else "cleanup_pending",
+                    "Timed out leaving cloud game queue; navigated to about:blank",
+                )
+            }
+        }
+
+        // 未进入游戏（如未登录、大厅、选队弹窗、报错弹窗或播放器未加载）时直接确认已断开并重置页面状态，避免残留弹窗或前端状态。
         if (isProbeDisconnected(preProbe)) {
-            recordEvent("exit_already_disconnected", "pre_probe")
+            resetSessionStateSync()
+            recordEvent("exit_already_disconnected", "pre_probe,reset=blank")
             return Json.encode(linkedMapOf("ok" to true, "disconnected" to true))
         }
 
@@ -2093,12 +2279,13 @@ class WebCloudHost(
 
         val stopMap = runCatching { Json.decode(stopResp) as? Map<*, *> }.getOrNull()
         if (stopMap?.get("disconnected") == true && stopMap["ok"] == true) {
+            resetSessionStateSync()
             return Json.encode(linkedMapOf("ok" to true, "disconnected" to true))
         }
         val stopOk = stopMap?.get("ok") == true
         val stopCode = (stopMap?.get("code") as? String) ?: (stopMap?.get("errorCode") as? String)
         if (!stopOk && stopCode == "webview_bridge_mismatch") {
-            forceNavigateBlankOnMain()
+            resetSessionStateSync()
             recordEvent("exit_fallback_blank", "bridge_mismatch")
             return errorJson("webview_bridge_mismatch", (stopMap?.get("message") as? String) ?: "stopGame unavailable; navigated to about:blank")
         }
@@ -2106,11 +2293,13 @@ class WebCloudHost(
         // 轮询 probe() 至 !connected && !started 且播放器卸载。
         while (SystemClock.elapsedRealtime() < deadline) {
             if (!renderAliveFlag || webView == null) {
+                resetSessionStateSync()
                 return Json.encode(linkedMapOf("ok" to true, "disconnected" to true))
             }
             val probe = probePageNoCancel(minOf(1_500, (deadline - SystemClock.elapsedRealtime()).toInt().coerceAtLeast(300)))
             if (isProbeDisconnected(probe)) {
-                recordEvent("exit_confirmed", "disconnected=true")
+                resetSessionStateSync()
+                recordEvent("exit_confirmed", "disconnected=true,reset=blank")
                 return Json.encode(linkedMapOf("ok" to true, "disconnected" to true))
             }
             try {
@@ -2121,9 +2310,25 @@ class WebCloudHost(
             }
         }
         // 超时兜底：强制导航 about:blank 断开 WebRTC 串流，避免白耗免费时长。
-        forceNavigateBlankOnMain()
+        resetSessionStateSync()
         recordEvent("exit_timeout_blank", "forced about:blank")
         return errorJson("cleanup_pending", "Timed out confirming cloud game disconnect; navigated to about:blank")
+    }
+
+    /**
+     * 任务收尾兜底：强制重置 WebView 页面状态至 about:blank，清理残余弹窗、排队轮询定时器与前端内存态，
+     * 同时持久化并保留登录态 Cookie；登录竖屏模式期间不干扰用户登录。
+     */
+    fun resetSessionState(): String {
+        if (viewportModeValue == MODE_LOGIN_PORTRAIT) {
+            return okJson()
+        }
+        return executeOnMain(3_000, respectCancel = false) { out ->
+            if (viewportModeValue != MODE_LOGIN_PORTRAIT) {
+                resetSessionStateOnMain()
+            }
+            out.complete(okJson())
+        } ?: errorJson("webview_timeout", "resetSessionState timed out")
     }
 
     /** 12. 写入 Android 系统剪贴板，并经页面 bridge.setClipboard 同步到远端云游戏剪贴板（供兑换码步骤使用）。 */
@@ -2319,7 +2524,7 @@ class WebCloudHost(
             return@executeOnMain
         }
         val js = "(()=>{if(!window.m7cloud||typeof window.m7cloud.probe!=='function'){" +
-            "if(!document.querySelector('.game-player')){return {ok:true,connected:false,started:false};}" +
+            "if(!document.querySelector('.game-player')&&!document.querySelector(\"[class*='waiting-in-queue']\")){return {ok:true,connected:false,started:false};}" +
             "return {ok:false};}" +
             "try{return window.m7cloud.probe()}catch(e){return {ok:false}}})()"
         view.evaluateJavascript(js) { raw ->
@@ -2328,12 +2533,61 @@ class WebCloudHost(
         }
     } ?: errorJson("webview_timeout", "probe timed out")
 
-    private fun forceNavigateBlankOnMain() {
-        runOnMain {
-            webView?.takeIf { renderAliveFlag }?.loadUrl("about:blank")
-            currentUrl = "about:blank"
-            bridgeReadyFlag = false
+    private fun callLeaveQueueOnMain(timeoutMs: Int): String = executeOnMain(timeoutMs, respectCancel = false) { out ->
+        val view = webView
+        if (view == null || !renderAliveFlag || !isOfficialCloudHost(view.url)) {
+            out.complete(Json.encode(linkedMapOf("ok" to true, "action" to "not_queuing", "queuing" to false)))
+            return@executeOnMain
         }
+        val js = "(()=>{if(!window.m7cloud||typeof window.m7cloud.leaveQueue!=='function'){" +
+            "return {ok:false,code:'webview_bridge_mismatch',message:'window.m7cloud.leaveQueue unavailable'};}" +
+            "try{return window.m7cloud.leaveQueue()}catch(e){return {ok:false,code:'webview_bridge_mismatch',message:String(e&&e.message?e.message:e)}}})()"
+        view.evaluateJavascript(js) { raw ->
+            val map = runCatching { Json.decode(raw) as? Map<*, *> }.getOrNull()
+            out.complete(if (map != null) Json.encode(map) else errorJson("webview_bridge_mismatch", "leaveQueue() returned non-object"))
+        }
+    } ?: errorJson("webview_timeout", "leaveQueue call timed out")
+
+    private fun resetSessionStateSync() {
+        if (viewportModeValue == MODE_LOGIN_PORTRAIT) return
+        val done = executeOnMain(2_000, respectCancel = false) { out ->
+            if (viewportModeValue != MODE_LOGIN_PORTRAIT) {
+                resetSessionStateOnMain()
+            }
+            out.complete("ok")
+        }
+        if (done == null) {
+            runOnMain {
+                if (viewportModeValue != MODE_LOGIN_PORTRAIT) {
+                    resetSessionStateOnMain()
+                }
+            }
+        }
+    }
+
+    private fun resetSessionStateOnMain() {
+        val view = webView
+        val alreadyBlank = currentUrl.equals("about:blank", ignoreCase = true) &&
+            !bridgeReadyFlag &&
+            popupWebView == null &&
+            (view == null || !renderAliveFlag || view.url.orEmpty().equals("about:blank", ignoreCase = true))
+        generation.incrementAndGet()
+        frameChannel.failAll("webview_call_cancelled", "WebView session reset")
+        releaseAllOnMain()
+        closePopupOnMain()
+        if (alreadyBlank) {
+            return
+        }
+        if (view != null && renderAliveFlag) {
+            runCatching { CookieManager.getInstance().flush() }
+            runCatching { view.stopLoading() }
+            view.loadUrl("about:blank")
+        }
+        currentUrl = "about:blank"
+        bridgeReadyFlag = false
+        mainFrameLoadFailed = false
+        fittedViewportWidth = 0
+        recordEvent("session_reset_blank", "forced about:blank")
     }
 
     private fun ensureWebViewOnMain(): AspectFrameLayout {
@@ -2351,13 +2605,15 @@ class WebCloudHost(
             visibility = View.GONE
         }.also { popupLayer = it }
 
-        val pkgInfo = readWebViewPackageInfo()
-        cachedChromeMajor = pkgInfo.majorVersion
         webMessageSupported = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) }.getOrDefault(false)
         arrayBufferSupported = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER) }.getOrDefault(false)
         docStartScriptSupported = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }.getOrDefault(false)
 
         val view = WebView(wrapperCtx)
+        val defaultUa = runCatching { view.settings.userAgentString }.getOrNull()
+        val pkgInfo = readWebViewPackageInfo(defaultUa)
+        rememberDefaultUserAgent(pkgInfo.provider, pkgInfo.versionName, defaultUa)
+        cachedChromeMajor = pkgInfo.majorVersion
         WebView.setWebContentsDebuggingEnabled(false)
         view.setBackgroundColor(Color.BLACK)
 

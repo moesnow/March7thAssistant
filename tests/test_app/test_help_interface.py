@@ -4,11 +4,12 @@ from unittest.mock import Mock
 import pytest
 from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QTextDocument
-from qfluentwidgets import FluentIcon, Theme, qconfig, setTheme, setThemeColor
+from qfluentwidgets import FluentIcon, InfoBarIcon, Theme, qconfig, setTheme, setThemeColor
 
 from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT, MARCH7TH_PINK
 from app.help import style
-from app.help.blocks import TableView
+from app.components.notice_bar import InfoBar
+from app.help.blocks import CopyButton, TableView
 from app.help.richtext import RichText
 from app.help_interface import HelpInterface
 from module import localization
@@ -41,6 +42,38 @@ def link_colors(page):
     return {fmt.foreground().color().name() for text in page.findChildren(RichText)
             for fmt in (f.toCharFormat() for f in text._doc.allFormats())
             if isinstance(text._links.get(fmt.anchorHref()), Link)}
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_section_link_requires_confirmed_copy(reader, text_clipboard, monkeypatch, refused):
+    from module.docs.catalog import website_url
+
+    page = reader.currentPage()
+    anchor = page.doc.toc[0].anchor
+    if refused:
+        text_clipboard.setText("旧内容")
+        monkeypatch.setattr(text_clipboard, "setText", lambda _: None)
+    page.copySectionLink(anchor)
+
+    bar, = reader.findChildren(InfoBar)
+    assert bar.icon == (InfoBarIcon.ERROR if refused else InfoBarIcon.SUCCESS)
+    assert bar.content == ("复制失败" if refused else "已复制本节的官网链接")
+    assert text_clipboard.text() == ("旧内容" if refused else website_url(page.doc.id, anchor, page.doc.language))
+
+
+@pytest.mark.parametrize("failure", ["unchanged", "exception"])
+def test_copy_code_clears_previous_checkmark_on_failure(reader, text_clipboard, monkeypatch, failure):
+    button = CopyButton(reader, "line 1\nline 2\n")
+    button.click()
+    assert button.text() == "已复制" and text_clipboard.text() == "line 1\nline 2"
+    assert button._timer.isActive()
+
+    text_clipboard.setText("旧内容")
+    monkeypatch.setattr(text_clipboard, "setText", Mock(side_effect=RuntimeError if failure == "exception" else None))
+    button.click()
+    assert button.text() == "复制" and not button._timer.isActive()
+    bar, = reader.findChildren(InfoBar)
+    assert bar.icon == InfoBarIcon.ERROR and bar.content == "复制失败"
 
 
 def test_reference_annotated_checks_use_status_images(reader):

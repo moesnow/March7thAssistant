@@ -77,6 +77,7 @@ import top.m7a.CloudStage
 import top.m7a.PauseReason
 import top.m7a.R
 import top.m7a.StepStatus
+import top.m7a.TaskConfig
 import top.m7a.TaskController
 import top.m7a.TaskPhase
 import top.m7a.TaskState
@@ -382,12 +383,18 @@ private fun webRunTitle(state: TaskState): String? {
     }
 }
 
+internal fun webRunQueueLimitRes(minutes: Int): Int =
+    if (minutes == TaskConfig.UNLIMITED_QUEUE_MINUTES) R.string.web_run_queue_unlimited
+    else R.string.web_run_queue_limit
+
 /** 排队时的预计等待原文和最长排队时间，其他时候没有。 */
 @Composable
 private fun webQueueDetail(state: TaskState): String? {
     if (state.phase != TaskPhase.WAITING_FOR_GAME || state.cloudStage != CloudStage.QUEUE) return null
-    return (state.cloudProgress ?: tr(R.string.home_cloud_queue_waiting)) + "\n" +
-        tr(R.string.web_run_queue_limit, state.config.cloudQueueMinutes)
+    val limitRes = webRunQueueLimitRes(state.config.cloudQueueMinutes)
+    val limitText = if (limitRes == R.string.web_run_queue_unlimited) tr(limitRes)
+    else tr(limitRes, state.config.cloudQueueMinutes)
+    return (state.cloudProgress ?: tr(R.string.home_cloud_queue_waiting)) + "\n" + limitText
 }
 
 /** 进行中的阶段转圈，执行中和暂停用图标。 */
@@ -515,14 +522,14 @@ private fun PausedOverlay(state: TaskState, actions: AppActions) {
                 Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(M7Icons.Pause, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(M7Icons.Pause, null, Modifier.size(36.dp), tint = NoticeLevel.WARNING.tone.colors().accent)
                 Spacer(Modifier.height(8.dp))
                 Text(tr(R.string.phase_paused), style = MaterialTheme.typography.headlineSmall)
                 Spacer(Modifier.height(8.dp))
                 Text(tr(webPauseReason(state.pauseReason)), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    tr(R.string.web_paused_hint), style = MaterialTheme.typography.bodySmall,
+                    tr(R.string.web_paused_hint, PAUSE_AUTO_STOP_MINUTES), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(20.dp))

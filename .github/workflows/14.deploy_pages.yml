@@ -46,6 +46,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: read
 
 # 同一时间只执行一次部署，不取消进行中的生产部署，仅保留最新排队的运行。
 concurrency:
@@ -53,13 +54,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Deploy to GitHub Pages
+  # 拆分打包与部署两个 job，并为每次 run_attempt 生成唯一 artifact 名称：
+  # 1) 避免单 job 中上传与部署间隔过短撞上 GitHub Artifacts 索引最终一致性延迟（Found 0 artifact）；
+  # 2) Re-run failed jobs 时只重跑 deploy，不会重复上传同名 artifact；
+  # 3) 即使 Re-run all jobs，也不会与旧 attempt 残留的 github-pages 同名冲突（Found 2 artifacts）。
+  package:
+    name: Package GitHub Pages
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      artifact_name: ${{ steps.artifact.outputs.name }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -70,11 +74,48 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v6
 
+      - name: Compute attempt-scoped artifact name
+        id: artifact
+        shell: bash
+        run: echo "name=github-pages-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
+          name: ${{ steps.artifact.outputs.name }}
           path: "."
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Wait for Pages artifact metadata
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: ${{ needs.package.outputs.artifact_name }}
+        run: |
+          for i in $(seq 1 10); do
+            count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${ARTIFACT_NAME}" --jq '.total_count // 0' 2>/dev/null || echo 0)
+            case "$count" in
+              ''|*[!0-9]*) count=0 ;;
+            esac
+            if [ "$count" -ge 1 ]; then
+              echo "Found ${count} artifact(s) named ${ARTIFACT_NAME} on attempt ${i}"
+              exit 0
+            fi
+            echo "Artifact ${ARTIFACT_NAME} not visible yet (attempt ${i}/10), waiting 3s..."
+            sleep 3
+          done
+          echo "::warning::Artifact ${ARTIFACT_NAME} still not visible via REST API after 30s; continuing to deploy-pages"
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.package.outputs.artifact_name }}

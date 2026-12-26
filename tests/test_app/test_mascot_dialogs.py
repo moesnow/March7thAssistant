@@ -29,6 +29,23 @@ def assert_fits(box):
     box.hide()
 
 
+def test_open_mascot_dialog_changes_only_its_artwork(qtbot, content_window, christmas_day):
+    content_window.resize(1100, 700)
+    content_window.show()
+    box = add_mascot(MessageBox("test", "message", content_window), Mascot.SERIOUS)
+    qtbot.addWidget(box)
+    box.show()
+    box.widget.layout().activate()
+    normal = box.mascotLabel.pixmap().toImage()
+    size = box.widget.size()
+    box.cancelButton.setFocus()
+    for day in (24, 25, 26, 27, 28):
+        christmas_day(day)
+        assert (box.mascotLabel.pixmap().toImage() == normal) == (day == 28)
+        assert box.widget.size() == size and box.focusWidget() is box.cancelButton
+        assert box.isVisible() and box.contentLabel.text() == "message"
+
+
 def test_confirmations_fit_in_five_languages(qtbot, monkeypatch, content_window, page_config):
     from app.card.messagebox_custom import MessageBoxCloseWindow, MessageBoxSupport
     from app.card.uac_free_setting_card import UacFreeSettingCard

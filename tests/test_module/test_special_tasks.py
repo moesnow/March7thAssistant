@@ -35,11 +35,24 @@ def test_catalog_entries_run_from_the_gui():
         assert item.key_scope(task.done_key) == Scope.STATE
 
 
+def test_dreamland_is_a_limited_event_until_the_announced_time():
+    from module.tool_catalog import TOOL_BY_ID
+    dreamland = BY_ID["dreamland"]
+    # 当前进行中的限时活动排在最前面，只放在专项任务页，不再进工具箱。
+    assert SPECIAL_TASKS[0] is dreamland and "dreamland" not in TOOL_BY_ID
+    assert dreamland.menu == (("dreamland", "立即运行"),) and not dreamland.doc
+    assert dreamland.requires == ("pc",)
+    assert dreamland.ends == datetime(2027, 2, 1, 3, 59, tzinfo=SERVER_TIME) and dreamland.deadline == "02-01 03:59"
+    assert not dreamland.ended(datetime(2027, 2, 1, 3, 59, tzinfo=SERVER_TIME))
+    assert dreamland.ended(datetime(2027, 2, 1, 4, 0, tzinfo=SERVER_TIME))
+    assert dreamland.ended(datetime(2027, 1, 31, 20, 0, tzinfo=timezone.utc))
+
+
 def test_kitchen_is_a_limited_event_until_the_announced_time():
     from module.tool_catalog import TOOL_BY_ID
     kitchen = BY_ID["kitchen"]
-    # 限时活动排在最前面，只放在专项任务页，不再进工具箱。
-    assert SPECIAL_TASKS[0] is kitchen and "kitchen" not in TOOL_BY_ID
+    # 限时活动排在常驻玩法前面，只放在专项任务页，不再进工具箱。
+    assert SPECIAL_TASKS[1] is kitchen and "kitchen" not in TOOL_BY_ID
     assert kitchen.menu == (("kitchen", "立即运行"),) and not kitchen.doc
     # 本地客户端和云游戏的电脑界面都能运行。
     assert kitchen.requires == ("pc",)
@@ -54,7 +67,9 @@ def test_kitchen_is_a_limited_event_until_the_announced_time():
 
 def test_special_settings_open_the_special_page():
     items = special_settings()
-    assert {key for item in items for key in item.keys} == UNKNOWABLE_KEYS | {"kitchen_done_at"}
+    assert {key for item in items for key in item.keys} == UNKNOWABLE_KEYS | {
+        "dreamland_done_at", "dreamland_skip_story", "kitchen_done_at",
+    }
     for item in items:
         assert item.link == f"special:{item.page}#{item.id}"
         assert item.destination.startswith("专项任务 › ")
@@ -74,6 +89,8 @@ def test_debug_switch_stays_out_of_the_page_but_is_classified():
     assert SCOPES["unknowable_debug"] == Scope.GLOBAL
     assert {SCOPES[key] for key in UNKNOWABLE_KEYS - {"unknowable_done_at"}} == {Scope.PLAN}
     assert SCOPES["unknowable_done_at"] == Scope.STATE
+    assert SCOPES["dreamland_skip_story"] == Scope.PLAN
+    assert SCOPES["dreamland_done_at"] == Scope.STATE
 
 
 @pytest.mark.parametrize("mode, fractal", [("分形档案", True), ("庸众集", False)])
@@ -89,8 +106,8 @@ def test_fractal_settings_hide_for_the_collection(mode, fractal):
 
 def test_takeover_only_accepts_the_logged_in_account():
     from module.accounts.runtime import ROTATABLE, TAKEOVER
-    assert {"unknowabletemp", "kitchen"} <= TAKEOVER and "unknowable" not in TAKEOVER
-    assert not {"unknowable", "unknowabletemp", "kitchen"} & ROTATABLE
+    assert {"unknowabletemp", "kitchen", "dreamland"} <= TAKEOVER and "unknowable" not in TAKEOVER
+    assert not {"unknowable", "unknowabletemp", "kitchen", "dreamland"} & ROTATABLE
 
 
 def test_search_finds_the_page_and_its_settings():
@@ -104,6 +121,8 @@ def test_search_finds_the_page_and_its_settings():
     assert tendency.location == "专项任务 › 模拟宇宙·不可知域 › 玩法与队伍"
     kitchen = {result.link: result for result in index.query("欢闹厨房", limit=40)}
     assert kitchen["special:kitchen"].kind == "special" and "tool:kitchen" not in kitchen
+    dreamland = {result.link: result for result in index.query("二相乐园游梦记", limit=40)}
+    assert dreamland["special:dreamland"].kind == "special" and "tool:dreamland" not in dreamland
 
 
 def test_done_state_reads_as_a_date_in_search():

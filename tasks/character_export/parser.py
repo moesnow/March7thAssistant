@@ -63,6 +63,8 @@ _SUPERIMPOSITION = re.compile(r"叠影\s*(\d)\s*阶")
 _TRACE_LABEL = re.compile(r"^(\d+)/(\d+)$")
 _RELIC_LEVEL = re.compile(r"^\+(\d{1,2})$")
 _RELIC_SET = re.compile(r"^(.+?)[(（](\d)[)）]$")
+_UNACTIVATED_SUBSTAT = re.compile(r"[(（]\+\d+可激活[)）]")
+_ICON_NOISE_PREFIX = re.compile(r"^[伯锁弃]+")
 
 
 class ParseError(ValueError):
@@ -99,6 +101,11 @@ def match_label(text, labels):
     text = _clean_label(text)
     if text in labels:
         return text
+    stripped = _ICON_NOISE_PREFIX.sub("", text)
+    if stripped in labels:
+        return stripped
+    if stripped[1:] in labels:
+        return stripped[1:]
     if text[1:] in labels:
         return text[1:]
     # 火、冰、雷、风的标签只差一个字，候选不唯一时宁可不认
@@ -345,7 +352,7 @@ def parse_relic_piece(lines, cells=None):
     整块识别会读出 `*9.7%`，甚至可能是格式合法的 `19.7%`；单个数字也容易被整块识别漏掉。
     已采集的数值格识别失败时重读，不能再回退采用整块结果。
     """
-    slot_line = next((line for line in lines if line.text in RELIC_SLOTS), None)
+    slot_line = next((line for line in lines if line.text.rstrip(".,，。:： ") in RELIC_SLOTS), None)
     if slot_line is None:
         raise ParseError(f"遗器读取失败：{[line.text for line in lines]}")
     level = next((_RELIC_LEVEL.match(line.text) for line in lines if slot_line.y < line.y < 285 and _RELIC_LEVEL.match(line.text)), None)
@@ -357,6 +364,8 @@ def parse_relic_piece(lines, cells=None):
     values = sorted((line for line in rows if line.x >= 1700), key=lambda line: line.x)
     stats = []
     for line in labels:
+        if _UNACTIVATED_SUBSTAT.search(line.text):
+            continue
         label = match_label(line.text, ALL_STATS) or line.text
         cell = next((value for value in values if abs(value.y - line.y) <= ROW_TOLERANCE), None)
         text = _cell_text(cells, line.y)
@@ -372,7 +381,7 @@ def parse_relic_piece(lines, cells=None):
     if set_match is None:
         raise ParseError(f"遗器套装读取失败：{[line.text for line in lines]}")
     return {
-        "slot": slot_line.text,
+        "slot": slot_line.text.rstrip(".,，。:： "),
         "level": int(level.group(1)),
         "set": set_match.group(1),
         "set_count": int(set_match.group(2)),

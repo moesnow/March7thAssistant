@@ -43,7 +43,9 @@ AVAILABLE_TASKS = {
     "redemption": "兑换码",
     "screen_test": "界面可切换性测试",
     "character_export": "角色面板导出",
+    "dreamland": "二相乐园游梦记",
     "kitchen": "欢闹厨房",
+    "preset_sync": "同步预设编队",
 }
 
 CLI_ONLY_TASKS = {
@@ -65,6 +67,7 @@ ANDROID_WEBCLOUD_TASKS = frozenset({
     "purefiction",
     "apocalyptic",
     "unknowable",
+    "dreamland",
 })
 HOST_TASKS = frozenset({"app_update", "notify"})
 UNSUPPORTED_TASK = "当前后端不支持，未执行"
@@ -82,7 +85,7 @@ def task_is_supported(task_id, config=None):
     if task_id in ("unknowable", "unknowabletemp"):
         return (get_ui_profile(config).name == "pc_1080"
                 and (backend == "cloud" or sys.platform == "win32" and backend == "local"))
-    if task_id == "kitchen":
+    if task_id in ("kitchen", "dreamland"):
         return backend in {"local", "cloud"} and get_ui_profile(config).name != "touch_720"
     if task_id == "app_update":
         from module.update.version_check import supports_in_app_update
@@ -149,7 +152,9 @@ PAUSABLE_TASKS = frozenset({
     "redemption",
     "screen_test",
     "character_export",
+    "dreamland",
     "kitchen",
+    "preset_sync",
 })
 
 

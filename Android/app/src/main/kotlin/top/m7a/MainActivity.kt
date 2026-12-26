@@ -17,8 +17,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
+import androidx.annotation.StringRes
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -75,6 +77,8 @@ import top.m7a.ui.GitHubUpdateReleases
 import top.m7a.ui.HOME_TASKS
 import top.m7a.ui.M7ATheme
 import top.m7a.ui.Notice
+import top.m7a.ui.NoticeEvent
+import top.m7a.ui.NoticeLevel
 import top.m7a.ui.ThemeMode
 import top.m7a.ui.UpdateCheckController
 import top.m7a.ui.UpdateApkStore
@@ -89,16 +93,29 @@ import top.m7a.ui.unknownApkSourcesIntent
 internal fun shouldKeepScreenOn(state: TaskState, demoMode: Boolean): Boolean =
     !demoMode && state.busy && !state.panelOff
 
+/** 需要跨应用或对话框显示的系统提示，使用文字标明级别。 */
+internal enum class SystemNotice(val level: NoticeLevel, @param:StringRes val text: Int) {
+    OPEN_FAILED(NoticeEvent.FAILED.level, R.string.no_app_to_open),
+    INSTALL_PERMISSION(NoticeLevel.WARNING, R.string.update_install_permission),
+    INSTALLER_FAILED(NoticeEvent.FAILED.level, R.string.update_install_failed),
+    SHIZUKU_FAILED(NoticeEvent.FAILED.level, R.string.shizuku_install_failed);
+
+    val label = if (level == NoticeLevel.WARNING) R.string.logs_filter_warning else R.string.logs_filter_error
+}
+
 class MainActivity : ComponentActivity() {
     private val controller by lazy { TaskController.get(this) }
     private lateinit var appearance: Appearance
     private val updatePreferences by lazy { UpdatePreferences(applicationContext) }
+    private val liveUpdater by lazy { ViewModelProvider(this)[AndroidUpdateViewModel::class.java].updater }
     private val usage by lazy { UsageTelemetry.get(this) }
     private val reporter by lazy { IssueReporter.get(this) }
     private var demoMode = false
     private var demoHonorPrompt by mutableStateOf(false)
     private var demoOplusPrompt by mutableStateOf(false)
     private var demoDisplayScalePrompt by mutableStateOf(false)
+    private lateinit var signaturePromptGate: UnofficialSignaturePromptGate
+    private var showUnofficialSignatureDialog by mutableStateOf(false)
     private var notificationsAllowed by mutableStateOf(true)
     private var ignoringBatteryOptimizations by mutableStateOf<Boolean?>(null)
     private var powerSaveMode by mutableStateOf<Boolean?>(null)
@@ -135,6 +152,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBooleanArray(FEEDBACK_SELECTION, pendingFeedbackSelection)
+        outState.putBoolean(UNOFFICIAL_SIGNATURE_VISIBLE, signaturePromptGate.visible)
+        outState.putBoolean(UNOFFICIAL_SIGNATURE_ARMED, signaturePromptGate.armed)
         super.onSaveInstanceState(outState)
     }
 
@@ -145,6 +164,17 @@ class MainActivity : ComponentActivity() {
         webLoginRemembered = uiPrefs.getBoolean(KEY_WEB_LOGIN, false)
         val demo = demoFrom(intent)
         demoMode = demo != null
+        val shouldWarnSignature = if (demo != null) {
+            demo.unofficialSignaturePrompt
+        } else {
+            checkAppSignature().shouldWarnOnLaunch
+        }
+        signaturePromptGate = UnofficialSignaturePromptGate(
+            shouldWarn = shouldWarnSignature,
+            initialVisible = savedInstanceState?.getBoolean(UNOFFICIAL_SIGNATURE_VISIBLE, false) ?: false,
+            initialArmed = savedInstanceState?.getBoolean(UNOFFICIAL_SIGNATURE_ARMED, true) ?: true,
+        )
+        showUnofficialSignatureDialog = signaturePromptGate.visible
         homeTask = if (demo != null) demo.homeTask ?: demo.state.task.takeIf { it in HOME_TASKS } ?: TaskId.ROUTINE else loadHomeTask()
         if (!demoMode) {
             ContextCompat.registerReceiver(
@@ -160,10 +190,6 @@ class MainActivity : ComponentActivity() {
         demoDisplayScalePrompt = demo?.state?.displayScalePrompt == true
         reportServerFrom(intent)?.let { reporter.server = it }
         appearance = ViewModelProvider(this)[AppearanceViewModel::class.java].load(demo != null, demo?.theme)
-        val liveUpdater by lazy {
-            val updates = ViewModelProvider(this)[AndroidUpdateViewModel::class.java]
-            updates.updater
-        }
         val actions = actions()
         setContent {
             val dark = when (appearance.mode) {
@@ -240,6 +266,11 @@ class MainActivity : ComponentActivity() {
                             lastRun = demo.record, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                             report = demo.report ?: ReportState.Idle, reportHistory = demo.reportHistory,
                             demoMode = true,
+                            unofficialSignaturePrompt = showUnofficialSignatureDialog,
+                            onDismissUnofficialSignaturePrompt = {
+                                signaturePromptGate.onDismiss()
+                                showUnofficialSignatureDialog = false
+                            },
                         )
                     } else {
                         val gamePreview by controller.preview.collectAsStateWithLifecycle()
@@ -248,6 +279,11 @@ class MainActivity : ComponentActivity() {
                             updater = liveUpdater, gamePreview = gamePreview, telemetryEnabled = telemetryEnabled,
                             lastRun = lastRun, feedbackFrames = controller::feedbackFrames, packingFeedback = packingFeedback,
                             report = report, reportHistory = reportHistory,
+                            unofficialSignaturePrompt = showUnofficialSignatureDialog,
+                            onDismissUnofficialSignaturePrompt = {
+                                signaturePromptGate.onDismiss()
+                                showUnofficialSignatureDialog = false
+                            },
                         )
                     }
                     // 系统分享面板挡住界面时暂停计时，回到应用后仍能看到打包提示。
@@ -271,10 +307,15 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         appearance.visible = true
-        if (!demoMode) controller.appVisibilityChanged(true)
+        showUnofficialSignatureDialog = signaturePromptGate.onStart()
+        if (!demoMode) {
+            controller.appVisibilityChanged(true)
+            liveUpdater.check(automatic = true)
+        }
     }
 
     override fun onStop() {
+        signaturePromptGate.onStop(isChangingConfigurations)
         if (!isChangingConfigurations) {
             if (!demoMode) {
                 controller.appVisibilityChanged(false)
@@ -395,7 +436,7 @@ class MainActivity : ComponentActivity() {
         // 演示模式不碰真实的运行方式、WebView 和任务。
         selectRunMode = { if (!demoMode) controller.selectRunMode(it) },
         recheckWebView = { if (!demoMode) controller.recheckWebView() },
-        openWebViewUpdate = { if (!controller.openWebViewUpdate(this)) toast(R.string.no_app_to_open) },
+        openWebViewUpdate = { if (!controller.openWebViewUpdate(this)) toast(SystemNotice.OPEN_FAILED) },
         openWebLogin = { if (!demoMode) controller.openWebLogin() },
         closeWebLogin = { if (!demoMode) controller.closeWebLogin() },
         logoutWebLogin = { onCleared ->
@@ -412,6 +453,7 @@ class MainActivity : ComponentActivity() {
         // 先选中再开始；选不上（运行中或这种运行方式没有这个任务）就什么都不做，免得开始了别的任务。
         startTask = { task -> if (!demoMode && controller.selectTask(task)) start() },
         setHomeTask = ::saveHomeTask,
+        setSpecialDone = { task, done -> if (!demoMode) controller.setSpecialDone(task, done) },
         setWebStreamDimmed = { if (!demoMode) controller.setWebStreamDimmed(it) },
         attachWebView = { if (!demoMode) controller.attachWebView(this, it) },
         detachWebView = { if (!demoMode) controller.detachWebView(it) },
@@ -482,11 +524,11 @@ class MainActivity : ComponentActivity() {
         try {
             if (!packageManager.canRequestPackageInstalls()) {
                 startActivity(unknownApkSourcesIntent(this))
-                toast(R.string.update_install_permission)
+                toast(SystemNotice.INSTALL_PERMISSION)
                 return
             }
         } catch (_: Exception) {
-            toast(R.string.update_install_failed)
+            toast(SystemNotice.INSTALLER_FAILED)
             return
         }
         preparingShizukuInstall = true
@@ -496,12 +538,12 @@ class MainActivity : ComponentActivity() {
                 if (shizukuPermission() != PermissionState.NOT_INSTALLED) {
                     controller.refreshPermission()
                 } else if (!controller.state.value.busy) {
-                    startActivity(apkInstallIntent(this@MainActivity, apk))
+                    open(apkInstallIntent(this@MainActivity, apk), SystemNotice.INSTALLER_FAILED)
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                toast(R.string.shizuku_install_failed)
+                toast(SystemNotice.SHIZUKU_FAILED)
             } finally {
                 preparingShizukuInstall = false
             }
@@ -621,14 +663,19 @@ class MainActivity : ComponentActivity() {
 
     private fun view(url: String) = Intent(Intent.ACTION_VIEW, Uri.parse(url))
 
-    private fun open(intent: Intent) {
-        runCatching { startActivity(intent) }.onFailure { toast(R.string.no_app_to_open) }
+    private fun open(intent: Intent, failure: SystemNotice = SystemNotice.OPEN_FAILED) {
+        runCatching { startActivity(intent) }.onFailure { toast(failure) }
     }
 
-    private fun toast(message: Int) = Toast.makeText(this, tr(message), Toast.LENGTH_SHORT).show()
+    private fun toast(notice: SystemNotice) {
+        val message = tr(R.string.brief_pair, tr(notice.label), tr(notice.text))
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
 
     companion object {
         private const val FEEDBACK_SELECTION = "feedback.selection"
+        private const val UNOFFICIAL_SIGNATURE_VISIBLE = "unofficial_signature.visible"
+        private const val UNOFFICIAL_SIGNATURE_ARMED = "unofficial_signature.armed"
         // 与 res/xml/feedback_paths.xml 的 cache-path 一致。
         private const val FEEDBACK_FOLDER = "feedback"
         // 与 AppearanceViewModel 共用界面自己的偏好文件。
@@ -685,10 +732,7 @@ internal class AndroidUpdateViewModel(application: Application) : AndroidViewMod
         initialDetectedVersion = preferences.detectedVersion,
         saveDetectedVersion = preferences::setDetectedVersion,
         restorePackage = packages::restore,
+        now = SystemClock::elapsedRealtime,
     )
     val updater = AndroidAppUpdater(viewModelScope, checker, packages)
-
-    init {
-        updater.check(automatic = true)
-    }
 }

@@ -3,6 +3,7 @@ package top.m7a.ui
 import androidx.compose.material3.darkColorScheme
 import org.junit.Assert.*
 import org.junit.Test
+import top.m7a.R
 
 class EvernightTest {
     private var now = 0L
@@ -16,6 +17,25 @@ class EvernightTest {
     }, { used = true }, { now })
     private var appearance = restore()
     private fun taps(source: TapSource, count: Int) = repeat(count) { appearance.tap(source) }
+
+    @Test fun christmasArtworkFollowsTheVisibleThemeAtTheIntroMidpoint() {
+        fun decoration() = brandColors(dark = true, evernight = appearance.evernightActive)
+        fun logo() = brandLogoResource(appearance.evernightActive, christmas = true)
+        assertEquals(R.drawable.christmas_light, brandColors(dark = false, evernight = false).christmasHero)
+        taps(TapSource.LOGO, 10)
+        assertEquals(ThemeMode.EVERNIGHT, saved)
+        assertEquals(R.drawable.christmas_dark, decoration().christmasHero)
+        assertEquals(R.drawable.christmas_dark_ornament, decoration().ornament.image)
+        assertEquals(R.drawable.christmas_brand_logo, logo())
+        appearance.reveal()
+        assertEquals(R.drawable.christmas_evernight, decoration().christmasHero)
+        assertEquals(R.drawable.christmas_evernight_ornament, decoration().ornament.image)
+        assertEquals(R.drawable.christmas_evernight_logo, logo())
+        appearance.select(ThemeMode.DARK)
+        assertEquals(R.drawable.christmas_dark, decoration().christmasHero)
+        assertEquals(R.drawable.christmas_dark_ornament, decoration().ornament.image)
+        assertEquals(R.drawable.christmas_brand_logo, logo())
+    }
 
     @Test fun onlyNeutralEvernightNoticesOverrideTheIconTint() {
         val scheme = darkColorScheme()

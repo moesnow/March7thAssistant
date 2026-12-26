@@ -7,6 +7,24 @@ from module.automation.input_base import InputBase, begin_input_dispatch, input_
 from utils.pause import pause_ctl
 
 
+def _cursor_pinned():
+    """光标是否被游戏锁在一个点上。探索时会这样锁定视角，光标移不走，按左键拖动不起作用。
+
+    光标是否隐藏是全局状态，不能用来判断：菜单里即使隐藏了光标，仍要按左键拖动。
+    """
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    clip, cursor = wintypes.RECT(), wintypes.POINT()
+    user32 = ctypes.windll.user32
+    if not user32.GetClipCursor(ctypes.byref(clip)) or not user32.GetCursorPos(ctypes.byref(cursor)):
+        return False
+    return (clip.right - clip.left <= 1 and clip.bottom - clip.top <= 1
+            and abs(cursor.x - clip.left) <= 1 and abs(cursor.y - clip.top) <= 1)
+
+
 class LocalInput(InputBase):
     reports_dispatch = True
     # 禁用pyautogui的失败安全特性，防止意外中断
@@ -56,10 +74,12 @@ class LocalInput(InputBase):
             self.logger.error(f"鼠标移动出错：{e}")
 
     def mouse_drag(self, start_x, start_y, end_x, end_y, duration=0.5, end_pause=0.0, repeats=1):
-        '''按住鼠标左键从起点拖动到终点'''
+        '''按住鼠标左键从起点拖动到终点；探索时光标被锁定，改为转动镜头'''
         duration = max(0.0, float(duration or 0.0))
         steps = max(1, ceil(duration * 60))
         try:
+            if _cursor_pinned():
+                return self._turn_camera(end_x - start_x, end_y - start_y, duration, steps, repeats)
             for index in range(repeats):
                 pause_ctl.check_stop()
                 if input_deadline_reached(time.monotonic()):
@@ -99,6 +119,28 @@ class LocalInput(InputBase):
         except Exception as e:
             self.logger.error(f"鼠标拖动出错：{e}")
             raise
+
+    def _turn_camera(self, dx, dy, duration, steps, repeats):
+        '''用相对位移转动镜头，不按左键，避免在探索中触发普攻'''
+        import ctypes
+
+        for _ in range(repeats):
+            pause_ctl.check_stop()
+            if not begin_input_dispatch(time.monotonic()):
+                return False
+            started = time.monotonic()
+            sent_x = sent_y = 0
+            for step in range(1, steps + 1):
+                progress = step / steps
+                remaining = started + duration * progress - time.monotonic()
+                if remaining > 0:
+                    time.sleep(remaining)
+                pause_ctl.check_stop()
+                x, y = round(dx * progress), round(dy * progress)
+                ctypes.windll.user32.mouse_event(0x0001, x - sent_x, y - sent_y, 0, 0)  # MOUSEEVENTF_MOVE
+                sent_x, sent_y = x, y
+        self.logger.debug(f"转动镜头 ({dx}, {dy})，共 {repeats} 次")
+        return True
 
     def mouse_scroll(self, count, direction=-1, pause=True):
         '''滚动鼠标滚轮，方向和次数由参数指定'''

@@ -11,7 +11,7 @@ from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Sig
 from PySide6.QtGui import QColor, QPainter, QPen, QTextLayout
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QDialog, QFrame, QHBoxLayout, QLayout, QPushButton,
                                QSizePolicy, QVBoxLayout, QWidget)
-from qfluentwidgets import (Action, BodyLabel, Dialog, HyperlinkButton, IconWidget, IndeterminateProgressRing, InfoBar,
+from qfluentwidgets import (Action, BodyLabel, Dialog, HyperlinkButton, IconWidget, IndeterminateProgressRing,
                             InfoBarIcon, MenuAnimationType, PrimaryPushButton, PushButton, RoundMenu, SplitPushButton,
                             SubtitleLabel, TextWrap, ToolTipFilter, ToolTipPosition, isDarkTheme, qconfig)
 from qfluentwidgets import FluentIcon as FIF
@@ -20,9 +20,10 @@ from utils import paths
 from app.common.icon import UiIcon
 from app.common.local_instance import notify_existing_instance
 from app.common.style_sheet import StyleSheet
-from app.common.theme_assets import application_icon_path, application_name
-from app.common.window_icon import set_window_icon
-from app.components.notice_bar import NoticeBar
+from app.common.christmas import christmas_clock
+from app.common.theme_assets import application_name
+from app.common.window_icon import runtime_icon_path, set_window_icon
+from app.components.notice_bar import InfoBar, NoticeBar
 from app.components.pill_label import PillLabel, pill_colors
 from app.pages.common import is_evernight
 from app.tools.process_audio import ProcessAudioMuter
@@ -431,6 +432,7 @@ class DesktopTwinDialog(QDialog):
         StyleSheet.DESKTOP_TWIN.apply(self)
         qconfig.themeChanged.connect(self._applyFrameTheme)
         qconfig.themeColorChanged.connect(self._updateBrandIcon)
+        christmas_clock().changed.connect(self._updateBrandIcon)
         self._updateBrandIcon()
         self._timer = QTimer(self, interval=250)
         self._timer.timeout.connect(self._poll)
@@ -819,7 +821,7 @@ class DesktopTwinDialog(QDialog):
 
     def _updateBrandIcon(self):
         evernight = is_evernight()
-        set_window_icon(self, application_icon_path(evernight), application_name(evernight))
+        set_window_icon(self, runtime_icon_path(evernight), application_name(evernight))
         self._assistant_button.setIcon(self.windowIcon())
 
     def _applyFrameTheme(self):
