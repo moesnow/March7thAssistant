@@ -64,8 +64,8 @@ def test_empty_page(make_page):
     assert not page.copyAction.isEnabled()
 
 
-def test_non_windows_explains_which_action_is_available(make_page, monkeypatch):
-    monkeypatch.setattr("module.gacha.update.sys", SimpleNamespace(platform="linux"))
+def test_android_explains_which_action_is_available(make_page, monkeypatch):
+    monkeypatch.setattr("module.gacha.update.sys", SimpleNamespace(platform="android"))
     page = make_page("empty")
     reason = "从游戏更新抽卡记录仅支持 Windows。"
     assert page.updateButton.toolTip() == page.emptyState.subtitleLabel.text() == reason
