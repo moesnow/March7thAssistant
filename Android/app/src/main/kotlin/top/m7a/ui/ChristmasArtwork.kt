@@ -67,10 +67,10 @@ internal data class ChristmasOrnament(@param:DrawableRes val image: Int, val piv
     fun pivot(scale: Float) = DpOffset((pivotX - ChristmasArtWidth) * scale, 17.275.dp * scale)
 }
 
-internal suspend fun swingOrnament(from: Float, frame: (angle: Float, highlight: Boolean) -> Unit) {
+internal suspend fun swingOrnament(from: Float, frame: (angle: Float, hold: Boolean) -> Unit) {
     if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) {
         frame(0f, true)
-        delay(100)
+        delay(300)
         frame(0f, false)
         return
     }
@@ -80,7 +80,19 @@ internal suspend fun swingOrnament(from: Float, frame: (angle: Float, highlight:
         val carry = (1f - 8f * progress).coerceAtLeast(0f)
         val decay = 1f - progress
         val swing = amplitude * decay * decay * sin(4 * PI * progress).toFloat()
-        frame(from * carry * carry + swing, false)
+        frame(from * carry * carry + swing, progress < 1f / 3f)
+    }
+}
+
+internal suspend fun fadeOrnament(from: Float, lit: Boolean, frame: (Float) -> Unit) {
+    val target = if (lit) 1f else 0f
+    if (from == 0f || from == target || coroutineContext[MotionDurationScale]?.scaleFactor == 0f) {
+        frame(target)
+        return
+    }
+    val duration = if (lit) 90 else 600
+    animate(from, target, animationSpec = tween(duration, easing = { t -> t * t * (3f - 2f * t) })) { value, _ ->
+        frame(value)
     }
 }
 
@@ -90,13 +102,19 @@ private fun HangingOrnament(ornament: ChristmasOrnament, scale: Float, modifier:
     val pressed by interactions.collectIsPressedAsState()
     var taps by remember { mutableIntStateOf(0) }
     var angle by remember { mutableFloatStateOf(0f) }
-    var flash by remember { mutableStateOf(false) }
+    // 松手即接续高光，摆动前 300 ms 保持亮起。取消按压不会触发点击。
+    var holding by remember(taps) { mutableStateOf(taps > 0) }
     LaunchedEffect(taps) {
-        if (taps > 0) swingOrnament(angle) { rotation, highlight ->
+        if (taps > 0) swingOrnament(angle) { rotation, hold ->
             angle = rotation
-            flash = highlight
+            holding = hold
         }
     }
+    // 仅在明暗目标变化时过渡，连点或迅速松手都不会打断亮度回升。
+    val lit = pressed || holding
+    var glow by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(lit) { fadeOrnament(glow, lit) { glow = it } }
+    val highlight = if (lit && glow == 0f) 1f else glow
     val pivot = ornament.pivot(scale)
     // 40 × 44 dp 原图的吊线起点为 (20, 1)。仅旋转图像，点击区域始终留在原位。
     Image(
@@ -109,7 +127,7 @@ private fun HangingOrnament(ornament: ChristmasOrnament, scale: Float, modifier:
                 rotationZ = angle
             },
         contentScale = ContentScale.FillBounds,
-        colorFilter = if (pressed || flash) ColorFilter.tint(Color.White.copy(alpha = .24f), BlendMode.SrcAtop) else null,
+        colorFilter = if (highlight > 0f) ColorFilter.tint(Color.White.copy(alpha = .24f * highlight), BlendMode.SrcAtop) else null,
     )
 }
 

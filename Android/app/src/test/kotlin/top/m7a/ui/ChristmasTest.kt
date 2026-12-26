@@ -32,18 +32,19 @@ class ChristmasTest {
         }
     }
 
+    private class FrameClock : MonotonicFrameClock {
+        private var ms = 0L
+        override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+            check(ms <= 1_000)
+            return onFrame(ms * 1_000_000).also { ms += 10 }
+        }
+    }
+
     @Test fun swingDecaysToRestAndRepeatedTapsStartFromTheCurrentAngle() {
         fun swing(from: Float): List<Float> {
-            val clock = object : MonotonicFrameClock {
-                var ms = 0L
-                override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
-                    check(ms <= 1_000)
-                    return onFrame(ms * 1_000_000).also { ms += 10 }
-                }
-            }
             val frames = mutableListOf<Float>()
-            runBlocking(clock) { swingOrnament(from) { angle, highlight ->
-                assertFalse(highlight)
+            runBlocking(FrameClock()) { swingOrnament(from) { angle, hold ->
+                assertEquals(frames.size < 30, hold)
                 frames.add(angle)
             } }
             assertEquals(91, frames.size) // 从 0 到 900 ms，每 10 ms 一帧。
@@ -60,11 +61,36 @@ class ChristmasTest {
         assertTrue(swing(frames[33])[10] > 0f)
     }
 
-    @Test fun disabledMotionOnlyFlashesAndReturnsToRest() {
+    @Test fun highlightStartsImmediatelyAndBrightensFromTheCurrentLevelOnRetap() {
+        fun fade(from: Float, lit: Boolean): List<Float> {
+            val frames = mutableListOf<Float>()
+            runBlocking(FrameClock()) { fadeOrnament(from, lit) { frames.add(it) } }
+            return frames
+        }
+        assertEquals(listOf(1f), fade(0f, true))
+        val dimming = fade(1f, false)
+        assertEquals(61, dimming.size)
+        assertEquals(.84375f, dimming[15], .0001f)
+        assertEquals(.5f, dimming[30], .0001f)
+        assertEquals(0f, dimming.last(), 0f)
+        val rising = fade(dimming[30], true)
+        assertEquals(10, rising.size)
+        assertEquals(dimming[30], rising.first(), 0f)
+        assertTrue(rising.zipWithNext().all { (a, b) -> a < b })
+        assertEquals(1f, rising.last(), 0f)
+    }
+
+    @Test fun disabledMotionHoldsHighlightWithoutSwingOrFade() {
         val reduced = object : MotionDurationScale { override val scaleFactor = 0f }
         val frames = mutableListOf<Pair<Float, Boolean>>()
-        runBlocking(reduced) { swingOrnament(8f) { angle, highlight -> frames.add(angle to highlight) } }
+        val highlights = mutableListOf<Float>()
+        runBlocking(reduced) {
+            swingOrnament(8f) { angle, hold -> frames.add(angle to hold) }
+            fadeOrnament(.5f, true) { highlights.add(it) }
+            fadeOrnament(1f, false) { highlights.add(it) }
+        }
         assertEquals(listOf(0f to true, 0f to false), frames)
+        assertEquals(listOf(1f, 0f), highlights)
     }
 
     @Test fun oneContinuousWindowAcrossFiveMidnightsEveryYear() {

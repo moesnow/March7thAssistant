@@ -2,7 +2,7 @@
 import math
 from functools import lru_cache
 
-from PySide6.QtCore import QRect, QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import QRect, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QImage, QPainter, QRegion, QTransform
 from PySide6.QtWidgets import QAbstractButton
 
@@ -16,12 +16,34 @@ def _ornament(mode):
     return QImage(f"./assets/app/images/christmas/{mode}-ornament.webp")
 
 
+def _smoothstep(t):
+    return t * t * (3 - 2 * t)
+
+
+def _highlighted(art, strength):
+    # 与 Android 一致，只给挂饰叠加最多 24% 白色，保留原图的透明轮廓。
+    image = art.copy()
+    with QPainter(image) as painter:
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceAtop)
+        painter.fillRect(art.rect(), QColor.fromRgbF(1, 1, 1, .24 * strength))
+    return image
+
+
 class ChristmasOrnament(QAbstractButton):
     def __init__(self, parent):
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._art = None
+        self._flash = QTimer(self, singleShot=True, interval=300)
+        self._flash.timeout.connect(self.update)
+        self._relight = QVariantAnimation(self, duration=90)
+        self._relight.setStartValue(0.)
+        self._relight.setEndValue(1.)
+        self._relight.valueChanged.connect(self.update)
+        self._held = False
+        self.pressed.connect(self._brighten)
+        self.released.connect(self._release)
         self._angle = self._start = 0.
         self.animation = QVariantAnimation(self)
         self.animation.setDuration(900)
@@ -39,6 +61,7 @@ class ChristmasOrnament(QAbstractButton):
         if self._art is not art:
             self._reset()
             self._art = art
+            self._lit = _highlighted(art, 1.)
         self.setAccessibleName(tr("摇一摇圣诞挂饰"))
         width = self.parentWidget().width()
         scale = star_track.christmas_width(width, fade_from) / 404
@@ -53,12 +76,38 @@ class ChristmasOrnament(QAbstractButton):
     def hitButton(self, pos):
         return self.mask().contains(pos)
 
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        # 挂饰摆离指针后原地松手，Qt 会取消按压，但不会发出 released。
+        if event.button() == Qt.MouseButton.LeftButton and self._held:
+            self._release()
+
+    def _brighten(self):
+        self._held = True
+        # 淡出期间再按下，从当前亮度回升。快速松手或继续连点都不打断这段回升。
+        if self._relight.state() == QVariantAnimation.State.Running:
+            return
+        strength = self._swingHighlight()
+        if 0 < strength < 1 and style.animations_enabled():
+            self._relightFrom = strength
+            self._relight.start()
+
+    def _release(self):
+        # Qt 会在 isDown() 变为 False 后、发出 released 前重绘一次，保留这帧的高光。
+        self._held = False
+        self.update()
+
     def _swing(self):
         if not style.animations_enabled():
+            self._reset()
+            self._flash.start()
+            self._position()
             return
+        self._flash.stop()
         self._start = self._angle
         self.animation.stop()
         self.animation.start()
+        self.update()
 
     def _advance(self, t):
         # 连点时从当前角度向另一侧摆，逐渐衰减并准确回零。
@@ -73,14 +122,38 @@ class ChristmasOrnament(QAbstractButton):
         self.update()
 
     def _reset(self):
+        self._held = False
+        self._flash.stop()
+        self._relight.stop()
         self.animation.stop()
         self._angle = self._start = 0.
 
     def hideEvent(self, event):
-        if self.animation.state() != QVariantAnimation.State.Stopped:
+        if self._art is not None:
             self._reset()
             self._position()
         super().hideEvent(event)
+
+    def _swingHighlight(self):
+        if self.animation.state() == QVariantAnimation.State.Stopped:
+            return 0.
+        # 松手后先保持 300 ms，再随摆动平滑淡出。
+        hold = self._flash.interval()
+        elapsed = max(0, self.animation.currentTime() - hold)
+        return 1 - _smoothstep(elapsed / (self.animation.duration() - hold))
+
+    def _currentArt(self):
+        if self._relight.state() == QVariantAnimation.State.Running:
+            t = _smoothstep(self._relight.currentValue())
+            strength = self._relightFrom + (1 - self._relightFrom) * t
+        elif self._held or self._flash.isActive():
+            return self._lit
+        else:
+            strength = self._swingHighlight()
+        if strength == 0:
+            # 首次按下也可能先重绘，再发出 pressed。
+            return self._lit if self.isDown() else self._art
+        return self._lit if strength == 1 else _highlighted(self._art, strength)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -89,6 +162,4 @@ class ChristmasOrnament(QAbstractButton):
         if self.hasFocus():
             painter.setPen(QColor("#fff2b8"))
             painter.drawEllipse(QRectF(-26, 17, 52, 52))
-        if self.isDown():
-            painter.setOpacity(.68)
-        painter.drawImage(QRectF(-30, -1, 60, 78), self._art)
+        painter.drawImage(QRectF(-30, -1, 60, 78), self._currentArt())

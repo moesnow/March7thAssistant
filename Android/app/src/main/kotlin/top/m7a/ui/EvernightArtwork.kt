@@ -97,9 +97,9 @@ internal fun BrandLogo(artSize: Dp = 36.dp, cornerRadius: Dp = 10.dp) {
 
 /** 忆灵绘在容器的背景上，尺寸和点击范围由原有内容决定。 */
 @Composable
-internal fun Modifier.evernightBackground(alpha: Float = 0.38f, snowy: Boolean = false): Modifier {
+internal fun Modifier.evernightBackground(alpha: Float = 0.38f): Modifier {
     if (!LocalEvernight.current) return this
-    val artwork = eveyArtwork(R.drawable.evey_folded, R.drawable.christmas_folded, snowy)
+    val artwork = eveyArtwork(R.drawable.evey_folded, R.drawable.christmas_folded, LocalChristmas.current)
     return drawWithCache {
         val ratio = artwork.intrinsicSize.width / artwork.intrinsicSize.height
         val width = minOf(84.dp.toPx(), size.width, size.height * ratio)
