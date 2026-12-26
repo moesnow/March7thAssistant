@@ -643,6 +643,63 @@ def test_currency_wars_loop_continues_after_settled_matches_until_stopped(runner
     runner.game.stop.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("action", "config_key", "outcomes", "expected_success"),
+    [
+        ("currencywarsloop", "currencywars_loop_count", [True, False, True], True),
+        ("divergentloop", "divergent_loop_count", [True, True], True),
+        ("currencywarsloop", "currencywars_loop_count", [False, False], False),
+        ("divergentloop", "divergent_loop_count", [False], False),
+    ],
+)
+def test_loop_tasks_stop_after_configured_count(runner, action, config_key, outcomes, expected_success):
+    target = (runner.CurrencyWars if action == "currencywarsloop" else runner.DivergentUniverse).return_value
+    target.start.side_effect = outcomes
+    runner.cfg.get_value.side_effect = lambda key, default=None: len(outcomes) if key == config_key else default
+
+    result = runner.run_sub_task(action)
+
+    assert result is expected_success
+    assert target.start.call_count == len(outcomes)
+    assert [call.args for call in runner.telemetry.track_task_complete.call_args_list] == [
+        (action, won, 0) for won in outcomes
+    ]
+    if expected_success:
+        runner.game.stop.assert_called_once_with(False)
+    else:
+        runner.game.stop.assert_not_called()
+
+
+@pytest.mark.parametrize("raw_count", (0, -3, "bad", True, None))
+def test_loop_task_invalid_or_zero_count_runs_unlimited(runner, raw_count):
+    universe = runner.DivergentUniverse.return_value
+    universe.start.side_effect = [True, True, RunStopRequested()]
+    runner.cfg.get_value.side_effect = lambda key, default=None: raw_count if key == "divergent_loop_count" else default
+
+    with pytest.raises(RunStopRequested):
+        runner.run_sub_task("divergentloop")
+
+    assert universe.start.call_count == 3
+    runner.game.stop.assert_not_called()
+
+
+@pytest.mark.parametrize("stop_error", (RunStopRequested, RuntimeError))
+def test_finite_loop_task_propagates_stop_without_running_remaining_rounds(runner, stop_error):
+    war = runner.CurrencyWars.return_value
+    war.start.side_effect = [True, stop_error(), True]
+    runner.cfg.get_value.side_effect = lambda key, default=None: 5 if key == "currencywars_loop_count" else default
+
+    with pytest.raises(stop_error):
+        runner.run_sub_task("currencywarsloop")
+
+    assert war.start.call_count == 2
+    expected_telemetry = [("currencywarsloop", True, 0)]
+    if issubclass(stop_error, Exception):
+        expected_telemetry.append(("currencywarsloop", False, 0))
+    assert [call.args for call in runner.telemetry.track_task_complete.call_args_list] == expected_telemetry
+    runner.game.stop.assert_not_called()
+
+
 @pytest.fixture
 def currency_wars_game(runner, monkeypatch):
     image = Image.new("RGB", (1920, 1080))

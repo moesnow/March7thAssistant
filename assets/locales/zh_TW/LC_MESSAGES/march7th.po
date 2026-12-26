@@ -14912,3 +14912,15 @@ msgstr "跳過劇情"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "開啟後自動跳過活動過場、劇情對話與趣聞；預設關閉，遇到劇情時等待看完後自動繼續。本期劇情挺有意思的，不建議跳過"
+
+#: app/content/tasks/currencywars.py:81 app/content/tasks/universe.py:124
+msgid "循环运行次数"
+msgstr "循環執行次數"
+
+#: app/content/tasks/currencywars.py:82
+msgid "仅对「循环运行」生效，0 表示不限次数"
+msgstr "僅對「循環執行」生效，0 表示不限次數"
+
+#: app/content/tasks/universe.py:125
+msgid "仅对「差分宇宙循环运行」生效，0 表示不限次数"
+msgstr "僅對「差分宇宙循環執行」生效，0 表示不限次數"

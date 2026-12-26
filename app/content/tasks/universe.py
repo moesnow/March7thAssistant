@@ -3,6 +3,7 @@ from qfluentwidgets import MessageBox
 from app.common.icon import UiIcon
 from app.card.comboboxsettingcard2 import ComboBoxSettingCard2
 from app.card.switchsettingcard1 import SwitchSettingCard1
+from app.card.spinboxsettingcard1 import SpinBoxSettingCard1
 from app.card.rangesettingcard1 import RangeSettingCard1
 from app.card.expandable_switch_setting_card import ExpandableSwitchSettingCard
 from app.card.stationprioritysettingcard import StationPrioritySettingCard
@@ -115,6 +116,16 @@ def build(host):
         tr("自动记录差分宇宙存档"),
         tr("探索成功后保存到第一个空存档位；存档已满时跳过"),
         "divergent_auto_save_enable",
+        parent=host.card_parent,
+    )
+    host.divergentLoopCountCard = SpinBoxSettingCard1(
+        "divergent_loop_count",
+        UiIcon.REPEAT,
+        tr("循环运行次数"),
+        tr("仅对「差分宇宙循环运行」生效，0 表示不限次数"),
+        default=0,
+        minimum=0,
+        maximum=999,
         parent=host.card_parent,
     )
     host.universeEnableCard = ExpandableSwitchSettingCard(

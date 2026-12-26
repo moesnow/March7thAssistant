@@ -15068,3 +15068,15 @@ msgstr "ストーリーをスキップ"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "オンにするとイベントのカットシーン・会話・基地の逸話を自動でスキップします。デフォルトはオフ（見終わるまで待機して自動再開）。今回のストーリーは面白いのでスキップ非推奨です"
+
+#: app/content/tasks/currencywars.py:81 app/content/tasks/universe.py:124
+msgid "循环运行次数"
+msgstr "ループ実行回数"
+
+#: app/content/tasks/currencywars.py:82
+msgid "仅对「循环运行」生效，0 表示不限次数"
+msgstr "「ループ実行」のみ有効。0 で無制限"
+
+#: app/content/tasks/universe.py:125
+msgid "仅对「差分宇宙循环运行」生效，0 表示不限次数"
+msgstr "「差分宇宙ループ実行」のみ有効。0 で無制限"
