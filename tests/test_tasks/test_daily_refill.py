@@ -1,6 +1,9 @@
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
+import cv2
+import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
@@ -301,6 +304,123 @@ def test_reserve_rounding_is_not_an_acceptable_quantity(monkeypatch, active, cou
     with pytest.raises(PowerError):
         order.amount_button(Mock())
     assert not order.sent
+
+
+@pytest.mark.parametrize("first", ["three-cards-fuel-selected", "three-cards-reserve-selected"])
+@pytest.mark.parametrize("last", ["two-cards-fuel-selected", "two-cards-jade-selected"])
+def test_real_card_rows_have_one_fewer_slot(first, last):
+    # 真实触屏裁片只验证卡片几何。两卡图是燃料和星琼，不能证明后备和星琼已到账。
+    def row(scene, expected):
+        with Image.open(Path("tests/fixtures/touch_power") / f"{scene}.png") as image:
+            pixels = np.asarray(image.convert("RGB"))
+        mask = (pixels.std(axis=2) > 7).astype(np.uint8)
+        stats = cv2.connectedComponentsWithStats(mask)[2][1:]
+        boxes = sorted(((int(x) + 470, int(y) + 268), (int(x + w) + 470, int(y + h) + 268))
+                       for x, y, w, h, area in stats if area > 1000)
+        assert len(boxes) == expected
+        return refill_amount._card_row(1280, boxes[0], boxes[-1], boxes[1] if expected == 3 else None)
+
+    three, two = row(first, 3), row(last, 2)
+    assert three["centers"] == [528, 752, 640]
+    assert two["centers"] == [584, 696]
+    assert refill_amount._recentered(three, two)
+    assert not refill_amount._recentered(three, row(first, 3))
+
+
+@pytest.mark.parametrize("case", [
+    "verified", "restart", "empty", "unsent", "occluded", "shifted", "jade_changed", "reserve_changed",
+    "purchasable", "same_frame", "lost", "fuel_visible", "missing_receipt", "outdated_stock",
+    "jitter_0", "jitter_1", "jitter_2", "jitter_5", "jitter_8", "jitter_25", "jitter_45",
+    "wrong_row", "one_moved", "too_narrow", "no_widths",
+])
+def test_last_fuel_with_reserve_keeps_both_other_cards(monkeypatch, active, case):
+    frame = Image.new("RGB", (1280, 720))
+    active.meter = 90
+    order = refill_amount._Order(active, "燃料", 7)
+    ui = Mock(_screenshot_seq=0)
+    ui.calculate_text_position.side_effect = lambda box, _: (box[0], box[2])
+    ui.calculate_click_position.side_effect = lambda p: tuple((a + b) // 2 for a, b in zip(*p))
+    active.api.gui.WindowFromPoint.return_value = active.window.hwnd
+    after = False
+
+    def take():
+        if not after or case != "same_frame":
+            ui._screenshot_seq += 1
+        return frame, 0, 1
+
+    def card(name, *_a, **_k):
+        offset = 56 if after else 112
+        if after and case.startswith("jitter_"):
+            offset = 112 - int(case.split("_")[1])
+        if "fuel" in name:
+            if after and case != "fuel_visible":
+                return None
+            x = 640
+        elif "reserved_trailblaze_power" in name:
+            x = 640 - offset + (8 if case == "shifted" and ui._screenshot_seq == 4 else 0)
+        else:
+            x = 640 + (112 if after and case == "one_moved" else offset)
+        y = 309 if after and case == "wrong_row" else 278
+        radius = 28 if after and case == "too_narrow" else 48
+        return (x - radius, y), (x + radius, y + 96)
+
+    def text(_frame, box):
+        if box[1] == 175:
+            return "开拓力补充"
+        if box[1] == 391:
+            if after and case == "purchasable":
+                return "消耗50星琼可兑换60开拓力"
+            return "取出等量后备开拓力" if after else "消耗1燃料可兑换60开拓力"
+        center = (box[0] + box[2]) // 2
+        if center == 640:
+            return "1"
+        if center > 640:
+            return "150" if after and case == "jade_changed" else "200"
+        return "4" if after and case == "reserve_changed" else "3"
+
+    ui.take_screenshot.side_effect = take
+    ui.find_element.side_effect = card
+    monkeypatch.setattr(refill_amount, "_text", text)
+    monkeypatch.setattr(refill_amount, "_confirm", lambda *_: (8, 9))
+    monkeypatch.setattr(refill_amount, "read_number", lambda *_a, **_k: 0 if case == "empty" else 1)
+    crop = supplement._crop((604, 362, 72, 29))
+    if case == "empty":
+        assert order.select(ui, crop, 0) is None
+        ui.click_element_with_pos.assert_not_called()
+        return
+    assert order.select(ui, crop, 1) == (8, 9)
+    active.before_confirm("燃料", 7, 1, 1, lambda: None, neighbors=order.neighbors)
+    if case == "unsent":
+        with pytest.raises(PowerError):
+            order.check_hidden(ui, "", "fuel")
+        assert not order.verified
+        return
+    after = True
+    if case == "restart":
+        active.pending = active.session.record.pop(RECEIPT)
+    if case == "missing_receipt":
+        active.session.record.pop(RECEIPT)
+    if case == "outdated_stock":
+        active.session.record[RECEIPT]["stock"] = 3
+    if case == "no_widths":
+        active.session.record[RECEIPT]["neighbors"].pop("widths")
+    if case == "occluded":
+        active.api.gui.WindowFromPoint.side_effect = lambda p: 999 if p[0] == 640 else active.window.hwnd
+    if case == "lost":
+        active.watch.lost = True
+
+    def probe(guard, check, *, verify):
+        assert guard is active and verify
+        check.check_hidden(ui, "", "fuel")
+
+    monkeypatch.setattr(refill_amount, "_visit", probe)
+    if case in ("verified", "restart"):
+        refill_amount.verify_stock(active, "燃料", 7, 1, 1)
+        assert ui._screenshot_seq == 4
+    else:
+        with pytest.raises(PowerError):
+            refill_amount.verify_stock(active, "燃料", 7, 1, 1)
+    ui.click_element_with_pos.assert_not_called()
 
 
 @pytest.mark.parametrize(("reserve", "fuel", "enabled"), [(True, False, True), (False, True, True),

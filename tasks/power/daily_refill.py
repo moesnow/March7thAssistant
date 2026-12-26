@@ -136,12 +136,13 @@ class DailyRefill:
         self.pending = None
         log.info("已核对上一笔补充的库存和到账余额，继续剩余挑战")
 
-    def before_confirm(self, source, balance, count, stock, recheck):
+    def before_confirm(self, source, balance, count, stock, recheck, *, neighbors=None):
         if self.pending or type(self.meter) is not int or not 0 <= self.meter < TARGET:
             raise PowerError("实训或上一笔补充状态不明")
         previous = self.session.record.get(RECEIPT)
         try:
-            self.record("pending", source=source, balance=balance, count=count, stock=stock, used=self.meter)
+            self.record("pending", source=source, balance=balance, count=count, stock=stock,
+                        used=self.meter, neighbors=neighbors)
             recheck()
         except BaseException:
             # 此处还在本线程的派发前回调里，尚未调用输入 API。

@@ -1,5 +1,6 @@
 """按已识别的数量输入框取用下一场所缺的资源，不使用最大值按钮。"""
 import re
+from hashlib import sha256
 from time import monotonic
 
 import cv2
@@ -10,7 +11,7 @@ from module.automation.automation import screenshot_retry_timeout
 from module.automation.input_base import limit_input_deadline, observe_input_dispatch
 from module.ocr import ocr
 from module.screen import screen
-from tasks.power.daily_refill import COST
+from tasks.power.daily_refill import COST, RECEIPT
 from tasks.power.policy import PowerError
 from tasks.power.readout import read_number
 from tasks.power.supplement import (
@@ -88,11 +89,93 @@ def _read_amount(ui, source):
     return value, _point(ui, field), _confirm(ui, frame)
 
 
+def _card_row(width, left, right, middle=None):
+    """记录同一行卡片的实际宽度与中心。三卡时燃料须独占中央位置。"""
+    boxes = [left, right] if middle is None else [left, right, middle]
+    widths = [b[0] - a[0] for a, b in boxes]
+    centers = [(a[0] + b[0]) // 2 for a, b in boxes]
+    rows = [(a[1] + b[1]) // 2 for a, b in boxes]
+    tolerance = min(widths) / 10
+    if (min(widths) <= 0 or max(widths) > 1.2 * min(widths) or max(rows) - min(rows) > tolerance
+            or not left[1][0] < width / 2 < right[0][0] or abs(centers[0] + centers[1] - width) > 2 * tolerance):
+        raise PowerError("补充资源卡片不在同一排或未居中")
+    if middle is not None and (not left[1][0] < middle[0][0] < width / 2 < middle[1][0] < right[0][0]
+                               or abs(centers[2] - width / 2) > tolerance):
+        raise PowerError("未确认燃料独占两张卡片之间的中央位置")
+    return {"centers": centers, "rows": rows, "widths": widths, "width": width}
+
+
+def _recentered(before, after):
+    """三卡变两卡时，两侧各移半个槽距。中央空隙应小于半张卡，不能再容下一张。"""
+    if (not before.get("widths") or before["width"] != after["width"]
+            or len(before["widths"]) != 3 or len(after["widths"]) != 2):
+        return False
+    old_width = min(before["widths"])
+    tolerance = old_width / 10
+    left, right = after["centers"]
+    gap = right - left - sum(after["widths"]) / 2
+    if not 0 < gap < old_width / 2:
+        return False
+    middle = before["centers"][2]
+    for i in range(2):
+        old, new = before["centers"][i], after["centers"][i]
+        if (abs(old - new) < old_width / 2 or abs(new - (old + middle) / 2) > tolerance
+                or abs(before["rows"][i] - after["rows"][i]) > tolerance
+                or abs(before["widths"][i] - after["widths"][i]) > tolerance):
+            return False
+    return True
+
+
+def _neighbors(ui, frame, guard, *, consumed):
+    """末瓶与后备余量并存时，只对比同一排的后备、星琼和居中布局。"""
+    def card(name):
+        return ui.find_element(f"./assets/images/share/power/trailblaze_power/{name}.png", "image", 0.9,
+                               relative=True, take_screenshot=False, scale_range=(0.9, 1.1))
+
+    left = card("reserved_trailblaze_power")
+    if not left:
+        return None
+    right = card("stellar_jade")
+    middle = None if consumed else card("fuel")
+    if not right or (not consumed and not middle):
+        raise PowerError("未确认后备和星琼卡片的相对位置")
+    pair = _card_row(frame.width, left, right, middle)
+    counts = []
+    for (x, y), (r, b) in (left, right):
+        if not y < 327 * frame.height / 720 < b:
+            raise PowerError("补充卡片不在同一行")
+        cx = (x + r) // 2
+        rect = (cx - round(36 * frame.width / 1280), round(362 * frame.height / 720),
+                cx + round(36 * frame.width / 1280), round(391 * frame.height / 720))
+        for area in ((x, y, r, b), rect):
+            point = ui.calculate_click_position(_point(ui, area))
+            if guard.api.gui.WindowFromPoint(point) != guard.window.hwnd:
+                raise PowerError("补充资源卡片被遮挡")
+        count = _number(_text(frame, rect))
+        if count is None:
+            raise PowerError("未确认剩余资源数量")
+        counts.append(count)
+    if not counts[0]:
+        raise PowerError("后备余量或卡片布局不匹配")
+    if consumed:
+        _, bottom, edge, _ = _rect(frame, CONFIRM)
+        text = _text(frame, (frame.width - edge, rect[3], edge, bottom))
+        if not _method_matches("后备开拓力", text):
+            raise PowerError("末瓶使用后未确认后备页面")
+    guard.check()
+    gap = (left[1][0], left[0][1], right[0][0], left[1][1])
+    if guard.api.gui.WindowFromPoint(ui.calculate_click_position(_point(ui, gap))) != guard.window.hwnd:
+        raise PowerError("燃料卡片位置被遮挡")
+    pair["counts"] = sha256(str(counts).encode()).hexdigest()
+    return pair
+
+
 class _Order:
     def __init__(self, guard, source, balance):
         self.guard, self.source, self.balance = guard, source, balance
         self.stock = self.count = self.remaining = None
         self.sent = self.verified = False
+        self.neighbors = None
 
     def click(self, ui, point, *, confirm=False):
         def check_point():
@@ -108,7 +191,8 @@ class _Order:
             if confirm:
                 if self.sent:
                     raise PowerError("本次补充已经发出")
-                self.guard.before_confirm(self.source, self.balance, self.count, self.stock, check_point)
+                self.guard.before_confirm(self.source, self.balance, self.count, self.stock, check_point,
+                                          neighbors=self.neighbors)
                 self.sent = True
 
         if getattr(ui.input_handler, "reports_dispatch", False) is not True:
@@ -119,6 +203,7 @@ class _Order:
 
     def check_hidden(self, ui, directory, template):
         # 缺图本身不能证明耗尽，另核对同一帧上剩余卡片的居中布局。
+        previous, previous_seq = None, None
         for _ in range(2):
             frame, _, _ = ui.take_screenshot()
 
@@ -131,6 +216,14 @@ class _Order:
             jade = card("stellar_jade")
             if not jade:
                 raise PowerError("未确认剩余补充卡片")
+            if self.sent and self.source == "燃料" and self.remaining == 0 and self.neighbors is not None:
+                pair = _neighbors(ui, frame, self.guard, consumed=True)
+                old = self.neighbors
+                if (not pair or pair["counts"] != old["counts"] or not _recentered(old, pair)
+                        or previous is not None and (previous != pair or ui._screenshot_seq <= previous_seq)):
+                    raise PowerError("燃料消失后剩余两卡的布局或库存不一致")
+                previous, previous_seq = pair, ui._screenshot_seq
+                continue
             if self.sent and self.remaining == 0 and jade[0][0] < frame.width / 2 < jade[1][0]:
                 other = "fuel" if self.source == "后备开拓力" else "reserved_trailblaze_power"
                 if card(other):
@@ -164,7 +257,8 @@ class _Order:
             raise PowerError("补充库存读数不一致")
         if not self._stock(stock):
             return None
-        for _ in range(2):
+        previous_seq = None
+        for index in range(2):
             frame, _, _ = ui.take_screenshot()
             top = _rect(frame, crop)[3]
             _, bottom, right, _ = _rect(frame, CONFIRM)
@@ -173,6 +267,11 @@ class _Order:
                     or not _method_matches(self.source, line)
                     or _number(_text(frame, _rect(frame, crop))) != stock):
                 raise PowerError("未确认补充方式及库存")
+            if self.source == "燃料" and stock == 1:
+                pair = _neighbors(ui, frame, self.guard, consumed=False)
+                if index and (self.neighbors != pair or pair and ui._screenshot_seq <= previous_seq):
+                    raise PowerError("末瓶使用前剩余资源有变")
+                self.neighbors, previous_seq = pair, ui._screenshot_seq
             button = _confirm(ui, frame)
         return button
 
@@ -219,6 +318,12 @@ def verify_stock(guard, source, balance, stock, count):
     order = _Order(guard, source, balance)
     order.sent = True
     order.remaining = stock - count
+    if source == "燃料" and stock == count == 1:
+        receipt = guard.pending or guard.session.record.get(RECEIPT)
+        if (not receipt or receipt.get("state") != "pending" or receipt.get("source") != source
+                or receipt.get("balance") != balance or receipt.get("stock") != 1 or receipt.get("count") != 1):
+            raise PowerError("缺少末瓶的原始操作记录")
+        order.neighbors = receipt.get("neighbors")
     with screenshot_retry_timeout(5):
         _visit(guard, order, verify=True)
         if not order.verified:
