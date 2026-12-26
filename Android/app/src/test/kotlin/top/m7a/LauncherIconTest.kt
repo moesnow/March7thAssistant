@@ -16,15 +16,33 @@ class LauncherIconTest {
         overrides[it] ?: COMPONENT_ENABLED_STATE_DEFAULT
     }
 
-    @Test fun allLaunchersOpenMainActivityWithTheirOwnNameAndIcon() {
-        val manifest = DocumentBuilderFactory.newInstance().newDocumentBuilder()
-            .parse(File("src/main/AndroidManifest.xml"))
+    private val manifest by lazy {
+        DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
+    }
+
+    @Test fun disablingAnAliasCannotTargetTheMainTask() {
+        val activities = manifest.getElementsByTagName("activity")
+        val byName = (0 until activities.length).map { activities.item(it) as Element }
+            .associateBy { it.getAttribute("android:name") }
+        val launcher = byName.getValue(".LauncherActivity")
+        // 显式空值表示无亲和性，省略该属性则与主任务相同。
+        assertTrue(launcher.hasAttribute("android:taskAffinity"))
+        assertEquals("", launcher.getAttribute("android:taskAffinity"))
+        assertEquals("true", launcher.getAttribute("android:excludeFromRecents"))
+        assertEquals("false", launcher.getAttribute("android:exported"))
+        val main = byName.getValue(".MainActivity")
+        assertFalse(main.hasAttribute("android:taskAffinity"))
+        assertEquals("singleTop", main.getAttribute("android:launchMode"))
+        assertEquals(0, main.getElementsByTagName("intent-filter").length)
+    }
+
+    @Test fun allLaunchersForwardWithTheirOwnNameAndIcon() {
         val aliases = manifest.getElementsByTagName("activity-alias")
         val byName = (0 until aliases.length).map { aliases.item(it) as Element }
             .associateBy { it.getAttribute("android:name") }
         fun checkAlias(name: String, enabled: Boolean, label: String, icon: String) {
             val alias = byName.getValue(name)
-            assertEquals(".MainActivity", alias.getAttribute("android:targetActivity"))
+            assertEquals(".LauncherActivity", alias.getAttribute("android:targetActivity"))
             assertEquals("true", alias.getAttribute("android:exported"))
             assertEquals(enabled.toString(), alias.getAttribute("android:enabled"))
             assertEquals(label, alias.getAttribute("android:label"))
