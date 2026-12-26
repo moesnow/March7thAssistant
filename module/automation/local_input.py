@@ -1,10 +1,29 @@
-import pyautogui
 import sys
 import time
 from math import ceil
 
 from module.automation.input_base import InputBase, begin_input_dispatch, input_deadline_reached
 from utils.pause import pause_ctl
+
+
+class _LazyPyAutoGUI:
+    """延迟加载 pyautogui：mouseinfo 在导入时读取 DISPLAY 环境变量，无显示环境会导入失败，
+    故推迟到首次实际输入；同时在加载时禁用其失败安全特性，防止意外中断。"""
+
+    _module = None
+
+    def _load(self):
+        if self._module is None:
+            import pyautogui as module
+            module.FAILSAFE = False
+            self._module = module
+        return self._module
+
+    def __getattr__(self, name):
+        return getattr(self._load(), name)
+
+
+pyautogui = _LazyPyAutoGUI()
 
 
 def _cursor_pinned():
@@ -27,8 +46,6 @@ def _cursor_pinned():
 
 class LocalInput(InputBase):
     reports_dispatch = True
-    # 禁用pyautogui的失败安全特性，防止意外中断
-    pyautogui.FAILSAFE = False
 
     def __init__(self, logger):
         self.logger = logger  # 初始化日志记录器

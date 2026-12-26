@@ -28,13 +28,21 @@ def host(window, qtbot):
     setTheme(old, save=False)
 
 
+@pytest.mark.parametrize("window", [{"control_backend": "local" if sys.platform in ("win32", "linux") else "cloud"}],
+                         indirect=True)
 def test_plain_card_and_expiring_outline(host, qtbot, tmp_path):
     from app.main_window import MainWindow
 
     page = host.settingInterface
-    key = 'local_control_mode' if sys.platform == 'win32' else 'browser_type'
+    # Linux 本地客户端：后台输入相关卡片不显示，用游戏路径卡片验证高亮动画。
+    if sys.platform == 'win32':
+        key, card_attr = 'local_control_mode', 'localControlModeCard'
+    elif sys.platform == 'linux':
+        key, card_attr = 'game_path', 'gamePathCard'
+    else:
+        key, card_attr = 'browser_type', 'browserTypeCard'
     mode = page.pages["run_mode"]
-    card = mode.host.localControlModeCard if sys.platform == "win32" else mode.host.browserTypeCard
+    card = getattr(mode.host, card_attr)
     original_style = card.card.styleSheet()
     assert MainWindow.navigate(host, 'setting:play_audio')
     assert page.currentCategory() == "after_run"

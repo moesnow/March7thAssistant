@@ -18,6 +18,11 @@ TOUCH_HIDDEN = {"daily_memory_one_enable", "daily_memory_one_team", "reward_achi
 # 浏览器云游戏和安卓设备上的云·星穹铁道 App 共用的设置；移动数据只有安卓设备会遇到。
 CLOUD_APP_SETTINGS = {"cloud_game_use_paid_time", "cloud_game_max_queue_time", "cloud_game_use_mobile_data"}
 ADB_ONLY_CLOUD_SETTINGS = {"cloud_game_use_mobile_data"}
+# 后台输入相关设置依赖 Win32 窗口消息，仅 Windows 可见；
+# Linux 本地客户端（Wine/Proton）为前台输入，这些开关不起作用。
+WINDOWS_ONLY_RUN_MODE_SETTINGS = {
+    "local_control_mode", "background_mouse_protection", "use_background_screenshot",
+}
 
 
 @dataclass(frozen=True)
@@ -32,10 +37,12 @@ class Visibility:
     adb_cloud: bool = False  # 安卓设备选了云·星穹铁道 App
     in_app_update: bool = False  # 是否支持应用内自动更新（Windows 与 Apple Silicon macOS 15+ 打包版）
     divergent_guide: bool = False
+    local_games: bool = False  # 本地客户端可在当前平台运行（Windows 与 Linux）
 
     @classmethod
     def read(cls, config, platform=None):
-        windows = (platform or sys.platform) == "win32"
+        platform = platform or sys.platform
+        windows = platform == "win32"
         in_app_update = supports_in_app_update(platform)
         backend, profile = configured_backend(config), configured_profile(config)
         invalid_backend = backend not in ("cloud", "adb", "local", "playcover")
@@ -48,7 +55,8 @@ class Visibility:
                    config.get_value("currencywars_strategy") in tuple(STRATEGY_NAMES), in_desktop_twin(),
                    config.get_value("unknowable_mode") == "庸众集",
                    backend == "adb" and client is not None and client.available and client.cloud,
-                   in_app_update, bool(config.get_value("divergent_guide_enable")))
+                   in_app_update, bool(config.get_value("divergent_guide_enable")),
+                   platform in ("win32", "linux"))
 
     def page(self, page):
         if page == "accounts":
@@ -65,7 +73,13 @@ class Visibility:
         if item.page == "run_mode" and item.section == "cloud":
             return item.id not in ADB_ONLY_CLOUD_SETTINGS
         if item.page == "run_mode" and item.section != "header":
-            return item.section == self.backend and (item.section != "local" or self.windows)
+            if item.section != self.backend:
+                return False
+            if item.section == "local" and not self.local_games:
+                return False
+            if not self.windows and item.id in WINDOWS_ONLY_RUN_MODE_SETTINGS:
+                return False
+            return True
         if item.id in {"update_via_launcher", "launcher_path", "launcher_title_name", "update_game_timeout",
                        "auto_lower_graphics_enable", "auto_set_resolution_enable"}:
             return self.backend == "local" and self.windows

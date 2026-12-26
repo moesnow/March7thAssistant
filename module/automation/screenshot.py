@@ -25,6 +25,11 @@ class Screenshot:
         if backend != "local":
             from module.game import get_game_controller
             return get_game_controller(backend).get_resolution()
+        if sys.platform == "linux":
+            # X11 窗口即客户区，无 Win32 客户区/边框换算。
+            from module.game import linux
+            size = linux.client_size(window.xid)
+            return size if size else (0, 0)
         import win32gui  # 延迟导入，避免非 Windows 平台报错
         left, top, right, bottom = win32gui.GetClientRect(window._hWnd)
         return right - left, bottom - top
@@ -45,6 +50,9 @@ class Screenshot:
     def get_window(title):
         if get_control_backend(cfg) != "local":
             return False
+        if sys.platform == "linux":
+            from module.game import linux
+            return linux.find_window(title, getattr(cfg, "game_process_name", None)) or False
         import pyautogui
         windows = pyautogui.getWindowsWithTitle(title)
         if windows:
@@ -138,6 +146,51 @@ class Screenshot:
             return get_game_controller(backend).capture_frame(crop=crop, prefer_frame=prefer_frame_screenshot, **options)
 
         window = Screenshot.get_window(title)
+        if window and sys.platform == "linux":
+            from module.game import linux
+            from .input_base import background_enabled
+            if window.minimized:
+                return False
+            required_background = (background_enabled(cfg) if require_background is None
+                                   else require_background) and title == cfg.game_title_name
+            use_background = required_background or (
+                cfg.use_background_screenshot if use_background_screenshot is None
+                else use_background_screenshot)
+            if not use_background:
+                # 前台截图：合成实际可见画面（含遮挡其上的弹层）；XWayland 下整屏
+                # XGetImage 为全黑，改为逐窗口合成，取不到时按失败处理。
+                geometry = linux.window_geometry(window.xid)
+                if geometry is None:
+                    return False
+                client_left, client_top = geometry["client_left"], geometry["client_top"]
+                client_width, client_height = geometry["client_width"], geometry["client_height"]
+                left = client_left + int(client_width * crop[0])
+                top = client_top + int(client_height * crop[1])
+                width = int(client_width * crop[2])
+                height = int(client_height * crop[3])
+                screenshot = linux.capture_visible_image(left, top, width, height)
+                if screenshot is None:
+                    return False
+            else:
+                # 后台截图：直接 XGetImage 游戏窗口自身，不受遮挡影响，
+                # 与 Windows 后台截图（PrintWindow）语义一致。
+                captured = linux.capture_window_image(window.xid, crop)
+                if captured is None:
+                    return False
+                screenshot, (left, top, width, height) = captured
+            real_width = window.client_width
+            if real_width > 1920 and (title != cfg.game_title_name or get_ui_profile(cfg).name == "pc_1080"):
+                screenshot_scale_factor = 1920 / real_width
+                screenshot = screenshot.resize((int(1920 * crop[2]), int(1080 * crop[3])))
+            else:
+                screenshot_scale_factor = 1
+            screenshot_pos = (
+                int(left),
+                int(top),
+                int(width * screenshot_scale_factor),
+                int(height * screenshot_scale_factor),
+            )
+            return screenshot, screenshot_pos, screenshot_scale_factor
         if window:
             from .input_base import background_enabled
             required_background = (background_enabled(cfg) if require_background is None else require_background) and title == cfg.game_title_name
@@ -221,4 +274,15 @@ class Screenshot:
                     return False
                 if running is False:
                     raise GameWindowLost(game_exit_message())
+        if (sys.platform == "linux" and not require_background
+                and title == getattr(cfg, "game_title_name", None)):
+            # 窗口消失时区分“正在启动/重建窗口”与“游戏已退出”，后者交给上层重启游戏。
+            from module.game import linux
+            process_name = getattr(cfg, "game_process_name", None)
+            try:
+                running = linux.process_running(process_name) if process_name else None
+            except Exception:
+                running = None
+            if running is False:
+                raise GameWindowLost(game_exit_message())
         return False

@@ -143,7 +143,7 @@ def values(platform):
 def test_windows_and_linux_keep_their_three_cards():
     assert values("win32") == values("linux") == ["local", "cloud", "adb"]
     assert [o.available for o in backend.options("win32")] == [True, True, True]
-    assert [o.available for o in backend.options("linux")] == [False, True, True]
+    assert [o.available for o in backend.options("linux")] == [True, True, True]
     assert not any(o.experimental for o in backend.options("win32"))
 
 

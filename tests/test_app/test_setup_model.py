@@ -48,7 +48,12 @@ def test_tasks_settings_run_page_and_overview_update(editable, qtbot, tmp_path, 
     assert model.set_game(game, True).ok
     host = window.settingInterface.pages["run_mode"].host
     assert host.gamePathCard.card.contentLabel.text() == str(game)
-    assert host.gamePathCard.comboBox.currentData() == "epic"
+    combo = host.gamePathCard.comboBox
+    if sys.platform == "win32":
+        assert combo.currentData() == "epic"
+    else:
+        # Linux 下拉框没有 Epic 项，无法显示的设置回退到第一项「直接启动」。
+        assert combo.currentData() == combo.itemData(0)
     assert model.game().path == str(game)
     if sys.platform == "win32":
         assert model.run_info().show_refresh
@@ -319,6 +324,43 @@ def test_reopening_uses_new_configured_game_even_if_old_search_is_still_running(
     assert [item.path for item in model.candidates()] == ["second/StarRail.exe"]
     model.begin(False)
     assert not model.candidates()
+
+
+def test_setup_search_shows_wine_and_flatpak_candidates(editable, qtbot, tmp_path, monkeypatch):
+    model = editable.setupModel
+    model.begin(False)
+    wine_path = tmp_path / "wine" / "StarRail.exe"
+    flatpak_path = tmp_path / "flatpak" / "StarRail.exe"
+    for path in (wine_path, flatpak_path):
+        path.parent.mkdir(parents=True)
+        path.touch()
+    monkeypatch.setattr(setup.game_search, "search_games", lambda configured: [
+        setup.game_search.Found(str(wine_path), "wine"),
+        setup.game_search.Found(str(flatpak_path), "flatpak"),
+    ])
+    with qtbot.waitSignal(model.searchFinished):
+        model.search_game()
+    candidates = model.candidates()
+    assert [item.source for item in candidates] == ["wine", "flatpak"]
+    assert [item.source_text for item in candidates] == ["Wine", "Honkers 启动器"]
+
+    assert model.set_game(str(flatpak_path), False).ok
+    assert cfg.get_value("game_path") == str(flatpak_path)
+    assert cfg.get_value("game_launch_method") == "flatpak"
+    assert model.set_game(str(wine_path), False).ok
+    assert cfg.get_value("game_launch_method") == "direct"
+
+
+def test_setup_unchanged_epic_does_not_overwrite_external_direct(editable, tmp_path):
+    model = editable.setupModel
+    path = tmp_path / "StarRail.exe"
+    path.touch()
+    cfg.set_values({"game_path": str(path), "game_launch_method": "epic"})
+    model.begin(False)
+    assert model.game() is not None
+    cfg.set_value("game_launch_method", "direct")
+    assert model.set_game(path, True).ok
+    assert cfg.get_value("game_launch_method") == "direct"
 
 
 def test_summary_uses_saved_action_for_each_mode(editable, monkeypatch):
