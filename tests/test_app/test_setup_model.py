@@ -351,6 +351,18 @@ def test_setup_search_shows_wine_and_flatpak_candidates(editable, qtbot, tmp_pat
     assert cfg.get_value("game_launch_method") == "direct"
 
 
+def test_setup_unchanged_epic_does_not_overwrite_external_direct(editable, tmp_path):
+    model = editable.setupModel
+    path = tmp_path / "StarRail.exe"
+    path.touch()
+    cfg.set_values({"game_path": str(path), "game_launch_method": "epic"})
+    model.begin(False)
+    assert model.game() is not None
+    cfg.set_value("game_launch_method", "direct")
+    assert model.set_game(path, True).ok
+    assert cfg.get_value("game_launch_method") == "direct"
+
+
 def test_summary_uses_saved_action_for_each_mode(editable, monkeypatch):
     model = editable.setupModel
     cfg.set_values({"scheduled_tasks": [], "after_finish": "None", "autostart_gui_task": ""})

@@ -249,7 +249,11 @@ class SetupModel(QObject):
         if epic:
             return "epic"
         item = self._candidate_for(path)
-        return _LAUNCH_METHOD_BY_SOURCE.get(item.source) if item is not None else None
+        if item is not None:
+            method = _LAUNCH_METHOD_BY_SOURCE.get(item.source)
+            if method is not None:
+                return method
+        return game_search.launch_method_for_path(path)
 
     def game(self) -> GameCandidate | None:
         path, epic = self._game_values()
@@ -269,10 +273,12 @@ class SetupModel(QObject):
         current_method = self.config.get_value("game_launch_method", "direct")
         current_epic = current_method == "epic"
         before_path, before_epic = self._game_before or (current_path, current_epic)
+        path_changed = game_search.path_key(path) not in (
+            game_search.path_key(before_path), game_search.path_key(current_path))
         values = {}
-        if game_search.path_key(path) not in (game_search.path_key(before_path), game_search.path_key(current_path)):
+        if path_changed:
             values["game_path"] = path
-        desired = self._launch_method_for(path, epic)
+        desired = self._launch_method_for(path, epic) if path_changed else None
         if desired is None and epic != before_epic and epic != current_epic:
             desired = "epic" if epic else "direct"
         if desired is not None and desired != current_method:
