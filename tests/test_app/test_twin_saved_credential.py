@@ -302,7 +302,7 @@ def test_intro_actions(qtbot, monkeypatch, storage):
     assert not dialog._credentials_button.isHidden()
     labels = [label.text() for label in dialog._pointLabels]
     assert len(labels) == 5
-    assert labels[1] == ui.tr("通过“自动登录”保存Windows密码至本地凭证，后续启动无需输入密码")
+    assert labels[1] == ui.tr("通过“自动登录”保存 Windows 密码至本地凭证，后续启动无需输入密码")
 
 
 @pytest.mark.parametrize("action", ["save", "delete", "read-error"])

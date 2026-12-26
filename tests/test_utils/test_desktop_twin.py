@@ -268,45 +268,51 @@ def test_custom_shell_override_lifecycle(monkeypatch, tmp_path):
     from utils import desktop_twin_shell as dts
 
     monkeypatch.setattr(dts.sys, "platform", "win32")
+    registered = []
+    monkeypatch.setattr(dts.atexit, "register", registered.append)
     store = {}
     fake_winreg = _make_fake_winreg(store)
     monkeypatch.setitem(sys.modules, "winreg", fake_winreg)
     record = tmp_path / "override.json"
     key_id = ("HKCU", dts.POLICIES_SYSTEM_KEY)
 
-    # 1. 原先不存在 Shell 时，activate 写入，restore 删除并清理记录。
-    ov = dts.CustomShellOverride(record)
-    assert ov.activate('"C:\\app\\m7a.exe" --desktop-twin-shell') is True
-    assert ov.active is True
-    assert store[key_id]["Shell"] == ('"C:\\app\\m7a.exe" --desktop-twin-shell', fake_winreg.REG_SZ)
-    assert record.is_file()
-    assert ov.restore() is True
-    assert ov.active is False
-    assert "Shell" not in store[key_id]
-    assert not record.exists()
+    try:
+        # 1. 原先不存在 Shell 时，activate 写入，restore 删除并清理记录。
+        ov = dts.CustomShellOverride(record)
+        assert ov.activate('"C:\\app\\m7a.exe" --desktop-twin-shell') is True
+        assert ov.active is True
+        assert len(registered) == 1
+        assert store[key_id]["Shell"] == ('"C:\\app\\m7a.exe" --desktop-twin-shell', fake_winreg.REG_SZ)
+        assert record.is_file()
+        assert ov.restore() is True
+        assert ov.active is False
+        assert "Shell" not in store[key_id]
+        assert not record.exists()
 
-    # 2. 原先存在 Shell（含类型）时，双次 activate 仍保留最原始值，restore 精确还原。
-    store[key_id]["Shell"] = ("%SystemRoot%\\custom.exe", fake_winreg.REG_EXPAND_SZ)
-    assert ov.activate("cmd1") is True
-    assert ov.activate("cmd2") is True
-    assert store[key_id]["Shell"] == ("cmd2", fake_winreg.REG_SZ)
-    assert ov.restore() is True
-    assert store[key_id]["Shell"] == ("%SystemRoot%\\custom.exe", fake_winreg.REG_EXPAND_SZ)
-    assert not record.exists()
+        # 2. 原先存在 Shell（含类型）时，双次 activate 仍保留最原始值，restore 精确还原。
+        store[key_id]["Shell"] = ("%SystemRoot%\\custom.exe", fake_winreg.REG_EXPAND_SZ)
+        assert ov.activate("cmd1") is True
+        assert ov.activate("cmd2") is True
+        assert store[key_id]["Shell"] == ("cmd2", fake_winreg.REG_SZ)
+        assert ov.restore() is True
+        assert store[key_id]["Shell"] == ("%SystemRoot%\\custom.exe", fake_winreg.REG_EXPAND_SZ)
+        assert not record.exists()
 
-    # 3. 外部已修改 Shell 时，restore 不覆盖外部值。
-    assert ov.activate("cmd3") is True
-    store[key_id]["Shell"] = ("external.exe", fake_winreg.REG_SZ)
-    assert ov.restore() is True
-    assert store[key_id]["Shell"] == ("external.exe", fake_winreg.REG_SZ)
-    assert not record.exists()
+        # 3. 外部已修改 Shell 时，restore 不覆盖外部值。
+        assert ov.activate("cmd3") is True
+        store[key_id]["Shell"] = ("external.exe", fake_winreg.REG_SZ)
+        assert ov.restore() is True
+        assert store[key_id]["Shell"] == ("external.exe", fake_winreg.REG_SZ)
+        assert not record.exists()
 
-    # 4. recover_stale_shell_override 遇 PermissionError 静默返回 False。
-    assert ov.activate("cmd4") is True
-    def deny(*args, **kwargs):
-        raise PermissionError("access denied")
-    monkeypatch.setattr(fake_winreg, "OpenKey", deny)
-    assert dts.recover_stale_shell_override(record) is False
+        # 4. recover_stale_shell_override 遇 PermissionError 静默返回 False。
+        assert ov.activate("cmd4") is True
+        def deny(*args, **kwargs):
+            raise PermissionError("access denied")
+        monkeypatch.setattr(fake_winreg, "OpenKey", deny)
+        assert dts.recover_stale_shell_override(record) is False
+    finally:
+        record.unlink(missing_ok=True)
 
 
 def test_run_shell_host_console_failsafe(monkeypatch):
@@ -318,6 +324,7 @@ def test_run_shell_host_console_failsafe(monkeypatch):
     monkeypatch.setattr(dts, "recover_stale_shell_override", lambda: False)
     monkeypatch.setattr(dts, "current_session_id", lambda: 1)
     monkeypatch.setattr(dts, "is_rdp_child_session", lambda sid=None: False)
+    monkeypatch.setattr(dts, "host_connection_pending", lambda: False)
 
     launched = []
     monkeypatch.setattr(dts, "_launch_fallback_explorer", lambda: launched.append(True))
@@ -331,7 +338,16 @@ def test_run_shell_host_console_failsafe(monkeypatch):
     assert dts.run_shell_host() == 0
     assert launched == []
 
+    # 普通 RDP 会话（无宿主持有连接互斥体）也应立即恢复 Explorer。
+    launched.clear()
+    monkeypatch.setattr(dts, "current_session_id", lambda: 2)
+    monkeypatch.setattr(dts, "is_rdp_child_session", lambda sid=None: True)
+    monkeypatch.setattr(dts, "_taskbar_exists", lambda: False)
+    assert dts.run_shell_host() == 0
+    assert launched == [True]
 
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 注册表显示设置")
 def test_prepare_fullscreen_game_settings_uses_utils_game_options(monkeypatch, tmp_path):
     import utils.game_options as game_options
     import utils.registry.game_auto_hdr as auto_hdr
@@ -359,20 +375,36 @@ def test_managed_gui_has_distinct_local_instance_keys():
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows 进程会话")
 def test_launch_game_in_session_reuses_running_or_starts_fullscreen(monkeypatch, tmp_path):
+    import os
     from types import SimpleNamespace
 
     game_exe = tmp_path / "StarRail.exe"
+    other_exe = tmp_path / "other" / "StarRail.exe"
     game_exe.write_bytes(b"")
+    other_exe.parent.mkdir()
+    other_exe.write_bytes(b"")
     config = SimpleNamespace(get_value=lambda key, default=None: str(game_exe) if key == "game_path" else default)
     identity = SessionIdentity(7, 200)
     monkeypatch.setattr(desktop_twin, "check_game_config", Mock())
-    monkeypatch.setattr(desktop_twin, "game_running_in_session", Mock(return_value=True))
+    monkeypatch.setattr(
+        desktop_twin, "running_game_paths_in_session",
+        Mock(return_value=[os.path.normcase(os.path.abspath(str(game_exe)))]),
+    )
     launch_mock = Mock()
     monkeypatch.setattr(desktop_twin, "ScheduledLauncher", lambda: launch_mock)
     assert desktop_twin.launch_game_in_session(identity, config, logger=Mock()) is False
     launch_mock.start_program.assert_not_called()
 
-    monkeypatch.setattr(desktop_twin, "game_running_in_session", Mock(return_value=False))
+    # 不同路径的同名客户端不能被误复用。
+    monkeypatch.setattr(
+        desktop_twin, "running_game_paths_in_session",
+        Mock(return_value=[os.path.normcase(os.path.abspath(str(other_exe)))]),
+    )
+    with pytest.raises(desktop_twin.DesktopTwinError, match="其他路径"):
+        desktop_twin.launch_game_in_session(identity, config, logger=Mock())
+    launch_mock.start_program.assert_not_called()
+
+    monkeypatch.setattr(desktop_twin, "running_game_paths_in_session", Mock(return_value=[]))
     monkeypatch.setattr(desktop_twin, "_prepare_fullscreen_game_settings", Mock())
     import utils.temporary_graphics as tg
     monkeypatch.setattr(tg, "recover_temporary_graphics", Mock())

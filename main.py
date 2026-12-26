@@ -492,12 +492,51 @@ except InvalidGameConnection as error:
     run_session.finish(EXIT_FAILED)
     sys.exit(EXIT_FAILED)
 
+def _start_desktop_twin_watcher(context, control_file, *, rotation_parent=False):
+    """监控宿主与分身连接；断开或宿主退出时通知任务或轮流父进程协作式停止。"""
+    import threading
+    from utils.pause import COMMAND_STOP, write_command
+
+    def _watch():
+        while True:
+            time.sleep(1.0)
+            try:
+                info = context.check(require_active=False)
+                active = bool(info.active)
+            except Exception:
+                active = False
+            if not active:
+                if (rotation_parent or pause_ctl.enabled) and control_file:
+                    try:
+                        write_command(control_file, COMMAND_STOP)
+                    except OSError:
+                        pass
+                else:
+                    log.warning("桌面分身已断开或宿主已退出，停止当前分身任务")
+                    restore_temporary_graphics(final=True, blocking=False)
+                    run_session.note(status=STATUS_STOPPED, reason="desktop_twin_disconnected",
+                                     error="桌面分身已断开或宿主已退出")
+                    run_session.finish(EXIT_STOPPED)
+                    os._exit(EXIT_STOPPED)
+                return
+
+    thread = threading.Thread(target=_watch, name="M7ADesktopTwinWatch", daemon=True)
+    thread.start()
+    return thread
+
+
 from module.accounts.runtime import AccountError, begin_account_run
 
 try:
     if args.account == "all" or os.getenv("M7A_ROTATION_PARENT"):
         from module.accounts.rotation import join_parent, rotate
         if args.account == "all":
+            if desktop_twin_context:
+                _start_desktop_twin_watcher(
+                    desktop_twin_context,
+                    run_session.record.get("control_file"),
+                    rotation_parent=True,
+                )
             rotation_code = rotate(run_session, cfg, args)
             run_session.finish(rotation_code)
             sys.exit(rotation_code)
@@ -603,39 +642,6 @@ def _force_stop():
 
 
 pause_ctl.on_stop_timeout = _force_stop
-
-
-def _start_desktop_twin_watcher(context, control_file):
-    """监控宿主与分身连接；断开或宿主退出时通知任务协作式停止。"""
-    import threading
-    from utils.pause import COMMAND_STOP, write_command
-
-    def _watch():
-        while True:
-            time.sleep(1.0)
-            try:
-                info = context.check(require_active=False)
-                active = bool(info.active)
-            except Exception:
-                active = False
-            if not active:
-                if pause_ctl.enabled and control_file:
-                    try:
-                        write_command(control_file, COMMAND_STOP)
-                    except OSError:
-                        pass
-                else:
-                    log.warning("桌面分身已断开或宿主已退出，停止当前分身任务")
-                    restore_temporary_graphics(final=True, blocking=False)
-                    run_session.note(status=STATUS_STOPPED, reason="desktop_twin_disconnected",
-                                     error="桌面分身已断开或宿主已退出")
-                    run_session.finish(EXIT_STOPPED)
-                    os._exit(EXIT_STOPPED)
-                return
-
-    thread = threading.Thread(target=_watch, name="M7ADesktopTwinWatch", daemon=True)
-    thread.start()
-    return thread
 
 
 if desktop_twin_context and not os.getenv("M7A_ROTATION_PARENT"):

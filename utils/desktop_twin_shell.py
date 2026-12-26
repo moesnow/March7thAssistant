@@ -13,13 +13,17 @@ SHELL_ARG = "--desktop-twin-shell"
 POLICIES_SYSTEM_KEY = r"Software\Microsoft\Windows\CurrentVersion\Policies\System"
 SHELL_VALUE_NAME = "Shell"
 _WAIT_OBJECT_0 = 0
+_WAIT_TIMEOUT = 0x00000102
 _WAIT_INTERVAL_MS = 5000
+_HOST_CONFIRM_TIMEOUT_MS = 10000
+_HOST_CONFIRM_POLL_MS = 250
 _EVENT_MODIFY_STATE = 0x0002
 _SYNCHRONIZE = 0x00100000
 _SW_HIDE = 0
 _WTS_CLIENT_PROTOCOL_TYPE = 16
 _WTS_PROTOCOL_TYPE_RDP = 2
 _TEST_BYPASS_ENV = "MARCH7TH_DESKTOP_TWIN_SHELL_TEST"
+_CONNECTION_MUTEX_NAME = r"Global\March7thAssistant_DesktopTwin"
 _CTRL_STOP_EVENTS = frozenset((0, 2, 5, 6))  # CTRL_C / CTRL_CLOSE / CTRL_LOGOFF / CTRL_SHUTDOWN
 
 
@@ -34,8 +38,59 @@ def shell_session_event_name(session_id: int) -> str:
     return f"Session\\{sid}\\March7thAssistant_DesktopTwinShell_{sid}"
 
 
+def shell_local_ack_event_name(session_id: int) -> str:
+    """子会话等待宿主确认归属的 Local 命名事件名。"""
+    return f"Local\\March7thAssistant_DesktopTwinShellAck_{int(session_id)}"
+
+
+def shell_session_ack_event_name(session_id: int) -> str:
+    """主会话向确认归属的子会话发送确认信号的 Session\\<id> 路径。"""
+    sid = int(session_id)
+    return f"Session\\{sid}\\March7thAssistant_DesktopTwinShellAck_{sid}"
+
+
 def shell_event_name(session_id: int) -> str:
     return shell_local_event_name(session_id)
+
+
+def host_connection_pending() -> bool:
+    """检查当前是否有桌面分身宿主正在持有连接互斥体。"""
+    if sys.platform != "win32":
+        return False
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenMutexW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel32.OpenMutexW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    handle = kernel32.OpenMutexW(_SYNCHRONIZE, False, _CONNECTION_MUTEX_NAME)
+    if handle:
+        kernel32.CloseHandle(handle)
+        return True
+    return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED：另一账户/提权上下文正在持有
+
+
+def confirm_shell_host(session_id: int) -> bool:
+    """宿主核对子会话归属后，通知外壳确认本次会话属于桌面分身。"""
+    if sys.platform != "win32":
+        return False
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenEventW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel32.OpenEventW.restype = wintypes.HANDLE
+    kernel32.SetEvent.argtypes = (wintypes.HANDLE,)
+    kernel32.SetEvent.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    handle = kernel32.OpenEventW(_EVENT_MODIFY_STATE, False, shell_session_ack_event_name(session_id))
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.SetEvent(handle))
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def current_session_id() -> int:
@@ -344,12 +399,14 @@ def run_shell_host() -> int:
     """在子会话内静默驻留，直至收到退出事件或系统注销信号。"""
     if sys.platform != "win32":
         return 1
+    import time
     from ctypes import wintypes
 
     _hide_console_window()
     recover_stale_shell_override()
     sid = current_session_id()
-    if not is_rdp_child_session(sid) and os.environ.get(_TEST_BYPASS_ENV) != "1":
+    bypass = os.environ.get(_TEST_BYPASS_ENV) == "1"
+    if not bypass and (not is_rdp_child_session(sid) or not host_connection_pending()):
         if not _taskbar_exists():
             _launch_fallback_explorer()
         return 0
@@ -361,6 +418,10 @@ def run_shell_host() -> int:
     kernel32.SetEvent.restype = wintypes.BOOL
     kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
     kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.WaitForMultipleObjects.argtypes = (
+        wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE), wintypes.BOOL, wintypes.DWORD,
+    )
+    kernel32.WaitForMultipleObjects.restype = wintypes.DWORD
     kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
     kernel32.CloseHandle.restype = wintypes.BOOL
 
@@ -370,6 +431,9 @@ def run_shell_host() -> int:
         event = kernel32.CreateEventW(None, True, False, None)
     if not event:
         raise ctypes.WinError(ctypes.get_last_error())
+    ack_event = kernel32.CreateEventW(None, True, False, shell_local_ack_event_name(sid))
+    if not ack_event:
+        ack_event = kernel32.CreateEventW(None, True, False, None)
 
     handler_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
 
@@ -384,10 +448,39 @@ def run_shell_host() -> int:
     kernel32.SetConsoleCtrlHandler.restype = wintypes.BOOL
     registered = bool(kernel32.SetConsoleCtrlHandler(_on_ctrl, True))
     try:
+        if not bypass:
+            # 必须等宿主核对子会话归属并发出 ack_event 才进入保活驻留，
+            # 否则普通远程桌面（崩溃残留外壳触发）会立刻恢复启动 Explorer。
+            confirmed = False
+            deadline = time.monotonic() + (_HOST_CONFIRM_TIMEOUT_MS / 1000.0)
+            wait_handles = (wintypes.HANDLE * 2)(event, ack_event) if ack_event else None
+            while time.monotonic() < deadline:
+                if wait_handles is not None:
+                    result = kernel32.WaitForMultipleObjects(2, wait_handles, False, _HOST_CONFIRM_POLL_MS)
+                    if result == _WAIT_OBJECT_0:
+                        return 0
+                    if result == _WAIT_OBJECT_0 + 1:
+                        confirmed = True
+                        break
+                    if result != _WAIT_TIMEOUT:
+                        break
+                else:
+                    result = kernel32.WaitForSingleObject(event, _HOST_CONFIRM_POLL_MS)
+                    if result == _WAIT_OBJECT_0:
+                        return 0
+                if not host_connection_pending():
+                    break
+            if not confirmed:
+                recover_stale_shell_override()
+                if not _taskbar_exists():
+                    _launch_fallback_explorer()
+                return 0
         while kernel32.WaitForSingleObject(event, _WAIT_INTERVAL_MS) != _WAIT_OBJECT_0:
             pass
     finally:
         if registered:
             kernel32.SetConsoleCtrlHandler(_on_ctrl, False)
+        if ack_event:
+            kernel32.CloseHandle(ack_event)
         kernel32.CloseHandle(event)
     return 0

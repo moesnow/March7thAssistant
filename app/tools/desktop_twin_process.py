@@ -16,16 +16,39 @@ _POLL_INTERVAL_MS = 200
 _STARTUP_TIMEOUT_S = 30.0
 
 
-def _terminate_worker_tree(pid: int, expected_create_time: float | None = None) -> bool:
-    """只终止 CLI 任务进程及其非游戏子进程，保留分身会话中的游戏窗口。"""
+def _pid_alive_with_create_time(pid: int, expected_create_time: float | None = None) -> bool:
+    """检查指定 PID（及可选创建时间）对应的原进程是否仍存活。"""
     if pid <= 0:
         return False
+    try:
+        proc = psutil.Process(pid)
+        if expected_create_time is not None:
+            actual = proc.create_time()
+            if abs(actual - float(expected_create_time)) >= 1.0:
+                return False
+        if proc.status() == psutil.STATUS_ZOMBIE:
+            return False
+        return proc.is_running()
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.AccessDenied:
+        return psutil.pid_exists(pid)
+    except psutil.Error:
+        return False
+
+
+def _terminate_worker_tree(pid: int, expected_create_time: float | None = None) -> bool:
+    """只终止 CLI 任务进程及其非游戏子进程，保留分身会话中的游戏窗口。"""
+    if not _pid_alive_with_create_time(pid, expected_create_time):
+        return True
     try:
         root = psutil.Process(pid)
         if expected_create_time is not None:
             actual = root.create_time()
             if abs(actual - float(expected_create_time)) >= 1.0:
-                return False
+                return True
+    except psutil.NoSuchProcess:
+        return True
     except psutil.Error:
         return False
 
@@ -54,7 +77,7 @@ def _terminate_worker_tree(pid: int, expected_create_time: float | None = None) 
             pass
     if alive:
         psutil.wait_procs(alive, timeout=1.0)
-    return True
+    return not _pid_alive_with_create_time(pid, expected_create_time)
 
 
 class DesktopTwinProcess(QObject):
@@ -243,14 +266,28 @@ class DesktopTwinProcess(QObject):
 
     def kill(self) -> None:
         if self._pid > 0:
-            _terminate_worker_tree(self._pid, self._pid_create_time)
-        else:
-            self._cleanup_launcher(cancel=True)
-        if self._state == QProcess.Running:
-            self._poll()
+            stopped = _terminate_worker_tree(self._pid, self._pid_create_time)
             if self._state == QProcess.Running:
+                self._poll()
+                if self._state == QProcess.Running and stopped:
+                    self._drain_log_file()
+                    self._finish(-1, QProcess.CrashExit)
+            return
+
+        self._cleanup_launcher(cancel=True)
+        if self._state != QProcess.Running:
+            return
+        self._poll()
+        if self._state != QProcess.Running:
+            return
+        if self._pid > 0:
+            stopped = _terminate_worker_tree(self._pid, self._pid_create_time)
+            if stopped and self._state == QProcess.Running:
                 self._drain_log_file()
                 self._finish(-1, QProcess.CrashExit)
+            return
+        self._drain_log_file()
+        self._finish(-1, QProcess.CrashExit)
 
     def waitForFinished(self, msecs: int = 3000) -> bool:
         deadline = time.monotonic() + max(0, msecs) / 1000.0

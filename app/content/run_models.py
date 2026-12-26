@@ -219,7 +219,12 @@ class RunHistory(QObject):
         else:
             return None
         command["account"] = account
-        return None if task_launch_block_reason(command, cfg) else command
+        parent = self.parent()
+        return None if task_launch_block_reason(
+            command, cfg,
+            desktop_twin_active=getattr(parent, "_desktop_twin_session", None) is not None,
+            desktop_twin_hosting=bool(getattr(parent, "_desktop_twin_hosting", False)),
+        ) else command
 
     def retry_text(self, entry):
         command = self._retry_command(entry)

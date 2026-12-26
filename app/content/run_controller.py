@@ -143,6 +143,7 @@ class RunController(QObject):
         self._log_offset = 0
         self._log_identity = None
         self._desktop_twin_session = None
+        self._desktop_twin_hosting = False
         self._desktop_twin_viewport = None
         self._finish_skipped = False
         self._account_arg = None
@@ -623,11 +624,24 @@ class RunController(QObject):
         self.appendLog(reason + '\n')
         log.warning(reason)
 
+    def _accounts_active(self, model) -> bool:
+        if not model or model.binding_blocked():
+            return False
+        if model.active():
+            return True
+        return bool(
+            self._desktop_twin_session is not None
+            and sys.platform == "win32"
+            and getattr(model, "_index", {}).get("enabled")
+            and model.accounts()
+        )
+
     def _account_for(self, command):
         from module.accounts.runtime import IGNORED, ROTATABLE
         model = getattr(self.parent(), "accountModel", None)
         if model and model.binding_blocked():
             return None
+        active = self._accounts_active(model)
         if isinstance(command, dict):
             program = command.get("program", "self")
             if program != "self":
@@ -637,10 +651,10 @@ class RunController(QObject):
                 selected = command["account"]
                 if selected != "all":
                     return selected
-                return "all" if model and model.active() and task in ROTATABLE else None
+                return "all" if active and task in ROTATABLE else None
         else:
             task = command
-        return model.current() if model and model.active() and task not in IGNORED else None
+        return model.current() if active and task not in IGNORED else None
 
     def _account_problem(self, task):
         model = getattr(self.parent(), "accountModel", None)
@@ -650,7 +664,7 @@ class RunController(QObject):
         uid = task.get("account") if isinstance(task, dict) else None
         if not uid or uid == "all" or task.get("program", "self") not in ("self", "workflow"):
             return ""
-        if not model or not model.active() or not any(a.uid == uid for a in model.accounts()):
+        if not self._accounts_active(model) or not any(a.uid == uid for a in model.accounts()):
             return tr("指定的账号不可用，本次任务已跳过")
         return ""
 
@@ -663,6 +677,7 @@ class RunController(QObject):
         return problem or task_launch_block_reason(
             command, cfg, check_saved_config=check_saved_config,
             desktop_twin_active=self._desktop_twin_session is not None,
+            desktop_twin_hosting=self._desktop_twin_hosting,
         )
 
     def _shouldUseDesktopTwin(self, task_id, *, is_workflow=False, is_external=False):
@@ -914,8 +929,14 @@ class RunController(QObject):
             timer.deleteLater()
         return timer is not None
 
-    def _schedulePostAction(self, action):
-        if (in_desktop_twin() or self._desktop_twin_session is not None) and action != "Exit":
+    def _schedulePostAction(self, action, *, desktop_twin=False):
+        is_twin = bool(
+            desktop_twin
+            or in_desktop_twin()
+            or self._desktop_twin_session is not None
+            or self._desktop_twin_hosting
+        )
+        if is_twin and action != "Exit":
             self.appendLog("桌面分身运行期间已跳过系统完成后操作\n")
             return
         self._cancelPendingPostAction()
@@ -928,6 +949,10 @@ class RunController(QObject):
             if self._pending_post_action_timer is not timer:
                 return
             self._cancelPendingPostAction()
+            if (is_twin or self._desktop_twin_hosting or self._desktop_twin_session is not None) and action != "Exit":
+                self.logMessage.emit("桌面分身运行期间已跳过系统完成后操作\n")
+                self.changed.emit()
+                return
             self.logMessage.emit(f"开始执行完成后操作: {label}\n")
             threading.Thread(target=self._perform_post_action, args=(action,), daemon=True).start()
             self.changed.emit()
@@ -1334,9 +1359,11 @@ class RunController(QObject):
                         self.appendLog(f"发送停止清理指令失败: {e}\n")
                 self._killProcessTree(pid)
             else:
-                self.process.terminate()
-                # 等待一段时间，如果还没结束就强制杀死
-                QTimer.singleShot(3000, self._forceKillProcess)
+                proc = self.process
+                proc.terminate()
+                # 等待一段时间，如果还没结束就强制杀死（仅针对原进程对象）
+                if proc is self.process and proc.state() == QProcess.Running:
+                    QTimer.singleShot(3000, lambda target=proc: self._forceKillProcess(target))
 
     def stopOwnedTasksOnExit(self):
         if not self._hasActiveStartedProcess():
@@ -1454,8 +1481,10 @@ class RunController(QObject):
                 except Exception:
                     pass
 
-    def _forceKillProcess(self):
+    def _forceKillProcess(self, target=None):
         """强制结束进程"""
+        if target is not None and target is not self.process:
+            return
         if self.process and self.process.state() == QProcess.Running:
             self.appendLog("强制终止进程...\n")
             pid = self.process.processId()
@@ -1912,7 +1941,12 @@ class RunController(QObject):
                             self.appendLog('当前任务存在链式后续任务，已跳过完成后操作' + "\n")
                         else:
                             try:
-                                self._schedulePostAction(post_action)
+                                from_twin = (
+                                    getattr(process, "_desktop_twin_session_id", None) is not None
+                                    or self._desktop_twin_session is not None
+                                    or self._desktop_twin_hosting
+                                )
+                                self._schedulePostAction(post_action, desktop_twin=from_twin)
                             except Exception as e:
                                 self.appendLog(f"触发完成后操作失败: {e}\n")
                 except Exception:
@@ -2049,9 +2083,19 @@ class RunController(QObject):
                 return "仍有已启用的按时任务"
         return None
 
+    def setDesktopTwinHosting(self, active):
+        """同步桌面分身托管状态（连接中、已连接或断开待重连）。"""
+        self._desktop_twin_hosting = bool(active)
+        if not active:
+            self._desktop_twin_session = None
+        self.changed.emit()
+        self._updateLogOverlay()
+
     def setDesktopTwinSession(self, session):
         """绑定或解除当前已连接的桌面分身子会话。"""
         self._desktop_twin_session = session
+        if session is not None:
+            self._desktop_twin_hosting = True
         self.changed.emit()
         self._updateLogOverlay()
 

@@ -78,7 +78,7 @@ def scheduled_task_payload(task) -> dict:
 
 
 def task_launch_block_reason(command_or_task, config, *, check_saved_config=False,
-                             desktop_twin_active=False) -> str | None:
+                             desktop_twin_active=False, desktop_twin_hosting=False) -> str | None:
     """内置任务和流程共用 CLI 的支持范围，外部程序自行决定能否运行。"""
     from types import SimpleNamespace
     from module.config.platform import InvalidGameConnection, get_control_backend, get_ui_profile, read_game_connection_config
@@ -100,6 +100,11 @@ def task_launch_block_reason(command_or_task, config, *, check_saved_config=Fals
         name = tr(TASK_NAMES.get(task_id, task_id))
 
     name = name or tr('未命名')
+    hosting = bool(desktop_twin_hosting or desktop_twin_active)
+    if hosting and task_id == "app_update":
+        return tr("请先关闭桌面分身再安装更新")
+    if hosting and not desktop_twin_active and task_id not in HOST_TASKS:
+        return tr("桌面分身尚未连接或已断开，请先完成连接后再运行")
     try:
         if desktop_twin_active and task_id not in HOST_TASKS:
             config = SimpleNamespace(control_backend="local", cloud_game_enable=False, ui_profile="pc_1080")

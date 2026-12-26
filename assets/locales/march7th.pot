@@ -14792,3 +14792,12 @@ msgstr ""
 #: app/tools_interface.py:146
 msgid "在无桌面的独立子会话中仅运行游戏窗口，由主界面控制"
 msgstr ""
+
+
+#: app/common/schedule.py:107
+msgid "桌面分身尚未连接或已断开，请先完成连接后再运行"
+msgstr ""
+
+#: app/tools/desktop_twin.py:1303
+msgid "未能关闭分身中的游戏，请手动关闭后重试"
+msgstr ""

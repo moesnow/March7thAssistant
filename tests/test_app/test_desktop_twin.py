@@ -2799,3 +2799,139 @@ def test_game_log_overlay_logical_geometry_clamps_to_viewport(qtbot):
     assert overlay.width() <= 400 - 2 * overlay._margin
     assert overlay.height() <= 225 - 2 * overlay._margin
     overlay.close()
+
+
+def test_desktop_twin_hosting_blocks_tasks_and_app_update(monkeypatch):
+    from app.common.schedule import task_launch_block_reason
+
+    config = SimpleNamespace(control_backend="local", cloud_game_enable=False, ui_profile="pc_1080")
+    # 连接中/断开（hosting=True, active=False）：阻塞分身任务与 app_update，允许其他宿主工具。
+    assert task_launch_block_reason("main", config, desktop_twin_active=False, desktop_twin_hosting=True)
+    assert task_launch_block_reason(
+        {"program": "workflow", "args": "wf1"}, config,
+        desktop_twin_active=False, desktop_twin_hosting=True,
+    )
+    assert task_launch_block_reason("app_update", config, desktop_twin_active=False, desktop_twin_hosting=True)
+    assert task_launch_block_reason("notify", config, desktop_twin_active=False, desktop_twin_hosting=True) is None
+    # 已连接（active=True）：仍阻止 app_update。
+    assert task_launch_block_reason("app_update", config, desktop_twin_active=True, desktop_twin_hosting=True)
+
+
+def test_desktop_twin_post_action_skipped_even_after_disconnect():
+    from app.content import run_controller as rc
+
+    controller = rc.RunController.__new__(rc.RunController)
+    controller._desktop_twin_session = None
+    controller._desktop_twin_hosting = False
+    controller._pending_post_action_timer = None
+    controller._pending_post_action = None
+    logs = []
+    controller.appendLog = logs.append
+    controller._post_action_label = lambda action: action
+    controller.changed = Mock()
+
+    controller._schedulePostAction("Shutdown", desktop_twin=True)
+    assert controller._pending_post_action_timer is None
+    assert any("已跳过系统完成后操作" in line for line in logs)
+
+
+def test_desktop_twin_account_for_keeps_all_when_host_is_adb(monkeypatch):
+    from app.content import run_controller as rc
+
+    model = SimpleNamespace(
+        binding_blocked=lambda: False,
+        active=lambda: False,
+        _index={"enabled": True},
+        accounts=lambda: [SimpleNamespace(uid="1"), SimpleNamespace(uid="2")],
+        current=lambda: "1",
+    )
+    controller = rc.RunController.__new__(rc.RunController)
+    controller._desktop_twin_session = SimpleNamespace(session_id=2, logon_time=100)
+    controller.parent = lambda: SimpleNamespace(accountModel=model)
+
+    assert controller._account_for({"program": "self", "args": "main", "account": "all"}) == "all"
+    assert controller._account_problem({"program": "self", "args": "main", "account": "1"}) == ""
+
+
+def test_force_kill_ignores_replaced_process(qtbot):
+    from PySide6.QtCore import QProcess
+    from app.content import run_controller as rc
+
+    controller = rc.RunController.__new__(rc.RunController)
+    old_proc = Mock(state=lambda: QProcess.Running, processId=lambda: 0)
+    new_proc = Mock(state=lambda: QProcess.Running, processId=lambda: 0)
+    controller.process = new_proc
+    controller.appendLog = Mock()
+    controller._forceKillProcess(old_proc)
+    new_proc.kill.assert_not_called()
+
+
+def test_desktop_twin_process_kill_waits_for_confirmed_exit(qtbot, monkeypatch):
+    from PySide6.QtCore import QProcess
+    from app.tools import desktop_twin_process as dtp
+    from utils.windows_session import SessionIdentity
+
+    proc = dtp.DesktopTwinProcess(SessionIdentity(2, 200), "20261226-000000-abcd")
+    proc._state = QProcess.Running
+    proc._pid = 4321
+    proc._pid_create_time = 100.0
+    finished = []
+    proc.finished.connect(lambda code, status: finished.append((code, status)))
+    monkeypatch.setattr(dtp, "_terminate_worker_tree", lambda pid, ct: False)
+    monkeypatch.setattr(proc, "_poll", lambda: None)
+
+    proc.kill()
+    assert finished == []
+    assert proc.state() == QProcess.Running
+
+    monkeypatch.setattr(dtp, "_terminate_worker_tree", lambda pid, ct: True)
+    proc.kill()
+    assert len(finished) == 1
+    assert proc.state() == QProcess.NotRunning
+
+
+def test_recover_after_logoff_restores_host_display_before_recover(monkeypatch):
+    from app.tools import desktop_twin as ui
+    import utils.temporary_graphics as tg
+
+    calls = []
+    monkeypatch.setattr(tg, "restore_temporary_display", lambda *, final=True: calls.append(("restore", final)))
+    monkeypatch.setattr(tg, "recover_temporary_graphics", lambda logger: calls.append(("recover",)))
+    ui.DesktopTwinDialog._recover_after_logoff()
+    assert calls == [("restore", True), ("recover",)]
+
+
+def test_main_window_start_game_blocks_when_twin_connecting_and_allows_game_switch(monkeypatch):
+    from app import main_window as mw
+    from utils.windows_session import SessionIdentity
+
+    notices = []
+    monkeypatch.setattr(mw, "show_notice", lambda level, content, **kw: notices.append((level, content, kw.get("title"))))
+    window = mw.MainWindow.__new__(mw.MainWindow)
+    window._desktop_twin_hosting = True
+    window._desktop_twin_session = None
+    window.accountModel = Mock(binding_blocked=lambda: False)
+    monkeypatch.setattr(mw.MainWindow, "_game_launch_in_progress", staticmethod(lambda w: False))
+    monkeypatch.setattr(mw.MainWindow, "_binding_blocked_state", staticmethod(lambda w: False))
+
+    window.startGame()
+    assert len(notices) == 1
+    assert "尚未连接" in notices[0][1]
+
+    # 已连接且 switch_method == "game"：提示后继续启动目标游戏
+    notices.clear()
+    window._desktop_twin_session = SessionIdentity(2, 200)
+    account = SimpleNamespace(uid="2", game_path="D:\\GameB\\StarRail.exe", server="cn", switch_method="game")
+    window.accountModel.editing = lambda: account
+    import utils.registry.gameaccount as ga
+    import utils.desktop_twin as dt
+    monkeypatch.setattr(ga, "server_for_path", lambda p: "cn")
+    monkeypatch.setattr(ga, "gamereg_uid", lambda p: 1)
+    launched = []
+    monkeypatch.setattr(dt, "launch_game_in_session", lambda session, cfg, **kw: (launched.append(kw), True)[1])
+    monkeypatch.setattr(mw.QTimer, "singleShot", lambda *args, **kw: None)
+
+    window.startGame()
+    assert any("游戏登录框" in content for _, content, _ in notices)
+    assert len(launched) == 1
+    assert launched[0]["game_path"] == "D:\\GameB\\StarRail.exe"

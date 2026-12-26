@@ -354,15 +354,57 @@ def worker_executable_and_prefix() -> tuple[str, list[str], str]:
     return sys.executable, [main_script], cwd
 
 
-def _process_running_in_session(targets, session_id):
+class DesktopTwinConfigProxy:
+    """只读视图：在桌面分身已连接时覆盖有效运行后端为本地 PC 1080p，不修改宿主配置。"""
+
+    _OVERRIDES = {
+        "control_backend": "local",
+        "cloud_game_enable": False,
+        "ui_profile": "pc_1080",
+    }
+
+    def __init__(self, config):
+        self._config = config
+
+    def get_value(self, key, default=None):
+        if key in self._OVERRIDES:
+            return self._OVERRIDES[key]
+        return self._config.get_value(key, default)
+
+    def shared_value(self, key, default=None):
+        if key in self._OVERRIDES:
+            return self._OVERRIDES[key]
+        getter = getattr(self._config, "shared_value", self._config.get_value)
+        return getter(key, default)
+
+    def __getattr__(self, name):
+        if name in self._OVERRIDES:
+            return self._OVERRIDES[name]
+        return getattr(self._config, name)
+
+
+def desktop_twin_effective_config(config, *, active: bool):
+    return DesktopTwinConfigProxy(config) if active else config
+
+
+def _process_running_in_session(targets, session_id, *, executable=None):
     if not targets:
         return False
+    expected = os.path.normcase(os.path.abspath(executable)) if executable else None
     for proc in psutil.process_iter(["name"]):
         if (proc.info["name"] or "").casefold() not in targets:
             continue
         try:
-            if proc.is_running() and process_session_id(proc.pid) == session_id:
-                return True
+            if not proc.is_running() or process_session_id(proc.pid) != session_id:
+                continue
+            if expected is not None:
+                try:
+                    proc_exe = os.path.normcase(os.path.abspath(proc.exe()))
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    continue
+                if proc_exe != expected:
+                    continue
+            return True
         except Exception as error:
             if _is_missing_process_error(error):
                 continue
@@ -370,8 +412,30 @@ def _process_running_in_session(targets, session_id):
     return False
 
 
-def game_running_in_session(process_name, session_id) -> bool:
-    return _process_running_in_session(_normalized_exe_names(process_name), session_id)
+def running_game_paths_in_session(process_name, session_id) -> list[str]:
+    """返回指定会话中同名游戏进程的规范化可执行文件路径列表。"""
+    targets = _normalized_exe_names(process_name)
+    if not targets:
+        return []
+    found = []
+    for proc in psutil.process_iter(["name"]):
+        if (proc.info["name"] or "").casefold() not in targets:
+            continue
+        try:
+            if not proc.is_running() or process_session_id(proc.pid) != session_id:
+                continue
+            proc_exe = os.path.normcase(os.path.abspath(proc.exe()))
+            if proc_exe not in found:
+                found.append(proc_exe)
+        except Exception as error:
+            if _is_missing_process_error(error):
+                continue
+            continue
+    return found
+
+
+def game_running_in_session(process_name, session_id, *, executable=None) -> bool:
+    return _process_running_in_session(_normalized_exe_names(process_name), session_id, executable=executable)
 
 
 def explorer_running_in_session(session_id) -> bool:
@@ -550,8 +614,12 @@ def launch_game_in_session(identity, config, *, game_path=None, uid=None, logger
 
     check_game_config(config, identity.session_id, game_path=game_path)
     raw_path = os.path.normpath(game_path if game_path is not None else (config.get_value("game_path") or ""))
-    if game_running_in_session(Path(raw_path).name, identity.session_id):
+    expected = os.path.normcase(os.path.abspath(raw_path))
+    running = running_game_paths_in_session(Path(raw_path).name, identity.session_id)
+    if expected in running:
         return False
+    if running:
+        raise DesktopTwinError("桌面分身中已运行其他路径的游戏客户端，请先关闭后再切换")
     recover_temporary_graphics(logger)
     _prepare_fullscreen_game_settings(raw_path, config, uid=uid, logger=logger)
     launcher = ScheduledLauncher()

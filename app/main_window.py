@@ -1444,18 +1444,29 @@ class MainWindow(FluentWindow):
             set_session = getattr(self.runController, 'setDesktopTwinSession', None)
             if callable(set_session):
                 set_session(session)
+        overview = getattr(self, 'overviewModel', None)
+        if overview is not None and callable(getattr(overview, 'request_refresh', None)):
+            overview.request_refresh()
         self._refreshDesktopTwinIndicators()
 
     def setDesktopTwinHosting(self, active):
         """记录桌面分身是否占用子会话；主界面保持完全可用，仅提示并限制主桌面游戏窗工具。"""
         self._desktop_twin_hosting = active
+        if hasattr(self, 'runController'):
+            set_hosting = getattr(self.runController, 'setDesktopTwinHosting', None)
+            if callable(set_hosting):
+                set_hosting(active)
         if not active:
             self.setDesktopTwinSession(None)
-            from utils.temporary_graphics import recover_temporary_graphics
+            from utils.temporary_graphics import recover_temporary_graphics, restore_temporary_display
+            restore_temporary_display(final=True)
             recover_temporary_graphics(log)
         notice = self._ensureDesktopTwinNotice() if active else self._desktop_twin_notice
         if notice is not None:
             notice.setVisible(active)
+        overview = getattr(self, 'overviewModel', None)
+        if overview is not None and callable(getattr(overview, 'request_refresh', None)):
+            overview.request_refresh()
         self._refreshDesktopTwinIndicators()
         self.toolsInterface.setDesktopTwinHosting(active)
         MainWindow._sync_start_game_button(self)
@@ -2078,6 +2089,10 @@ class MainWindow(FluentWindow):
             show_notice(NoticeLevel.WARNING, tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"),
                         title=tr("现在无法运行"), position=InfoBarPosition.TOP, duration=5000, parent=self)
             return
+        if self._desktop_twin_hosting and self._desktop_twin_session is None:
+            show_notice(NoticeLevel.WARNING, tr("桌面分身尚未连接或已断开，请先完成连接后再运行"),
+                        title=tr("现在无法运行"), position=InfoBarPosition.TOP, duration=5000, parent=self)
+            return
         if self._desktop_twin_session is not None:
             from utils.desktop_twin import launch_game_in_session
             account = self.accountModel.editing()
@@ -2094,11 +2109,11 @@ class MainWindow(FluentWindow):
                     if account.switch_method == "game":
                         show_notice(NoticeLevel.INFO, tr("这个账号在游戏登录框里切换，请在游戏里登出后选择它"),
                                     title=tr("切换账号"), position=InfoBarPosition.TOP, duration=5000, parent=self)
+                    else:
+                        outcome = self.accountModel.prepare_login(account.uid, after=self.startGame)
+                        if not outcome.ok:
+                            show_notice(NoticeLevel.WARNING, outcome.text, title=tr("现在无法运行"), duration=5000, parent=self)
                         return
-                    outcome = self.accountModel.prepare_login(account.uid, after=self.startGame)
-                    if not outcome.ok:
-                        show_notice(NoticeLevel.WARNING, outcome.text, title=tr("现在无法运行"), duration=5000, parent=self)
-                    return
             try:
                 launched = launch_game_in_session(
                     self._desktop_twin_session, cfg, game_path=launch_path,

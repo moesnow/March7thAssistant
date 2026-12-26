@@ -38,7 +38,9 @@ from utils.desktop_twin import (
     launch_game_in_session, logoff_owned_session, owned_session_info, reserve_connection,
     reserve_disconnected_child, session_exists, shell_start_command, terminate_game_in_session,
 )
-from utils.desktop_twin_shell import CustomShellOverride, shell_host_ready, signal_shell_exit
+from utils.desktop_twin_shell import (
+    CustomShellOverride, confirm_shell_host, shell_host_ready, signal_shell_exit,
+)
 from utils.desktop_twin_diagnostics import record_error
 from utils.windows_session import child_sessions_enabled, enable_child_sessions, process_session_id, session_info
 
@@ -340,6 +342,8 @@ class DesktopTwinDialog(QDialog):
         self._connect_until = None
         self._game_starting_until = None
         self._game_process_name = ""
+        self._game_executable = ""
+        self._shell_confirmed = False
         self._stop_task_until = None
         self._logoff_until = None
         self._logoff_lease = None
@@ -353,6 +357,7 @@ class DesktopTwinDialog(QDialog):
         self._shell_override_deadline = None
         self._explorer_check_until = None
         self._explorer_warned = False
+        self._shell_confirmed = False
         self._restore_shell_override()
         # 分身的声音由本进程里的 RDP 控件播放，窗口看不见时静音
         self._audio = ProcessAudioMuter(marker=os.path.abspath(os.path.join(paths.cache_dir(), "desktop_twin_muted")))
@@ -1165,6 +1170,7 @@ class DesktopTwinDialog(QDialog):
         self._force_guest_available = False
         self._explorer_check_until = None
         self._explorer_warned = False
+        self._shell_confirmed = False
         self._restore_shell_override()
         if was_connected:
             self.sessionChanged.emit(None)
@@ -1220,6 +1226,10 @@ class DesktopTwinDialog(QDialog):
             else:
                 self._connect_until = None
                 self._connected = True
+                try:
+                    self._shell_confirmed = bool(confirm_shell_host(identity.session_id))
+                except Exception:
+                    self._shell_confirmed = False
                 self.sessionChanged.emit(identity)
                 if self._shell_override.active:
                     self._shell_override_deadline = now + 8.0
@@ -1242,15 +1252,24 @@ class DesktopTwinDialog(QDialog):
         self._report(error, stage=stage, rdp_code=rdp_code, logged_on=logged_on, is_disconnect=is_disconnect,
                      details=details)
 
+    def _resolve_game_target(self) -> tuple[str, str | None]:
+        account_model = getattr(self.parent(), "accountModel", None)
+        editing = getattr(account_model, "editing", None) if account_model is not None else None
+        account = editing() if callable(editing) else None
+        if account is not None:
+            return (account.game_path or cfg.get_value("game_path") or ""), account.uid
+        return (cfg.get_value("game_path") or ""), None
+
     def _start_game(self, checked=False, *, silent_if_running=False):
         if not self._connected or self._stop_task_until or self._logoff_until or self._session is None:
             return
         self._error = ""
         try:
-            raw_path = cfg.get_value("game_path") or ""
-            launched = launch_game_in_session(self._session, cfg, game_path=raw_path, logger=log)
+            raw_path, uid = self._resolve_game_target()
+            launched = launch_game_in_session(self._session, cfg, game_path=raw_path, uid=uid, logger=log)
+            self._game_executable = raw_path
+            self._game_process_name = os.path.basename(raw_path)
             if launched:
-                self._game_process_name = os.path.basename(raw_path)
                 self._game_starting_until = time.monotonic() + 30
                 self._display_restore_timer.start()
             elif not silent_if_running:
@@ -1263,11 +1282,21 @@ class DesktopTwinDialog(QDialog):
         if not self._connected or self._stop_task_until or self._logoff_until or self._session is None:
             return
         try:
-            raw_path = cfg.get_value("game_path") or ""
-            proc_name = self._game_process_name or os.path.basename(raw_path) or cfg.get_value("game_process_name") or "StarRail.exe"
-            terminate_game_in_session(proc_name, self._session.session_id, executable=raw_path or None)
+            raw_path, _ = self._resolve_game_target()
+            proc_name = (
+                self._game_process_name
+                or os.path.basename(raw_path)
+                or cfg.get_value("game_process_name")
+                or "StarRail.exe"
+            )
+            terminate_game_in_session(proc_name, self._session.session_id, executable=self._game_executable or None)
+            if game_running_in_session(proc_name, self._session.session_id):
+                terminate_game_in_session(proc_name, self._session.session_id, executable=None)
+            if game_running_in_session(proc_name, self._session.session_id):
+                raise RuntimeError(tr("未能关闭分身中的游戏，请手动关闭后重试"))
             self._display_restore_timer.stop()
             self._recover_after_logoff()
+            self._game_executable = ""
             self._game_starting_until = None
             self._error = ""
         except Exception as error:
@@ -1300,6 +1329,12 @@ class DesktopTwinDialog(QDialog):
                     record_error("运行中分身连接断开", details=self._rdp.error_details())
                 self._cancel_connection()
             if self._connected and self._session is not None:
+                if not self._shell_confirmed:
+                    try:
+                        if shell_host_ready(self._session.session_id):
+                            self._shell_confirmed = bool(confirm_shell_host(self._session.session_id))
+                    except Exception:
+                        pass
                 if self._shell_override.active:
                     try:
                         ready = shell_host_ready(self._session.session_id)
@@ -1307,9 +1342,14 @@ class DesktopTwinDialog(QDialog):
                     except Exception:
                         ready = False
                         explorer_up = False
-                    if ready or explorer_up or (
+                    if self._shell_confirmed or ready or explorer_up or (
                         self._shell_override_deadline is not None and now >= self._shell_override_deadline
                     ):
+                        if not self._shell_confirmed:
+                            try:
+                                self._shell_confirmed = bool(confirm_shell_host(self._session.session_id))
+                            except Exception:
+                                pass
                         self._restore_shell_override()
                 if self._explorer_check_until is not None:
                     try:
@@ -1325,7 +1365,8 @@ class DesktopTwinDialog(QDialog):
                         self._explorer_check_until = None
             if self._game_starting_until and not self._stop_task_until:
                 if (self._session and self._game_process_name
-                        and game_running_in_session(self._game_process_name, self._session.session_id)):
+                        and game_running_in_session(self._game_process_name, self._session.session_id,
+                                                    executable=self._game_executable or None)):
                     self._game_starting_until = None
                     self.retranslateUi()
                 elif now >= self._game_starting_until:
@@ -1409,8 +1450,9 @@ class DesktopTwinDialog(QDialog):
 
     @staticmethod
     def _recover_after_logoff():
-        from utils.temporary_graphics import recover_temporary_graphics
+        from utils.temporary_graphics import recover_temporary_graphics, restore_temporary_display
 
+        restore_temporary_display(final=True)
         recover_temporary_graphics(log)
 
     def reject(self):
