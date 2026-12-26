@@ -326,6 +326,28 @@ def test_reopening_uses_new_configured_game_even_if_old_search_is_still_running(
     assert not model.candidates()
 
 
+def test_setup_search_shows_wine_and_flatpak_candidates(editable, qtbot, tmp_path, monkeypatch):
+    model = editable.setupModel
+    model.begin(False)
+    wine_path = tmp_path / "wine" / "StarRail.exe"
+    flatpak_path = tmp_path / "flatpak" / "StarRail.exe"
+    for path in (wine_path, flatpak_path):
+        path.parent.mkdir(parents=True)
+        path.touch()
+    monkeypatch.setattr(setup.game_search, "search_games", lambda configured: [
+        setup.game_search.Found(str(wine_path), "wine"),
+        setup.game_search.Found(str(flatpak_path), "flatpak"),
+    ])
+    with qtbot.waitSignal(model.searchFinished):
+        model.search_game()
+    candidates = model.candidates()
+    assert [item.source for item in candidates] == ["wine", "flatpak"]
+    assert [item.source_text for item in candidates] == ["Wine", "Honkers 启动器"]
+
+    assert model.set_game(str(flatpak_path), False).ok
+    assert cfg.get_value("game_path") == str(flatpak_path)
+
+
 def test_summary_uses_saved_action_for_each_mode(editable, monkeypatch):
     model = editable.setupModel
     cfg.set_values({"scheduled_tasks": [], "after_finish": "None", "autostart_gui_task": ""})

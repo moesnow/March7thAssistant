@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass
 
 from module.game.base import GameControllerBase
+from utils.game_search import FLATPAK_APP_ID
 
 
 # ---------------------------------------------------------------------------
@@ -55,7 +56,12 @@ def process_matches(proc, expected_stems) -> bool:
         pass
     try:
         for arg in proc.cmdline():
-            if _basename_stem(arg) in expected_stems:
+            text = str(arg or "").strip().strip('"')
+            if not text or text.startswith("-"):
+                continue
+            if "/" not in text and "\\" not in text and not text.lower().endswith(".exe"):
+                continue
+            if _basename_stem(text) in expected_stems:
                 return True
     except Exception:
         pass
@@ -68,15 +74,39 @@ def process_matches(proc, expected_stems) -> bool:
     return False
 
 
+def _in_current_session(proc) -> bool:
+    """进程是否属于当前图形会话；读不到进程环境时不据此排除。"""
+    try:
+        environ = proc.environ()
+    except Exception:
+        return True
+    if not isinstance(environ, dict):
+        return True
+    current_display = (os.environ.get("DISPLAY") or "").strip()
+    proc_display = str(environ.get("DISPLAY") or "").strip()
+    if current_display and proc_display and proc_display != current_display:
+        return False
+    return True
+
+
 def find_game_processes(process_name):
     expected = stems_of(process_name)
     if not expected:
         return []
+    import getpass
     import psutil
+
+    try:
+        current_user = getpass.getuser()
+    except Exception:
+        current_user = None
     found = []
-    for proc in psutil.process_iter(attrs=["pid", "name"]):
+    # 判活限定当前用户与当前图形会话：别的用户/会话的同名游戏不算本会话的游戏。
+    for proc in psutil.process_iter(attrs=["pid", "name", "username"]):
         try:
-            if process_matches(proc, expected):
+            if current_user is not None and (proc.info.get("username") or "").split("\\")[-1] != current_user:
+                continue
+            if process_matches(proc, expected) and _in_current_session(proc):
                 found.append(proc)
         except Exception:
             continue
@@ -93,42 +123,44 @@ def terminate_game_processes(process_name, *, executable=None, executables=None,
     """终止属于当前用户的游戏进程；executable(s) 提供时要求实际可执行文件路径相符。
 
     与 LocalGameController.terminate_named_process 的 Windows 语义一致：
-    只处理当前用户的进程，terminate 超时后 kill。
+    只处理当前用户的进程，terminate 超时后 kill。存在游戏进程但终止失败时
+    返回 False；没有进程需要终止（游戏已退出）时返回 True。
     """
     expected = stems_of(process_name)
     if not expected:
         return False
-    import getpass
     import psutil
 
-    current_user = getpass.getuser()
+    targets = find_game_processes(process_name)
+    if not targets:
+        return True
+
     allowed_paths = set()
     for item in [executable, *(executables or ())]:
         if item:
             allowed_paths.add(os.path.normcase(os.path.abspath(item)))
-    success = False
-    for proc in find_game_processes(process_name):
+
+    stopped = True
+    for proc in targets:
+        if allowed_paths:
+            try:
+                if os.path.normcase(os.path.abspath(proc.exe())) not in allowed_paths:
+                    continue
+            except Exception:
+                # 可执行文件路径读不到（如 Flatpak 沙箱内）时不按路径排除，交给名称匹配。
+                pass
         try:
-            user = (proc.info.get("username") or "").split("\\")[-1]
-            if user != current_user:
-                continue
-            if allowed_paths:
-                try:
-                    if os.path.normcase(os.path.abspath(proc.exe())) not in allowed_paths:
-                        continue
-                except Exception:
-                    # 可执行文件路径读不到（如 Flatpak 沙箱内）时不按路径排除，交给名称匹配。
-                    pass
             proc.terminate()
             try:
                 proc.wait(timeout=termination_timeout)
             except psutil.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=3)
-            success = True
+        except psutil.NoSuchProcess:
+            pass  # 进程已自行退出，视为成功
         except Exception:
-            continue
-    return success
+            stopped = False
+    return stopped
 
 
 # ---------------------------------------------------------------------------
@@ -159,9 +191,6 @@ def launch_game(game_path):
         )
     directory = os.path.dirname(os.path.abspath(game_path)) or None
     return subprocess.Popen([wine, game_path], cwd=directory)
-
-
-FLATPAK_APP_ID = "moe.launcher.the-honkers-railway-launcher"
 
 
 def find_flatpak():
@@ -233,19 +262,22 @@ def _atom(name):
         return atom
 
 
-def _prop_value(prop):
-    """读取属性值。python3-xlib 0.15 对 format 8 属性返回 (format, data) 元组，这里统一解包。"""
-    if prop is None:
-        return None
-    value = prop.value
+def _decode_value(value):
+    """python3-xlib 0.15 对 format 8 属性值返回 (format, data) 元组，这里统一解包并解码。"""
     if isinstance(value, tuple) and len(value) == 2 and value[0] in (8, 16, 32):
         value = value[1]
     if isinstance(value, bytes):
         try:
-            value = value.decode("utf-8")
+            return value.decode("utf-8")
         except UnicodeDecodeError:
             pass
     return value
+
+
+def _prop_value(prop):
+    if prop is None:
+        return None
+    return _decode_value(prop.value)
 
 
 def _xwindow(xid):
@@ -279,7 +311,8 @@ def _window_title(window):
     title = _prop_value(window.get_full_property(_atom("_NET_WM_NAME"), _atom("UTF8_STRING")))
     if isinstance(title, str) and title:
         return title
-    title = _prop_value(window.get_wm_name())
+    # get_wm_name() 返回属性值本身（bytes 或 (format, data) 元组），不是属性对象。
+    title = _decode_value(window.get_wm_name())
     if isinstance(title, str):
         return title
     return ""
@@ -306,18 +339,47 @@ def _window_wm_class(window):
 
 
 def _top_level_windows():
-    """根窗口下的普通顶层窗口（排除 override-redirect 的弹出层）。"""
+    """普通顶层窗口（排除 override-redirect 的弹出层）。
+
+    优先 EWMH 客户列表：重父化窗口管理器下根窗口的直接子窗口是装饰框，
+    客户窗挂在框内，直接枚举根窗口会漏掉游戏。
+    """
     with _LOCK:
         display = _display()
         root = display.screen().root
+        for atom_name in ("_NET_CLIENT_LIST_STACKING", "_NET_CLIENT_LIST"):
+            value = _prop_value(root.get_full_property(_atom(atom_name), _atom("WINDOW")))
+            if not value:
+                continue
+            windows = []
+            for xid in value:
+                try:
+                    window = _xwindow(int(xid))
+                    if window.get_attributes().override_redirect:
+                        continue
+                    windows.append(window)
+                except Exception:
+                    continue
+            if windows:
+                return windows
         windows = []
         for child in root.query_tree().children:
             try:
                 if child.get_attributes().override_redirect:
                     continue
-                windows.append(child)
+                children = child.query_tree().children
             except Exception:
                 continue
+            if children:
+                # 无 EWMH 列表的重父化窗口管理器：框的子窗口才是客户窗。
+                for sub in children:
+                    try:
+                        if not sub.get_attributes().override_redirect:
+                            windows.append(sub)
+                    except Exception:
+                        continue
+            else:
+                windows.append(child)
         return windows
 
 
@@ -340,7 +402,8 @@ def window_geometry(xid):
             window = _xwindow(xid)
             left_border, right_border, top_border, bottom_border = _frame_extents(window)
             geometry = window.get_geometry()
-            origin = window.translate_coords(display.screen().root, 0, 0)
+            # translate_coords 的对象自身是目标窗口、传参是源窗口：把客户区 (0,0) 转到根坐标。
+            origin = display.screen().root.translate_coords(window, 0, 0)
             client_width = int(geometry.width)
             client_height = int(geometry.height)
             return {
@@ -492,8 +555,11 @@ def is_minimized(xid) -> bool:
         return False
 
 
-def _send_root_message(client_type, values):
-    """向根窗口发送 EWMH client message（python3-xlib 0.15 需要手工拼装事件二进制）。"""
+def _send_root_message(client_type, values, window=None):
+    """向根窗口发送 EWMH client message（python3-xlib 0.15 需要手工拼装事件二进制）。
+
+    window 为消息 window 字段指向的客户窗口（省略时为根窗口自身），发送目的地始终是根窗口。
+    """
     from Xlib import X
     from Xlib.protocol import event, request
 
@@ -501,8 +567,9 @@ def _send_root_message(client_type, values):
     with _LOCK:
         display = _display()
         root = display.screen().root
+        target = root.id if window is None else int(window)
         wire = (
-            struct.pack("<BBHII", X.ClientMessage, 32, 0, root.id, client_type)
+            struct.pack("<BBHII", X.ClientMessage, 32, 0, target, client_type)
             + struct.pack("<5I", *padded)
         )
         message = event.ClientMessage(binarydata=wire, display=display.display)
@@ -530,7 +597,9 @@ def activate(xid, attempts=3, interval=0.15) -> bool:
                 window = _xwindow(xid)
                 window.raise_window()
                 window.set_input_focus(X.RevertToParent, X.CurrentTime)
-                _send_root_message(_atom("_NET_ACTIVE_WINDOW"), [2, X.CurrentTime, 1, int(xid), 0])
+                # _NET_ACTIVE_WINDOW 的 window 字段才是待激活的客户窗口；data[0]=2 表示应用发起。
+                _send_root_message(_atom("_NET_ACTIVE_WINDOW"), [2, X.CurrentTime, 0, 0, 0],
+                                   window=int(xid))
                 _display().sync()
         except Exception as error:
             _handle_error(error)
@@ -541,21 +610,22 @@ def activate(xid, attempts=3, interval=0.15) -> bool:
 
 
 def resize_window(xid, width, height, *, x=None, y=None) -> bool:
-    """调整窗口使客户区变为 width×height；x/y 省略时位置保持不变。窗口管理器拒绝时返回 False 由调用方重试。"""
+    """调整窗口使客户区变为 width×height；x/y 省略时位置保持不变。窗口管理器拒绝时返回 False 由调用方重试。
+
+    ConfigureWindow 对客户窗口的 width/height 即客户区尺寸，外框尺寸只用于定位与边界约束。
+    """
     try:
         with _LOCK:
             geometry = window_geometry(xid)
             if geometry is None:
                 return False
-            outer_width = int(width) + (geometry["width"] - geometry["client_width"])
-            outer_height = int(height) + (geometry["height"] - geometry["client_height"])
             if x is None:
                 x = geometry["left"]
             if y is None:
                 y = geometry["top"]
             window = _xwindow(xid)
             window.configure(x=int(x), y=int(y),
-                             width=max(1, outer_width), height=max(1, outer_height))
+                             width=max(1, int(width)), height=max(1, int(height)))
             _display().sync()
         return True
     except Exception as error:
@@ -606,31 +676,108 @@ def capture_window_image(xid, crop=(0, 0, 1, 1)):
     if width <= 0 or height <= 0:
         return None
 
+    data = _capture_pixels(_xwindow(xid), x0, y0, width, height)
+    if not data or len(data) < width * height * 4:
+        return None
+    image = _bgra_to_rgb(data, width, height)
+    return image, (geometry["client_left"] + x0, geometry["client_top"] + y0, width, height)
+
+
+def _capture_pixels(window, x, y, width, height):
+    """XGetImage 窗口指定区域，受限时按条带拆分重试；失败返回 None。"""
     from Xlib import X
     try:
         with _LOCK:
-            window = _xwindow(xid)
             try:
-                data = window.get_image(x0, y0, width, height, X.ZPixmap, 0xFFFFFFFF).data
+                return window.get_image(x, y, width, height, X.ZPixmap, 0xFFFFFFFF).data
             except Exception:
                 # 单次请求受限时拆成条带；条带区域仍在窗口边界内。
                 if height <= _CAPTURE_STRIP_HEIGHT:
                     raise
                 strips = []
-                for top in range(y0, y1, _CAPTURE_STRIP_HEIGHT):
-                    strip_height = min(_CAPTURE_STRIP_HEIGHT, y1 - top)
+                for top in range(y, y + height, _CAPTURE_STRIP_HEIGHT):
+                    strip_height = min(_CAPTURE_STRIP_HEIGHT, y + height - top)
                     strips.append(
-                        window.get_image(x0, top, width, strip_height, X.ZPixmap, 0xFFFFFFFF).data
+                        window.get_image(x, top, width, strip_height, X.ZPixmap, 0xFFFFFFFF).data
                     )
-                data = b"".join(strips)
+                return b"".join(strips)
     except Exception as error:
         _handle_error(error)
         return None
 
-    if not data or len(data) < width * height * 4:
+
+def _stacked_windows():
+    """按从下到上的堆叠顺序枚举所有可见顶层窗口，含 override-redirect 弹出层。
+
+    重父化窗口管理器下根窗口的直接子窗口是装饰框，客户窗挂在框内；
+    XWayland 另有若干无名内部窗口，取图失败时自然被排除。
+    """
+    from Xlib import X
+    with _LOCK:
+        display = _display()
+        root = display.screen().root
+        result = []
+        for child in root.query_tree().children:
+            try:
+                attrs = child.get_attributes()
+                children = child.query_tree().children
+            except Exception:
+                continue
+            if attrs.override_redirect:
+                targets = [child]  # 弹出层直接挂在根窗口下。
+            elif children:
+                targets = list(children)  # 装饰框的子窗口才是客户窗。
+            else:
+                targets = [child]
+            for window in targets:
+                try:
+                    if window.get_attributes().map_state == X.IsViewable:
+                        result.append(window)
+                except Exception:
+                    continue
+        return result
+
+
+def capture_visible_image(left, top, width, height):
+    """截取指定根坐标区域内实际可见的画面，按堆叠顺序合成各窗口。
+
+    与 capture_window_image（只取游戏窗口自身 pixmap）不同，这里包含浮在其上的
+    弹层等窗口，对应 Windows 前台截图的语义。覆盖区域具名窗口取图失败、或区域内
+    什么都没能截到时返回 None，由调用方按失败处理，而不是拿被遮挡画面继续点击。
+    """
+    if width <= 0 or height <= 0:
         return None
-    image = _bgra_to_rgb(data, width, height)
-    return image, (geometry["client_left"] + x0, geometry["client_top"] + y0, width, height)
+    from PIL import Image
+
+    canvas = Image.new("RGB", (width, height))
+    covered = False
+    try:
+        with _LOCK:
+            for window in _stacked_windows():
+                geometry = window_geometry(window.id)
+                if geometry is None:
+                    continue
+                w_left, w_top = geometry["client_left"], geometry["client_top"]
+                x0 = max(left, w_left)
+                y0 = max(top, w_top)
+                x1 = min(left + width, w_left + geometry["client_width"])
+                y1 = min(top + height, w_top + geometry["client_height"])
+                if x1 <= x0 or y1 <= y0:
+                    continue
+                data = _capture_pixels(window, x0 - w_left, y0 - w_top, x1 - x0, y1 - y0)
+                if not data or len(data) < (x1 - x0) * (y1 - y0) * 4:
+                    # XWayland 无名内部窗口没有 pixmap，跳过；具名窗口失败说明画面不完整。
+                    if _window_title(window):
+                        return None
+                    continue
+                canvas.paste(_bgra_to_rgb(data, x1 - x0, y1 - y0), (x0 - left, y0 - top))
+                covered = True
+    except Exception as error:
+        _handle_error(error)
+        return None
+    if not covered:
+        return None
+    return canvas
 
 
 def work_area():
@@ -667,7 +814,8 @@ _SYSTEM_ACTIONS = {
     "Sleep": (["systemctl", "suspend"], ["pm-suspend"]),
     "Hibernate": (["systemctl", "hibernate"], ["pm-hibernate"]),
     "Restart": (["systemctl", "reboot"], ["shutdown", "-r", "now"]),
-    "Logoff": (["loginctl", "terminate-user", os.environ.get("USER", "")],),
+    # terminate-user 会结束同账号的全部会话（含 SSH 等）；terminate-session 只结束当前会话。
+    "Logoff": (["loginctl", "terminate-session", os.environ.get("XDG_SESSION_ID", "")],),
     "TurnOffDisplay": (["xset", "dpms", "force", "off"],),
 }
 
@@ -770,6 +918,8 @@ class LinuxGameController(GameControllerBase):
 
     def get_input_handler(self):
         from module.automation.local_input import LocalInput
+        if not os.environ.get("DISPLAY"):
+            self.log_warning("未设置 DISPLAY，鼠标键盘输入不可用；请在图形会话中运行，或在设置中改用云游戏。")
         return LocalInput(self.logger)
 
     def start_game_process(self) -> bool:
@@ -796,6 +946,11 @@ class LinuxGameController(GameControllerBase):
 
         try:
             if self.launch_method == "flatpak":
+                from utils.game_search import flatpak_launch_mismatch
+                mismatch = flatpak_launch_mismatch(self.game_path)
+                if mismatch:
+                    self.log_error(mismatch)
+                    return False
                 launch_via_flatpak()
             else:
                 launch_game(self.game_path)
@@ -812,9 +967,12 @@ class LinuxGameController(GameControllerBase):
     def stop_game(self) -> bool:
         try:
             from utils.temporary_graphics import restore_temporary_graphics
-            terminate_game_processes(self.process_name)
+            stopped = terminate_game_processes(self.process_name)
             # 终止后、关机/睡眠等系统操作之前恢复，避免退出时写回临时设置。
             restore_temporary_graphics(final=True)
+            if not stopped:
+                self.log_error(f"游戏进程终止失败：{self.process_name}")
+                return False
             self.log_info(f"游戏终止：{self.process_name}")
             return True
         except Exception as e:

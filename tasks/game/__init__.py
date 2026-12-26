@@ -61,6 +61,75 @@ def _session_id(pid=None):
     return fn() if pid is None else fn(pid)
 
 
+def get_process_path(name, controller=None):
+    # 优先按当前会话游戏窗口 PID 获取路径，否则仅扫描当前桌面会话，避免跨会话读取错误客户端。
+    if sys.platform == "win32" and controller is not None:
+        try:
+            hwnd = controller.get_window_handle()
+            if type(hwnd) is int and hwnd > 0:
+                import win32process
+
+                _, pid = win32process.GetWindowThreadProcessId(hwnd)
+                if pid:
+                    return psutil.Process(pid).exe()
+        except Exception:
+            pass
+    if sys.platform == "linux":
+        # Wine 下进程名可能被截断，按命令行/可执行文件路径匹配；
+        # 且 proc.exe() 常是 wine 加载器而非游戏本体，只接受核实存在、
+        # 文件名确属游戏的 .exe 路径，否则保留原配置。
+        from module.game import linux
+        expected = linux.stems_of(name)
+        for proc in linux.find_game_processes(name):
+            candidates = []
+            try:
+                candidates.append(proc.exe())
+            except Exception:
+                pass
+            try:
+                candidates.extend(proc.cmdline())
+            except Exception:
+                pass
+            for candidate in candidates:
+                if not candidate:
+                    continue
+                base = candidate.replace("\\", "/").rsplit("/", 1)[-1]
+                if (base.lower().endswith(".exe") and os.path.isfile(candidate)
+                        and linux.stems_of(base[:-4]) & expected):
+                    return candidate
+        return None
+    from module.game.local import LocalGameController
+
+    expected_names = LocalGameController._expected_process_names(name)
+    if not expected_names:
+        return None
+    current_session = None
+    if sys.platform == "win32":
+        try:
+            current_session = _session_id()
+        except Exception:
+            return None
+        if current_session is None:
+            return None
+    for proc in psutil.process_iter(attrs=['pid', 'name']):
+        proc_name = (proc.info['name'] or '').strip().lower()
+        if proc_name not in expected_names:
+            continue
+        pid = proc.info['pid']
+        if sys.platform == "win32":
+            try:
+                if _session_id(pid) != current_session:
+                    continue
+            except Exception:
+                continue
+        try:
+            process = psutil.Process(pid)
+            return process.exe()
+        except Exception:
+            continue
+    return None
+
+
 class GameClientOutdatedError(RuntimeError):
     """游戏客户端版本过低（供 except 类型判断，勿用文本匹配异常消息）。"""
 
@@ -461,59 +530,6 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
             cloud_click_element("简体中文", "text", 0.9)
             time.sleep(0.5)
             auto.press_key("esc")
-
-    def get_process_path(name, controller=None):
-        # 优先按当前会话游戏窗口 PID 获取路径，否则仅扫描当前桌面会话，避免跨会话读取错误客户端。
-        if sys.platform == "win32" and controller is not None:
-            try:
-                hwnd = controller.get_window_handle()
-                if type(hwnd) is int and hwnd > 0:
-                    import win32process
-
-                    _, pid = win32process.GetWindowThreadProcessId(hwnd)
-                    if pid:
-                        return psutil.Process(pid).exe()
-            except Exception:
-                pass
-        if sys.platform == "linux":
-            # Wine 下进程名可能被截断，按命令行/可执行文件路径匹配。
-            from module.game import linux
-            for proc in linux.find_game_processes(name):
-                try:
-                    return proc.exe()
-                except Exception:
-                    continue
-            return None
-        from module.game.local import LocalGameController
-
-        expected_names = LocalGameController._expected_process_names(name)
-        if not expected_names:
-            return None
-        current_session = None
-        if sys.platform == "win32":
-            try:
-                current_session = _session_id()
-            except Exception:
-                return None
-            if current_session is None:
-                return None
-        for proc in psutil.process_iter(attrs=['pid', 'name']):
-            proc_name = (proc.info['name'] or '').strip().lower()
-            if proc_name not in expected_names:
-                continue
-            pid = proc.info['pid']
-            if sys.platform == "win32":
-                try:
-                    if _session_id(pid) != current_session:
-                        continue
-                except Exception:
-                    continue
-            try:
-                process = psutil.Process(pid)
-                return process.exe()
-            except Exception:
-                continue
-        return None
 
     def update_game_path(program_path):
         if program_path and program_path != cfg.game_path:

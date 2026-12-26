@@ -64,7 +64,14 @@ def _wine_path(win_path):
         drive = text[0].lower()
         rest = text[2:].lstrip("\\/")
         parts = [item for item in rest.replace("/", "\\").split("\\") if item]
-        return os.path.normpath(os.path.join(prefix, f"drive_{drive}", *parts))
+        direct = os.path.normpath(os.path.join(prefix, f"drive_{drive}", *parts))
+        if os.path.exists(direct):
+            return direct
+        # 部分盘符只存在 Wine dosdevices 映射，没有对应的 drive_X 目录。
+        mapped = os.path.normpath(os.path.join(prefix, "dosdevices", f"{drive}:", *parts))
+        if os.path.exists(mapped):
+            return mapped
+        return direct
     if os.path.isabs(text):
         return os.path.normpath(os.path.expanduser(text))
     return None
@@ -93,6 +100,9 @@ def _wine_game_paths():
     # 启动器默认安装位置与 Windows 相同：Program Files\Star Rail。
     configured = _ini_game_path(os.path.join(prefix, "drive_c", "Program Files", "Star Rail", "config.ini"))
     if configured:
+        # game_install_path 通常指安装目录，拼上 exe 名后由下方的 isfile 校验。
+        if os.path.isdir(configured):
+            configured = os.path.join(configured, "StarRail.exe")
         candidates.append(configured)
     # 有界扫描：跳过 windows 等目录，深度不超过 3 层。
     try:
@@ -128,9 +138,10 @@ def _wine_game_path():
     return paths[0] if paths else None
 
 
-def _flatpak_launcher_config():
-    from module.game.linux import FLATPAK_APP_ID
+FLATPAK_APP_ID = "moe.launcher.the-honkers-railway-launcher"
 
+
+def _flatpak_launcher_config():
     path = os.path.join(os.path.expanduser("~"), ".var", "app", FLATPAK_APP_ID,
                         "data", "honkers-railway-launcher", "config.json")
     try:
@@ -158,6 +169,30 @@ def _flatpak_game_paths():
 def _flatpak_game_path():
     paths = _flatpak_game_paths()
     return paths[0] if paths else None
+
+
+def flatpak_launch_mismatch(game_path):
+    """启动器当前选中的区服所安装的游戏目录与助手配置的游戏路径不一致时，返回提示消息。
+
+    启动器按自己的 launcher.edition 拉起游戏；中/国际服同时安装时两者可能不同，
+    实际启动的游戏便不是助手记录的那个。配置读不到或区服一致时返回 None。
+    """
+    if not game_path:
+        return None
+    data = _flatpak_launcher_config()
+    if not isinstance(data, dict):
+        return None
+    edition = str((data.get("launcher") or {}).get("edition") or "").strip().lower()
+    directory = ((data.get("game") or {}).get("path") or {}).get(edition)
+    if not (isinstance(directory, str) and directory):
+        return None
+    configured = os.path.normcase(os.path.dirname(os.path.abspath(game_path)))
+    launcher = os.path.normcase(os.path.abspath(directory))
+    if configured == launcher:
+        return None
+    return (f"启动器当前选择的区服（{edition}）安装在 {launcher}，"
+            f"与助手配置的游戏目录 {configured} 不一致，"
+            "请在 Honkers Launcher 或助手设置中使两者一致后再启动")
 
 
 def detect_game_path(config):

@@ -15080,3 +15080,6 @@ msgid ""
 msgstr ""
 "ゲームは Honkers Railway Launcher（Flatpak）で管理している必要があり、アシスタントは flatpak 経由で起動"
 "します。Wine や DXVK などの実行環境はランチャーが管理します。"
+#: app/content/setup_model.py:55
+msgid "Honkers 启动器"
+msgstr "Honkersランチャー"

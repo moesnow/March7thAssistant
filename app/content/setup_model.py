@@ -52,7 +52,7 @@ class SummaryRow:
 def _candidate(path, source, epic):
     sources = {"configured": tr("当前设置"), "running": tr("正在运行的游戏"), "hoyoplay": tr("官方启动器"),
                "default": tr("默认安装位置"), "start_menu": tr("开始菜单"), "epic": tr("Epic 游戏商城"),
-               "manual": tr("手动选择")}
+               "manual": tr("手动选择"), "wine": "Wine", "flatpak": tr("Honkers 启动器")}
     server = server_for_path(path) or ""
     label = {"cn": tr("国服"), "global": tr("国际服")}.get(server, "")
     return GameCandidate(path, source, sources[source], server, label, bool(epic))

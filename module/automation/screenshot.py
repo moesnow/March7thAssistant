@@ -147,15 +147,37 @@ class Screenshot:
 
         window = Screenshot.get_window(title)
         if window and sys.platform == "linux":
-            # Linux 按窗口直接 XGetImage：XWayland 下整屏抓取为全黑，
-            # 且按窗口抓取不受遮挡影响，与 Windows 后台截图（PrintWindow）语义一致。
             from module.game import linux
+            from .input_base import background_enabled
             if window.minimized:
                 return False
-            captured = linux.capture_window_image(window.xid, crop)
-            if captured is None:
-                return False
-            screenshot, (left, top, width, height) = captured
+            required_background = (background_enabled(cfg) if require_background is None
+                                   else require_background) and title == cfg.game_title_name
+            use_background = required_background or (
+                cfg.use_background_screenshot if use_background_screenshot is None
+                else use_background_screenshot)
+            if not use_background:
+                # 前台截图：合成实际可见画面（含遮挡其上的弹层）；XWayland 下整屏
+                # XGetImage 为全黑，改为逐窗口合成，取不到时按失败处理。
+                geometry = linux.window_geometry(window.xid)
+                if geometry is None:
+                    return False
+                client_left, client_top = geometry["client_left"], geometry["client_top"]
+                client_width, client_height = geometry["client_width"], geometry["client_height"]
+                left = client_left + int(client_width * crop[0])
+                top = client_top + int(client_height * crop[1])
+                width = int(client_width * crop[2])
+                height = int(client_height * crop[3])
+                screenshot = linux.capture_visible_image(left, top, width, height)
+                if screenshot is None:
+                    return False
+            else:
+                # 后台截图：直接 XGetImage 游戏窗口自身，不受遮挡影响，
+                # 与 Windows 后台截图（PrintWindow）语义一致。
+                captured = linux.capture_window_image(window.xid, crop)
+                if captured is None:
+                    return False
+                screenshot, (left, top, width, height) = captured
             real_width = window.client_width
             if real_width > 1920 and (title != cfg.game_title_name or get_ui_profile(cfg).name == "pc_1080"):
                 screenshot_scale_factor = 1920 / real_width

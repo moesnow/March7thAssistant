@@ -508,7 +508,7 @@ def capture_game():
         window = Screenshot.get_window(cfg.game_title_name)
         if not window:
             raise GameUnavailable("没有找到星穹铁道窗口，请打开游戏")
-        identity = window._hWnd
+        identity = window.xid if sys.platform == "linux" else window._hWnd
         result = Screenshot.take_screenshot(cfg.game_title_name, require_background=background_enabled(cfg))
     if not result:
         raise GameUnavailable("无法截取游戏画面，请确认游戏窗口或云游戏会话可用")

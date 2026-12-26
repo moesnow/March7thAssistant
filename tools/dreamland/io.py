@@ -170,7 +170,12 @@ def fast_input():
     if control_backend() == "cloud":
         yield
         return
-    import pyautogui
+    try:
+        import pyautogui
+    except (ImportError, KeyError):
+        # 无显示环境下 pyautogui 加载不了（mouseinfo 读取 DISPLAY），也就没有停顿可关。
+        yield
+        return
 
     previous = pyautogui.PAUSE
     pyautogui.PAUSE = 0

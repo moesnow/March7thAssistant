@@ -132,6 +132,38 @@ def test_wine_detection_falls_back_to_bounded_scan(tmp_path, monkeypatch):
     assert search._wine_game_path() == str(deep / "StarRail.exe")
 
 
+def test_wine_detection_resolves_deep_install_directory(tmp_path, monkeypatch):
+    # config.ini 指向超过有界扫描深度的安装目录：只有解析 game_install_path 才能找到。
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    prefix = tmp_path / ".wine"
+    launcher_dir = prefix / "drive_c" / "Program Files" / "Star Rail"
+    launcher_dir.mkdir(parents=True)
+    install = prefix / "drive_c" / "a" / "b" / "c" / "d" / "Star Rail"
+    install.mkdir(parents=True)
+    (install / "StarRail.exe").touch()
+    (launcher_dir / "config.ini").write_text(
+        "game_install_path=C:\\a\\b\\c\\d\\Star Rail\n", encoding="utf-8")
+    monkeypatch.setenv("WINEPREFIX", str(prefix))
+
+    assert search._wine_game_paths() == [str(install / "StarRail.exe")]
+
+
+def test_wine_detection_uses_dosdevices_mapping(tmp_path, monkeypatch):
+    # 非 C 盘只有 Wine dosdevices 映射、没有 drive_X 目录时仍能解析安装目录。
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    prefix = tmp_path / ".wine"
+    launcher_dir = prefix / "drive_c" / "Program Files" / "Star Rail"
+    launcher_dir.mkdir(parents=True)
+    mapped = prefix / "dosdevices" / "d:" / "Star Rail"
+    mapped.mkdir(parents=True)
+    (mapped / "StarRail.exe").touch()
+    (launcher_dir / "config.ini").write_text(
+        "game_install_path=D:\\Star Rail\n", encoding="utf-8")
+    monkeypatch.setenv("WINEPREFIX", str(prefix))
+
+    assert search._wine_game_paths() == [str(mapped / "StarRail.exe")]
+
+
 def test_wine_detection_without_prefix(tmp_path, monkeypatch):
     monkeypatch.setenv("WINEPREFIX", str(tmp_path / "absent"))
     assert search._wine_game_paths() == []
@@ -155,9 +187,12 @@ def test_flatpak_detection_reads_launcher_config(tmp_path, monkeypatch):
     game_dir = tmp_path / "Games" / "HSR"
     game_dir.mkdir(parents=True)
     (game_dir / "StarRail.exe").touch()
-    monkeypatch.setenv("HOME", str(flatpak_home(tmp_path, json.dumps({
+    home = flatpak_home(tmp_path, json.dumps({
         "game": {"path": {"global": str(game_dir), "china": str(tmp_path / "absent")}},
-    }))))
+    }))
+    # Windows 上 expanduser("~") 读取 USERPROFILE 而不是 HOME。
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
 
     config = SimpleNamespace(game_path=str(tmp_path / "missing"), set_value=Mock())
     search.detect_game_path(config)
@@ -166,13 +201,38 @@ def test_flatpak_detection_reads_launcher_config(tmp_path, monkeypatch):
 
 
 def test_flatpak_detection_survives_broken_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("HOME", str(flatpak_home(tmp_path, "{not json")))
+    home = flatpak_home(tmp_path, "{not json")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     assert search._flatpak_game_paths() == []
     config_path = (tmp_path / "home" / ".var" / "app" / "moe.launcher.the-honkers-railway-launcher"
                    / "data" / "honkers-railway-launcher" / "config.json")
     config_path.write_text(json.dumps({"game": {"path": {"global": 5, "china": None}}}),
                            encoding="utf-8")
     assert search._flatpak_game_paths() == []
+
+
+def test_flatpak_launch_mismatch_checks_edition(tmp_path, monkeypatch):
+    game_dir = tmp_path / "Games" / "Global"
+    other_dir = tmp_path / "Games" / "China"
+    for directory in (game_dir, other_dir):
+        directory.mkdir(parents=True)
+        (directory / "StarRail.exe").touch()
+    home = flatpak_home(tmp_path, json.dumps({
+        "launcher": {"edition": "global"},
+        "game": {"path": {"global": str(game_dir), "china": str(other_dir)}},
+    }))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+    assert search.flatpak_launch_mismatch(str(game_dir / "StarRail.exe")) is None
+    message = search.flatpak_launch_mismatch(str(other_dir / "StarRail.exe"))
+    assert message and str(game_dir) in message and str(other_dir) in message
+    # 启动器配置缺失时不提示，由启动器自行决定。
+    monkeypatch.setenv("HOME", str(tmp_path / "no-home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "no-home"))
+    assert search.flatpak_launch_mismatch(str(other_dir / "StarRail.exe")) is None
+    assert search.flatpak_launch_mismatch("") is None
 
 
 def test_wine_detection_wins_over_flatpak(tmp_path, monkeypatch):
@@ -191,6 +251,7 @@ def test_wine_detection_wins_over_flatpak(tmp_path, monkeypatch):
     (app_data / "config.json").write_text(
         json.dumps({"game": {"path": {"global": str(flatpak_game_dir)}}}), encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
 
     config = SimpleNamespace(game_path=str(tmp_path / "missing"), set_value=Mock())
     search.detect_game_path(config)
@@ -270,8 +331,31 @@ def test_config_import_detects_game_path_without_launcher(monkeypatch, auto, def
     fake = SimpleNamespace(auto_set_game_path_enable=auto, python_exe_path=sys.executable, version="test", set_value=Mock())
     monkeypatch.setitem(sys.modules, "module.config.config", SimpleNamespace(Config=lambda *_: fake))
     monkeypatch.setattr(runtime, "defer_path_detection", lambda config: deferred)
+    # 无头环境下配置导入会补设云游戏环境变量，清理以免泄漏到其它测试。
+    monkeypatch.delenv("MARCH7TH_CLOUD_GAME_ENABLE", raising=False)
     calls = []
     monkeypatch.setattr(search, "detect_game_path", lambda config: calls.append("game"))
     monkeypatch.setattr(search, "detect_launcher_path", lambda config: calls.append("launcher"))
     runpy.run_path("module/config/__init__.py")
     assert calls == expected
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux 配置初始化")
+@pytest.mark.parametrize("display", [None, ":0"])
+def test_config_import_defaults_cloud_without_display(monkeypatch, display):
+    # 无图形会话的 Linux 保持云游戏默认值；有会话时默认本地。
+    import runpy
+
+    fake = SimpleNamespace(auto_set_game_path_enable=False, python_exe_path=sys.executable,
+                           version="test", set_value=Mock())
+    monkeypatch.setitem(sys.modules, "module.config.config", SimpleNamespace(Config=lambda *_: fake))
+    monkeypatch.delenv("MARCH7TH_CLOUD_GAME_ENABLE", raising=False)
+    if display is None:
+        monkeypatch.delenv("DISPLAY", raising=False)
+    else:
+        monkeypatch.setenv("DISPLAY", display)
+    runpy.run_path("module/config/__init__.py")
+    if display is None:
+        assert os.environ.get("MARCH7TH_CLOUD_GAME_ENABLE") == "true"
+    else:
+        assert os.environ.get("MARCH7TH_CLOUD_GAME_ENABLE") is None

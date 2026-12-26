@@ -15847,3 +15847,6 @@ msgstr ""
 "The game must be managed by Honkers Railway Launcher (Flatpak); the assi"
 "stant launches it via flatpak. Wine, DXVK and other runtime components a"
 "re handled by the launcher."
+#: app/content/setup_model.py:55
+msgid "Honkers 启动器"
+msgstr "Honkers Launcher"
