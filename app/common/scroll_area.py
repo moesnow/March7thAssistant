@@ -5,15 +5,17 @@ from qfluentwidgets import ScrollArea, SmoothMode
 
 
 def enable_touch_scroll(area):
-    """让 area 的视口支持左键拖动滚动（触屏上就是手指拖动）。
+    """让 area 的视口支持触屏拖动滚动。
 
-    参数沿用 PR #799：左键手势 + 较小的回弹距离和较慢的减速。
+    只用 TouchGesture：LeftMouseButtonGesture 会把页面内已有的左键拖拽
+    （如总览页的小三月）一并抢走，令其收不到 mouseMove。
+    参数沿用 PR #799：较小的回弹距离和较慢的减速。
     """
     viewport = area.viewport()
-    QScroller.grabGesture(viewport, QScroller.ScrollerGestureType.LeftMouseButtonGesture)
+    QScroller.grabGesture(viewport, QScroller.ScrollerGestureType.TouchGesture)
     scroller = QScroller.scroller(viewport)
     properties = scroller.scrollerProperties()
-    # 默认 250ms 的按下延迟会吞掉那些无法按全局坐标命中目标的鼠标按下事件（如未上屏的测试窗口）。
+    # 去掉默认 250ms 的按下延迟，让触屏按下立即响应。
     properties.setScrollMetric(QScrollerProperties.ScrollMetric.MousePressEventDelay, 0.0)
     properties.setScrollMetric(QScrollerProperties.ScrollMetric.OvershootDragDistanceFactor, 0.05)
     properties.setScrollMetric(QScrollerProperties.ScrollMetric.OvershootScrollDistanceFactor, 0.05)

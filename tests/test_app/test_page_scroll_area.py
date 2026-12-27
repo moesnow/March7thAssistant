@@ -1,6 +1,6 @@
 import pytest
-from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QEventPoint, QPointingDevice, QTouchEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScroller, QScrollerProperties, QStyle, QWidget
 
@@ -84,7 +84,36 @@ def test_page_scroll_area_grabs_touch_scroll_gesture(scroll_area):
     assert properties.scrollMetric(QScrollerProperties.ScrollMetric.MousePressEventDelay) == pytest.approx(0.0)
 
 
-def test_left_button_drag_scrolls_page(scroll_area, qtbot):
+def send_touch(area, kind, state, x, y, timestamp):
+    """向滚动区视口发送一个单点触摸事件（PySide6 的 QEventPoint 关键字构造不可用，只能 4 个位置参数）。"""
+    viewport = area.viewport()
+    point = QEventPoint(1, state, QPointF(viewport.mapTo(viewport.window(), QPoint(x, y))),
+                        QPointF(viewport.mapToGlobal(QPoint(x, y))))
+    point.position = QPointF(x, y)
+    point.pressPosition = QPointF(80, 320)
+    point.lastPosition = QPointF(x, y)
+    point.grabPosition = QPointF(x, y)
+    event = QTouchEvent(kind, QPointingDevice.primaryPointingDevice(),
+                        Qt.KeyboardModifier.NoModifier, [point])
+    event.setTimestamp(timestamp)
+    QApplication.sendEvent(viewport, event)
+
+
+def test_touch_drag_scrolls_page(scroll_area, qtbot):
+    bar = scroll_area.verticalScrollBar()
+    send_touch(scroll_area, QEvent.Type.TouchBegin, QEventPoint.State.Pressed, 80, 320, 1000)
+    QApplication.processEvents()
+    for step in range(1, 9):
+        send_touch(scroll_area, QEvent.Type.TouchUpdate, QEventPoint.State.Updated,
+                   80, 320 - 20 * step, 1000 + step * 15)
+        QApplication.processEvents()
+    send_touch(scroll_area, QEvent.Type.TouchEnd, QEventPoint.State.Released, 80, 160, 1200)
+    QApplication.processEvents()
+    qtbot.waitUntil(lambda: bar.value() > 0, timeout=2000)
+
+
+def test_left_button_drag_does_not_scroll_page(scroll_area, qtbot):
+    """全局左键手势会抢走总览页小三月等已有左键拖拽，故只保留触摸手势。"""
     bar = scroll_area.verticalScrollBar()
     viewport = scroll_area.viewport()
     QTest.mousePress(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(80, 320))
@@ -92,4 +121,5 @@ def test_left_button_drag_scrolls_page(scroll_area, qtbot):
         QTest.mouseMove(viewport, QPoint(80, 320 - 20 * step))
         qtbot.wait(15)
     QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(80, 160))
-    qtbot.waitUntil(lambda: bar.value() > 0, timeout=2000)
+    qtbot.wait(80)
+    assert bar.value() == 0
