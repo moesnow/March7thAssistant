@@ -98,13 +98,6 @@ def get_process_path(name, controller=None):
                     continue
                 if os.path.isfile(candidate):
                     return candidate
-                try:
-                    from utils.game_search import _wine_path
-                    mapped = _wine_path(candidate)
-                except Exception:
-                    mapped = None
-                if mapped and os.path.isfile(mapped):
-                    return mapped
         return None
     from module.game.local import LocalGameController
 
