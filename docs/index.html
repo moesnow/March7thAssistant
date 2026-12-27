@@ -22,7 +22,10 @@
   </script>
   <!-- 主题样式不阻塞首次绘制：先显示下方的加载占位，脚本（约 48 KB）到达前样式早已就绪 -->
   <link rel="stylesheet" href="/assets/docsify/theme-simple.css" media="print" onload="this.media='all'">
-  <noscript><link rel="stylesheet" href="/assets/docsify/theme-simple.css"></noscript>
+  <noscript>
+    <link rel="stylesheet" href="/assets/docsify/theme-simple.css">
+    <style>#app .boot { display: none; }</style>
+  </noscript>
   <style>
     /* 品牌配色与字体：必须写在主题样式之后，同为 :root 时后者生效 */
     :root {
@@ -132,6 +135,30 @@
     @keyframes boot { to { transform: translateY(-6px); } }
     @media (prefers-color-scheme: dark) { html { background: #1d1f20; } .boot { color: #9ea3a7; } }
     @media (prefers-reduced-motion: reduce) { .boot img { animation: none; } }
+
+    /* 圣诞头像沿用原图尺寸，目录和正文保持日常布局。 */
+    html.christmas .boot img, html.christmas .app-name-link img { content: var(--christmas-avatar, normal); }
+    /* 窄屏在菜单上方留白处放小冰枝，宽屏给 GitHub 右侧留出独立空间。 */
+    html.christmas nav.app-nav::after {
+      content: ""; position: absolute; bottom: calc(100% + 4px); right: -8px; width: 60px; height: 17px;
+      background: var(--christmas-crown, none) right top / contain no-repeat; pointer-events: none;
+    }
+    @media (min-width: 54em) {
+      html.christmas nav.app-nav { right: 152px; }
+      html.christmas nav.app-nav::after { bottom: auto; top: -16px; right: -144px; width: 128px; height: 36px; }
+    }
+    html.christmas .not-found picture { position: relative; display: block; width: 170px; margin: 0 auto; }
+    html.christmas .not-found .with-hat::after {
+      content: ""; position: absolute; top: -6%; left: 3.5%; width: 54%; aspect-ratio: 280/184;
+      background: url(/assets/app/images/christmas/hat.webp?v=1) center / contain no-repeat; pointer-events: none;
+    }
+    html.christmas .markdown-section .not-found {
+      background: var(--christmas-flake, none) calc(50% - 106px) 46px / 22px auto no-repeat,
+                  var(--christmas-flake, none) calc(50% + 110px) 128px / 16px auto no-repeat;
+    }
+    html.christmas .markdown-section .page-foot {
+      background: var(--christmas-flake, none) right .5rem top .125rem / 1rem 1rem no-repeat;
+    }
   </style>
 </head>
 
@@ -146,6 +173,7 @@
     </ul>
   </nav>
   <div id="app">
+    <noscript><p>文档站需要 JavaScript。也可以直接查看<a href="/assets/docs/Tutorial.md">使用教程原文</a>或<a href="/">返回官网</a>。</p></noscript>
     <div class="boot"><img src="/website/img/m7a-mark-120.webp" width="56" height="56" alt="">正在加载文档…</div>
   </div>
   <script>
@@ -214,6 +242,27 @@
         }
       ]
     }
+  </script>
+  <script type="module" fetchpriority="low">
+  // 三个静态入口用同一段日历判断，平日不请求节日资源。
+  const isChristmas = date => date.getMonth() === 11 && date.getDate() >= 24 && date.getDate() < 28;
+  let timer, theme;
+  function checkHoliday() {
+    const now = new Date();
+    const midnight = new Date(now).setHours(24, 0, 0, 0);
+    clearTimeout(timer);
+    timer = setTimeout(checkHoliday, Math.min(60000, midnight - now));
+    if (!theme && isChristmas(now)) {
+      theme = import('/website/holiday.js?v=9')
+        .then(module => module.start(isChristmas))
+        .catch(() => null); // 加载失败时沿用日常页面。
+    }
+    if (theme) theme.then(refresh => refresh?.());
+  }
+  window.addEventListener('pageshow', checkHoliday);
+  window.addEventListener('focus', checkHoliday);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkHoliday(); });
+  checkHoliday();
   </script>
   <script src="/assets/docsify/docsify.min.js"></script>
 </body>
