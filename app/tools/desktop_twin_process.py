@@ -222,10 +222,15 @@ class DesktopTwinProcess(QObject):
         self._drain_log_file()
         record = runs.load_run(self.run_id)
         if record is None:
-            if not self._stopping and self._startup_deadline is not None and time.monotonic() >= self._startup_deadline:
+            if (not self._stopping and not self._pid
+                    and self._startup_deadline is not None and time.monotonic() >= self._startup_deadline):
                 self._stopping = True
                 self._pending_error = QProcess.FailedToStart
             if self._stopping:
+                if self._pid > 0:
+                    if _terminate_worker_tree(self._pid, self._pid_create_time):
+                        self._finish_pending_stop()
+                    return
                 if self._launcher is None:
                     self._finish_pending_stop()
                     return
@@ -252,6 +257,7 @@ class DesktopTwinProcess(QObject):
                 self._pid = 0
             self._pid_create_time = record.get("pid_create_time")
             if self._pid > 0:
+                self._startup_deadline = None
                 self._cleanup_launcher(cancel=False)
         if record.get("control_file"):
             self.control_file = str(record["control_file"])

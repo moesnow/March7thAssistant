@@ -3173,3 +3173,34 @@ def test_desktop_twin_process_startup_timeout_waits_when_cancel_fails(qtbot, mon
     assert errors2 == [QProcess.FailedToStart]
     assert len(finished2) == 1
     assert proc2.state() == QProcess.NotRunning
+
+
+def test_desktop_twin_process_kill_with_cached_pid_and_missing_record_waits_for_exit(qtbot, monkeypatch):
+    from PySide6.QtCore import QProcess
+    from app.tools import desktop_twin_process as dtp
+    from utils import runs
+    from utils.windows_session import SessionIdentity
+
+    state = {"killed": False}
+    proc = dtp.DesktopTwinProcess(SessionIdentity(2, 200), "20261227-110000-abcd")
+    proc._state = QProcess.Running
+    proc._pid = 4321
+    proc._pid_create_time = 100.0
+    proc._launcher = None
+    finished = []
+    proc.finished.connect(lambda code, status: finished.append((code, status)))
+    monkeypatch.setattr(runs, "load_run", lambda rid: None)
+    monkeypatch.setattr(dtp, "_terminate_worker_tree", lambda pid, ct: state["killed"])
+
+    proc.kill()
+    assert finished == []
+    assert proc.state() == QProcess.Running
+
+    proc._poll()
+    assert finished == []
+    assert proc.state() == QProcess.Running
+
+    state["killed"] = True
+    proc._poll()
+    assert len(finished) == 1
+    assert proc.state() == QProcess.NotRunning
