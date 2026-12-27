@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 import json
 import logging
+from pathlib import Path
 import sys
 
 from module.gacha.fetch import WarpClient
@@ -23,10 +24,8 @@ class UpdateResult:
 
 
 def unavailable_reason():
-    # 桌面平台（含 wine/Proton，见 fetch.detect_game_locale）都可从游戏缓存更新；
-    # 仅移动端没有本地游戏文件（云游戏缓存不可达）。
     if sys.platform == "android" or hasattr(sys, "getandroidapilevel"):
-        return tr("从游戏更新抽卡记录仅支持 Windows。")
+        return tr("当前运行模式不支持更新抽卡记录，请改用文件导入。")
     return ""
 
 
@@ -56,9 +55,34 @@ def update_records(store, mode="normal", progress=None):
             return UpdateResult(False, None, {}, reason)
         if mode not in ("normal", "full"):
             raise ValueError(tr("未知的更新方式。"))
-        client = WarpClient(progress=progress, load_uid=load_uid)
+        from module.config import cfg
+        from module.config.platform import get_control_backend
+        from utils import paths
+
+        backend = get_control_backend(cfg)
+        browser_profile = None
+        if backend == "cloud":
+            browser = getattr(cfg, "browser_type", None)
+            if browser not in ("integrated", "chrome", "edge"):
+                return UpdateResult(False, None, {}, tr("当前云游戏浏览器不支持更新抽卡记录，请改用文件导入。"))
+            if not getattr(cfg, "browser_persistent_enable", False):
+                return UpdateResult(False, None, {}, tr("请开启“保存浏览器数据”，再重新启动云游戏并打开跃迁记录。"))
+            # 自定义启动参数在默认参数之后生效，不能把留在 Default 的旧记录当作当前来源。
+            for arg in cfg.browser_launch_argument:
+                flag, _, value = arg.lstrip("-").partition("=")
+                if flag in ("user-data-dir", "disk-cache-dir", "incognito", "inprivate", "guest") or (
+                        flag == "profile-directory" and value != "Default"):
+                    return UpdateResult(False, None, {}, tr("当前浏览器启动参数可能改变云游戏缓存位置，请改用文件导入。"))
+            # 与 CloudGameController 启动时使用的配置目录一致，包括旧版数据布局。
+            browser_profile = Path(paths.browser_profile_dir(paths.browser_install_dir())) / browser.capitalize()
+        elif backend != "local":
+            return UpdateResult(False, None, {}, tr("当前运行模式不支持更新抽卡记录，请改用文件导入。"))
+
+        client = WarpClient(progress=progress, load_uid=load_uid, browser_profile=browser_profile)
         url = client.get_url()
         if not url:
+            if backend == "cloud":
+                return UpdateResult(False, None, {}, tr("当前云游戏浏览器中没有跃迁记录，请在云游戏中打开跃迁记录后重试。"))
             return UpdateResult(False, None, {}, tr("未找到URL") + " · " + tr("请确认是否已打开游戏抽卡记录"))
         candidates = client.candidate_urls_for(url)
         auth_error = None

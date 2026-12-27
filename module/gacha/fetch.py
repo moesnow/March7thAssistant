@@ -490,20 +490,21 @@ def _add_locales_from_player_log(log_file_path, add_locale, *, prefix) -> None:
             add_locale(str(host))
 
 
-def _browser_cache_candidates() -> list[CacheUrlCandidate]:
+def _browser_cache_candidates(profile: Path) -> list[CacheUrlCandidate]:
     """Collect gacha authkey candidates from the managed cloud-game browser cache.
 
     网页云游戏中的抽卡记录页面由本软件管理的浏览器在本地渲染，authkey URL 会留在
-    Chromium 缓存里（Chromium 140+ 为 sqldb 后端）。只采用页面 URL：其 authkey 位于
+    Chromium 缓存里。这里只支持 sqldb 后端。只采用页面 URL：其 authkey 位于
     参数中段、以 & 结界，不会被存储边界污染；而 API URL 的末位参数（end_id）可能
     粘连 SQLite 相邻字节。sqldb-wal 是追加写，文件内偏移越靠后越新，编码进 block
     参与排名；不同 authkey 之间仍按已有的去重与回退机制处理。
     """
+    cache = profile / "Default/Cache/Cache_Data"
     try:
-        from utils import paths
-        root = Path(paths.browser_profile_dir())
-        files = sorted(root.glob("*/Default/Cache/Cache_Data/sqldb*"))
-    except Exception:
+        files = sorted(cache.glob("sqldb*"))
+        if not files and (cache / "index").is_file():
+            raise ValueError(tr("当前云游戏浏览器的缓存格式不受支持，请改用文件导入。"))
+    except OSError:
         return []
     found: list[CacheUrlCandidate] = []
     for order, fp in enumerate(files):
@@ -541,10 +542,11 @@ def _browser_cache_candidates() -> list[CacheUrlCandidate]:
 
 
 class WarpClient:
-    def __init__(self, config=None, *, progress=None, load_uid=None, game_path=None):
+    def __init__(self, config=None, *, progress=None, load_uid=None, game_path=None, browser_profile: Path | None = None):
         self.progress = progress
         self.load_uid = load_uid
         self.game_path = game_path
+        self.browser_profile = browser_profile
         self.error = None
         self.last_retcode = None
         self.has_succeeded_request = False
@@ -638,59 +640,30 @@ class WarpClient:
             deduped.append(candidate)
         return deduped
 
-    @staticmethod
-    def _interleave_fallback_sources(ranked: list[CacheUrlCandidate]) -> list[CacheUrlCandidate]:
-        """让本地缓存来源在回退列表中保有一席，不被云缓存的表观时间挤没。
-
-        browser_sqldb 候选的 created_at 是浏览器数据库文件的 mtime：浏览器写入任何
-        无关缓存都会刷新它，一排过期的云缓存 authkey 便会表观上整体变新、在时间
-        排序里压过本地游戏缓存的候选，把仍有效的本地 authkey 挤出回退尝试范围。
-        首位保持全局最新者不变（云游戏场景下那常是刚访问过的云缓存页面）；其后
-        的候选按「本地、云」轮转分配，本地来源只要存在就至少占有一席。
-        """
-        if len(ranked) < 2:
-            return ranked
-        local_pool: list[CacheUrlCandidate] = []
-        cloud_pool: list[CacheUrlCandidate] = []
-        for candidate in ranked[1:]:
-            (cloud_pool if candidate.source == "browser_sqldb" else local_pool).append(candidate)
-        ordered = [ranked[0]]
-        while local_pool or cloud_pool:
-            for pool in (local_pool, cloud_pool):
-                if pool:
-                    ordered.append(pool.pop(0))
-        return ordered
-
     def get_url_from_cache_text(self, game_path):
         candidates = self.get_candidates_from_game_dir(game_path)
         return candidates[0].url if candidates else None
 
     def get_urls(self) -> list[str]:
         self._candidates = []
-        game_locales = self.detect_game_locale()
-        all_candidates: list[CacheUrlCandidate] = []
-        if game_locales:
-            for locale in game_locales:
-                all_candidates.extend(self.get_candidates_from_game_dir(locale))
+        # 在发现候选前隔离来源，鉴权失败时也只能在本次选定的来源内重试。
+        if self.browser_profile is not None:
+            all_candidates = _browser_cache_candidates(self.browser_profile)
         else:
-            _log.info("[gacha] 未发现游戏数据目录")
-        # 网页云游戏：抽卡记录页面在本地浏览器渲染，缓存里同样留有 authkey。
-        browser_candidates = _browser_cache_candidates()
-        if browser_candidates:
-            _log.info("[gacha] 云游戏浏览器缓存候选=%d", len(browser_candidates))
-        all_candidates.extend(browser_candidates)
+            all_candidates = []
+            for locale in self.detect_game_locale() or []:
+                all_candidates.extend(self.get_candidates_from_game_dir(locale))
         ranked = self._rank_and_dedupe(all_candidates)
-        ranked = self._interleave_fallback_sources(ranked)
         self._candidates = ranked
         if ranked:
             top = ranked[0]
             _log.info(
-                "[gacha] 缓存目录数=%d 唯一候选=%d 首选版本=%s 来源=%s 时间=%s 块=%d 路径=%s",
-                len(game_locales or []), len(ranked), top.version, top.source,
+                "[gacha] 唯一候选=%d 首选版本=%s 来源=%s 时间=%s 块=%d 路径=%s",
+                len(ranked), top.version, top.source,
                 _format_ts(top.created_at), top.block, top.path,
             )
         else:
-            _log.info("[gacha] 扫描 %d 个游戏目录后未找到跃迁缓存链接", len(game_locales or []))
+            _log.info("[gacha] 当前来源未找到跃迁缓存链接")
         return [candidate.url for candidate in ranked]
 
     def get_url(self):

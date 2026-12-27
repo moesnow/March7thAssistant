@@ -10488,9 +10488,29 @@ msgstr "오늘 {time} 업데이트"
 msgid "昨天 {time} 更新"
 msgstr "어제 {time} 업데이트"
 
-#: module/gacha/update.py:22
-msgid "从游戏更新抽卡记录仅支持 Windows。"
-msgstr "게임에서 워프 기록을 업데이트하는 기능은 Windows에서만 사용할 수 있습니다."
+#: module/gacha/update.py:67
+msgid "当前云游戏浏览器不支持更新抽卡记录，请改用文件导入。"
+msgstr "현재 클라우드 게임 브라우저에서는 워프 기록을 업데이트할 수 없습니다. 파일에서 가져오세요."
+
+#: module/gacha/update.py:69
+msgid "请开启“保存浏览器数据”，再重新启动云游戏并打开跃迁记录。"
+msgstr "‘브라우저 데이터 저장’을 켠 후 클라우드 게임을 다시 시작하고 워프 기록을 여세요."
+
+#: module/gacha/update.py:28
+msgid "当前运行模式不支持更新抽卡记录，请改用文件导入。"
+msgstr "현재 실행 모드에서는 워프 기록을 업데이트할 수 없습니다. 파일에서 가져오세요."
+
+#: module/gacha/update.py:85
+msgid "当前云游戏浏览器中没有跃迁记录，请在云游戏中打开跃迁记录后重试。"
+msgstr "현재 브라우저에서 워프 기록을 찾을 수 없습니다. 클라우드 게임에서 워프 기록을 열고 다시 시도하세요."
+
+#: module/gacha/update.py:75
+msgid "当前浏览器启动参数可能改变云游戏缓存位置，请改用文件导入。"
+msgstr "브라우저 실행 옵션에 따라 클라우드 게임 캐시 위치가 달라질 수 있습니다. 파일에서 가져오세요."
+
+#: module/gacha/fetch.py:506
+msgid "当前云游戏浏览器的缓存格式不受支持，请改用文件导入。"
+msgstr "현재 클라우드 게임 브라우저의 캐시 형식은 지원되지 않습니다. 파일에서 가져오세요."
 
 #: utils/gacha_transaction.py:33
 msgid "导入中断后文件又发生了变化，请核对原件与备份：{path}"

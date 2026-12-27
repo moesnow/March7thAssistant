@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
+from module.config import cfg
 from module.gacha import fetch, update
 from module.gacha.store import GachaStore
 from tests.test_app.test_warp_import import data
@@ -244,8 +245,15 @@ def test_supports_data_3_chained_data_1_and_direct_cache_layout(tmp_path):
     assert candidates[0].version == "default"
 
 
-def test_detect_game_locale_parses_player_logs_and_configured_game_path(tmp_path, monkeypatch):
+@pytest.fixture
+def fake_home(tmp_path, monkeypatch):
     fake_home = tmp_path / "home"
+    monkeypatch.delenv("WINEPREFIX", raising=False)
+    monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(fake_home) + p[1:] if p.startswith("~") else p)
+    return fake_home
+
+
+def test_detect_game_locale_parses_player_logs_and_configured_game_path(tmp_path, fake_home):
     cn_log = fake_home / "AppData/LocalLow/miHoYo/崩坏：星穹铁道/Player.log"
     os_log = fake_home / "AppData/LocalLow/Cognosphere/Star Rail/Player.log"
     cn_log.parent.mkdir(parents=True)
@@ -261,7 +269,6 @@ def test_detect_game_locale_parses_player_logs_and_configured_game_path(tmp_path
     cfg_root = tmp_path / "Configured [Alt]"
     (cfg_root / "StarRail_Data").mkdir(parents=True)
 
-    monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(fake_home) if p == "~" else p)
     locales = fetch.WarpClient(game_path=str(cfg_root / "StarRail.exe")).detect_game_locale()
     assert locales is not None and len(locales) == 3
     normalized = [Path(loc.replace("\\", "/")).as_posix() for loc in locales]
@@ -271,8 +278,7 @@ def test_detect_game_locale_parses_player_logs_and_configured_game_path(tmp_path
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="wine prefix discovery only runs off Windows")
-def test_detect_game_locale_maps_wine_prefix_player_log_via_dosdevices(tmp_path, monkeypatch):
-    fake_home = tmp_path / "home"
+def test_detect_game_locale_maps_wine_prefix_player_log_via_dosdevices(tmp_path, fake_home):
     prefix = fake_home / ".wine"
     (prefix / "dosdevices").mkdir(parents=True)
     # wine 的 z: 按惯例指向宿主根目录；这里指到 tmp_path 便于断言。
@@ -288,15 +294,12 @@ def test_detect_game_locale_maps_wine_prefix_player_log_via_dosdevices(tmp_path,
         encoding="utf-8",
     )
 
-    monkeypatch.delenv("WINEPREFIX", raising=False)
-    monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(fake_home) + p[1:] if p.startswith("~") else p)
     locales = fetch.WarpClient().detect_game_locale()
     assert locales == [str(tmp_path / "games/Star Rail/Game/StarRail_Data")]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="wine prefix discovery only runs off Windows")
-def test_get_urls_ranks_wine_prefix_cache_by_creation_time(tmp_path, monkeypatch):
-    fake_home = tmp_path / "home"
+def test_get_urls_ranks_wine_prefix_cache_by_creation_time(tmp_path, fake_home):
     prefix = fake_home / ".wine"
     (prefix / "dosdevices").mkdir(parents=True)
     os.symlink(tmp_path, prefix / "dosdevices" / "z:")
@@ -306,8 +309,6 @@ def test_get_urls_ranks_wine_prefix_cache_by_creation_time(tmp_path, monkeypatch
     _put_single_entry_cache(tmp_path / "games", "WINE_PREFIX_KEY", 1796500000.0,
                             host="public-operation-hkrpg.mihoyo.com")
 
-    monkeypatch.delenv("WINEPREFIX", raising=False)
-    monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(fake_home) + p[1:] if p.startswith("~") else p)
     urls = fetch.WarpClient().get_urls()
     assert [parse_qs(urlparse(u).query)["authkey"][0] for u in urls] == ["WINE_PREFIX_KEY"]
 
@@ -405,6 +406,7 @@ def test_update_records_falls_back_on_initial_101_and_logs_without_secrets(tmp_p
         return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
 
     monkeypatch.setattr(update, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setitem(cfg.config, "control_backend", "local")
     monkeypatch.setattr(fetch.WarpClient, "detect_game_locale", lambda self: [str(tmp_path / "StarRail_Data")])
     monkeypatch.setattr(fetch.requests, "get", fake_get)
     monkeypatch.setattr(fetch, "time", SimpleNamespace(sleep=lambda _s: None, time=lambda: 1800000000))
@@ -485,6 +487,7 @@ def test_update_records_fallback_boundaries(tmp_path, monkeypatch, scenario):
         return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
 
     monkeypatch.setattr(update, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setitem(cfg.config, "control_backend", "local")
     monkeypatch.setattr(fetch.WarpClient, "detect_game_locale", lambda self: [str(tmp_path / "StarRail_Data")])
     monkeypatch.setattr(fetch.requests, "get", fake_get)
     monkeypatch.setattr(fetch, "time", SimpleNamespace(sleep=lambda _s: None, time=lambda: 1800000000))
@@ -504,7 +507,7 @@ def test_update_records_fallback_boundaries(tmp_path, monkeypatch, scenario):
         assert all(ak == "KEY_0" for ak, _ in tried_keys)
 
 
-def test_cloud_browser_sqldb_yields_newest_page_url_and_skips_polluted_api_urls(tmp_path, monkeypatch):
+def test_cloud_browser_sqldb_yields_newest_page_url_and_skips_polluted_api_urls(tmp_path):
     cache_data = tmp_path / "browser" / "Integrated" / "Default" / "Cache" / "Cache_Data"
     cache_data.mkdir(parents=True)
     page = "/hkrpg/event/e20211215gacha-v2/index.html"
@@ -519,9 +522,7 @@ def test_cloud_browser_sqldb_yields_newest_page_url_and_skips_polluted_api_urls(
         + (_gacha_url("POLLUTED_API_KEY") + "tX").encode() + b"\x00"
         + page_url("NEW_CLOUD_KEY").encode() + b"\x00"
     )
-    monkeypatch.setattr("utils.paths.browser_profile_dir", lambda *a, **k: str(tmp_path / "browser"))
-
-    client = fetch.WarpClient()
+    client = fetch.WarpClient(browser_profile=tmp_path / "browser" / "Integrated")
     urls = client.get_urls()
     keys = [parse_qs(urlparse(u).query)["authkey"][0] for u in urls]
     assert keys[0] == "NEW_CLOUD_KEY"  # wal 中偏移最大的页面 URL 最优先
@@ -531,57 +532,68 @@ def test_cloud_browser_sqldb_yields_newest_page_url_and_skips_polluted_api_urls(
     assert client.candidate_summary(0).startswith("ver=cloud")
 
 
-def test_cloud_browser_candidates_merge_with_local_game_cache(tmp_path, monkeypatch):
-    fake_home = tmp_path / "home"
-    fake_home.mkdir()
+@pytest.mark.parametrize("backend", ["local", "cloud"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_update_never_crosses_sources_or_browser_profiles(tmp_path, isolated_layout, monkeypatch, backend, missing):
+    # 本地和当前 Chrome 以外，还保留一份修改时间更新的旧 Edge 配置。
+    root = isolated_layout.root / "browser"
+    for profile in ("Chrome", "Edge"):
+        if missing and backend == "cloud" and profile == "Chrome":
+            continue
+        cache = root / profile / "Default/Cache/Cache_Data/sqldb"
+        cache.parent.mkdir(parents=True)
+        page = _gacha_url(profile, host="webstatic.mihoyo.com", path="/hkrpg/event/e20211215gacha-v2/index.html")
+        cache.write_bytes(page.encode() + b"\x00")
+        stamp = 1796600002 if profile == "Edge" else 1796600001
+        os.utime(cache, (stamp, stamp))
+    if not (missing and backend == "local"):
+        _put_single_entry_cache(tmp_path / "games", "local", 1796600000.0)
 
-    # 显式 game_path 定位本地游戏目录：本地来源的发现不依赖 wine 前缀（Windows 下
-    # 不扫描 wine），混合来源的排序在所有平台都能拿到同一份候选集合。
-    _put_single_entry_cache(tmp_path / "games", "NEW_LOCAL_KEY", 1796600000.0)
-    cache_data = tmp_path / "browser" / "Integrated" / "Default" / "Cache" / "Cache_Data"
-    cache_data.mkdir(parents=True)
-    page = "/hkrpg/event/e20211215gacha-v2/index.html"
-    (cache_data / "sqldb").write_bytes(
-        _gacha_url("CLOUD_KEY", host="webstatic.mihoyo.com", path=page).encode() + b"\x00")
-    os.utime(cache_data / "sqldb", (1790000000, 1790000000))
+    # 新版显式后端优先于遗留开关。
+    monkeypatch.setitem(cfg.config, "control_backend", backend)
+    monkeypatch.setenv("MARCH7TH_CLOUD_GAME_ENABLE", "true" if backend == "local" else "false")
+    monkeypatch.setenv("MARCH7TH_BROWSER_TYPE", "chrome")
+    monkeypatch.setitem(cfg.config, "browser_persistent_enable", True)
+    if backend == "local":
+        monkeypatch.setattr(fetch.WarpClient, "detect_game_locale", lambda self: [tmp_path / "games/StarRail_Data"])
+        monkeypatch.setattr(paths, "browser_profile_dir", lambda *a: pytest.fail("accessed browser profiles"))
+    else:
+        monkeypatch.setattr(fetch.WarpClient, "detect_game_locale", lambda self: pytest.fail("accessed local game"))
+        read_bytes = Path.read_bytes
 
-    monkeypatch.setattr("utils.paths.browser_profile_dir", lambda *a, **k: str(tmp_path / "browser"))
-    monkeypatch.delenv("WINEPREFIX", raising=False)
-    monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(fake_home) + p[1:] if p.startswith("~") else p)
-    urls = fetch.WarpClient(game_path=tmp_path / "games").get_urls()
-    keys = [parse_qs(urlparse(u).query)["authkey"][0] for u in urls]
-    assert keys.index("NEW_LOCAL_KEY") < keys.index("CLOUD_KEY")
+        def read_current_only(path):
+            if path.is_relative_to(root / "Edge"):
+                pytest.fail("read an inactive browser profile")
+            return read_bytes(path)
+
+        monkeypatch.setattr(Path, "read_bytes", read_current_only)
+
+    tried = []
+
+    def expired(url, *, timeout):
+        tried.append(parse_qs(urlparse(url).query)["authkey"][0])
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"retcode": -101, "message": "expired"})
+
+    monkeypatch.setattr(fetch.requests, "get", expired)
+    result = update.update_records(GachaStore(paths.select(tmp_path / "store")))
+    assert not result.success and result.uid is None
+    if missing:
+        assert not tried
+        assert ("当前云游戏浏览器" if backend == "cloud" else "未找到URL") in result.reason
+    else:
+        assert tried == ["local" if backend == "local" else "Chrome"]
 
 
-def test_browser_mtime_refresh_cannot_evict_local_candidate_from_fallbacks(tmp_path, monkeypatch):
-    # 浏览器数据库文件的 mtime 会因任何无关写入而刷新。5 个过期的云缓存 key 借此在
-    # 时间排序里全部压过本地有效 key 时，回退列表必须仍为本地来源保留席位。
-    _put_single_entry_cache(tmp_path / "games", "LOCAL_VALID_KEY", 1796600000.0)
-    cache_data = tmp_path / "browser" / "Integrated" / "Default" / "Cache" / "Cache_Data"
-    cache_data.mkdir(parents=True)
-    page = "/hkrpg/event/e20211215gacha-v2/index.html"
-    (cache_data / "sqldb").write_bytes(b"".join(
-        _gacha_url(f"CLOUD_OLD_{i}", host="webstatic.mihoyo.com", path=page).encode() + b"\x00"
-        for i in range(5)
-    ))
-    # 无关写入刷新 mtime，云缓存的表观时间压过本地缓存条目的真实时间戳。
-    os.utime(cache_data / "sqldb", (1796600001.0, 1796600001.0))
-
-    fake_home = tmp_path / "home"
-    fake_home.mkdir()
-    monkeypatch.setattr("utils.paths.browser_profile_dir", lambda *a, **k: str(tmp_path / "browser"))
-    monkeypatch.delenv("WINEPREFIX", raising=False)
-    monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(fake_home) + p[1:] if p.startswith("~") else p)
-
-    client = fetch.WarpClient(game_path=tmp_path / "games")
-    client.get_urls()
-    fallback_keys = [
-        parse_qs(urlparse(u).query)["authkey"][0]
-        for u in client.candidate_urls_for(client.get_url())
-    ]
-    assert len(fallback_keys) <= 5
-    assert "LOCAL_VALID_KEY" in fallback_keys  # 本地来源保住回退席位
-    assert fallback_keys[0].startswith("CLOUD_OLD_")  # 全局最新者保持首选
+def test_unsupported_cloud_cache_format_offers_import(isolated_layout, monkeypatch):
+    cache = isolated_layout.root / "browser/Integrated/Default/Cache/Cache_Data"
+    cache.mkdir(parents=True)
+    (cache / "index").touch()
+    monkeypatch.setitem(cfg.config, "control_backend", "cloud")
+    monkeypatch.setenv("MARCH7TH_BROWSER_TYPE", "integrated")
+    monkeypatch.setitem(cfg.config, "browser_persistent_enable", True)
+    monkeypatch.setattr(fetch.requests, "get", lambda *a, **kw: pytest.fail("unexpected request"))
+    result = update.update_records(GachaStore(isolated_layout))
+    assert not result.success and "缓存格式" in result.reason and "文件导入" in result.reason
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="wine prefix discovery only runs off Windows")

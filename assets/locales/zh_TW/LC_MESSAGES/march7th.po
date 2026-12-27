@@ -10401,9 +10401,29 @@ msgstr "今天 {time} 更新"
 msgid "昨天 {time} 更新"
 msgstr "昨天 {time} 更新"
 
-#: module/gacha/update.py:22
-msgid "从游戏更新抽卡记录仅支持 Windows。"
-msgstr "從遊戲更新躍遷紀錄僅支援 Windows。"
+#: module/gacha/update.py:67
+msgid "当前云游戏浏览器不支持更新抽卡记录，请改用文件导入。"
+msgstr "目前的雲端遊戲瀏覽器不支援更新躍遷紀錄，請改用檔案匯入。"
+
+#: module/gacha/update.py:69
+msgid "请开启“保存浏览器数据”，再重新启动云游戏并打开跃迁记录。"
+msgstr "請開啟「保存瀏覽器資料」，再重新啟動雲端遊戲並開啟躍遷紀錄。"
+
+#: module/gacha/update.py:28
+msgid "当前运行模式不支持更新抽卡记录，请改用文件导入。"
+msgstr "目前的運行模式不支援更新躍遷紀錄，請改用檔案匯入。"
+
+#: module/gacha/update.py:85
+msgid "当前云游戏浏览器中没有跃迁记录，请在云游戏中打开跃迁记录后重试。"
+msgstr "目前的雲端遊戲瀏覽器中找不到躍遷紀錄，請在雲端遊戲中開啟躍遷紀錄後再試。"
+
+#: module/gacha/update.py:75
+msgid "当前浏览器启动参数可能改变云游戏缓存位置，请改用文件导入。"
+msgstr "目前的瀏覽器啟動參數可能變更雲端遊戲的快取位置，請改用檔案匯入。"
+
+#: module/gacha/fetch.py:506
+msgid "当前云游戏浏览器的缓存格式不受支持，请改用文件导入。"
+msgstr "不支援目前雲端遊戲瀏覽器的快取格式，請改用檔案匯入。"
 
 #: utils/gacha_transaction.py:33
 msgid "导入中断后文件又发生了变化，请核对原件与备份：{path}"

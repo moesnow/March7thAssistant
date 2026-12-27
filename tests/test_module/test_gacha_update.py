@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from openpyxl import load_workbook
 
+from module.config import cfg
 from module.gacha import fetch, transfer, update
 from module.gacha.filters import filter_details
 from module.gacha.pools import POOLS, Pool
@@ -52,6 +53,7 @@ class Server:
 @pytest.fixture
 def game(tmp_path, monkeypatch):
     server = Server()
+    monkeypatch.setitem(cfg.config, "control_backend", "local")
     monkeypatch.setattr(update, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(fetch.WarpClient, "get_url", lambda self: "https://example.invalid/?authkey=fixture&page=6&size=3")
     monkeypatch.setattr(fetch.requests, "get", server.get)
@@ -203,12 +205,73 @@ def test_android_has_reason_before_reading_any_game_cache(game, monkeypatch):
     monkeypatch.setattr(update, "sys", SimpleNamespace(platform="android"))
     monkeypatch.setattr(fetch.WarpClient, "get_url", lambda *a: pytest.fail("looked for a game cache"))
     result = update.update_records(store)
-    assert not result.success and "Windows" in result.reason and not server.calls
+    assert not result.success and "文件导入" in result.reason and not server.calls
 
 
-def test_non_windows_updates_through_wine_prefixes(game, monkeypatch):
+def test_linux_local_mode_supports_updates(game, monkeypatch):
     store, server = game
     server.fill(range(3, 0, -1))
     monkeypatch.setattr(update, "sys", SimpleNamespace(platform="linux"))
     result = update.update_records(store)
+    assert result.success and result.uid == "111"
+
+
+@pytest.mark.parametrize("browser,persistent,reason", [
+    ("webkit", True, "不支持"),
+    (None, True, "不支持"),
+    ("integrated", False, "保存浏览器数据"),
+])
+def test_unavailable_cloud_profile_stops_before_discovery(game, monkeypatch, browser, persistent, reason):
+    store, server = game
+    monkeypatch.setitem(cfg.config, "control_backend", "cloud")
+    monkeypatch.delenv("MARCH7TH_BROWSER_TYPE", raising=False)
+    monkeypatch.setitem(cfg.config, "browser_type", browser)
+    monkeypatch.setitem(cfg.config, "browser_persistent_enable", persistent)
+    monkeypatch.setattr(fetch.WarpClient, "get_url", lambda self: pytest.fail("attempted cache discovery"))
+    result = update.update_records(store)
+    assert not result.success and reason in result.reason and not server.calls
+
+
+@pytest.mark.parametrize("argument", [
+    "--profile-directory=Profile 1", "--user-data-dir=other", "--disk-cache-dir=other",
+    "--incognito", "--inprivate", "--guest",
+])
+def test_custom_cloud_session_does_not_read_default_profile(game, monkeypatch, argument):
+    store, server = game
+    monkeypatch.setitem(cfg.config, "control_backend", "cloud")
+    monkeypatch.setenv("MARCH7TH_BROWSER_TYPE", "integrated")
+    monkeypatch.setitem(cfg.config, "browser_persistent_enable", True)
+    monkeypatch.setitem(cfg.config, "browser_launch_argument", [argument])
+    monkeypatch.setattr(fetch.WarpClient, "get_url", lambda self: pytest.fail("read the default profile"))
+    result = update.update_records(store)
+    assert not result.success and "启动参数" in result.reason and "文件导入" in result.reason and not server.calls
+
+
+@pytest.mark.parametrize("backend", ["adb", "playcover"])
+def test_device_backend_never_uses_desktop_cache(game, monkeypatch, backend):
+    store, server = game
+    monkeypatch.setitem(cfg.config, "control_backend", backend)
+    monkeypatch.setattr(fetch.WarpClient, "get_url", lambda self: pytest.fail("attempted cache discovery"))
+    result = update.update_records(store)
+    assert not result.success and "当前运行模式" in result.reason and not server.calls
+
+
+@pytest.mark.parametrize("browser", ["integrated", "chrome", "edge"])
+def test_legacy_cloud_switch_selects_only_current_browser(game, monkeypatch, tmp_path, browser):
+    store, server = game
+    server.fill([1])
+    monkeypatch.setitem(cfg.config, "control_backend", None)
+    monkeypatch.setenv("MARCH7TH_CLOUD_GAME_ENABLE", "true")
+    monkeypatch.setenv("MARCH7TH_BROWSER_TYPE", browser)
+    monkeypatch.setitem(cfg.config, "browser_persistent_enable", True)
+    monkeypatch.setitem(cfg.config, "browser_launch_argument", ["--mute-audio", "--profile-directory=Default"])
+    monkeypatch.setattr(paths, "_layout", paths.Layout(tmp_path, tmp_path, "legacy"))
+    expected = tmp_path / "3rdparty/WebBrowser/UserProfile" / browser.capitalize()
+
+    def check_profile(client):
+        assert client.browser_profile == expected
+        return "https://example.invalid/?authkey=fixture"
+
+    monkeypatch.setattr(fetch.WarpClient, "get_url", check_profile)
+    result = update.update_records(store, mode="full")
     assert result.success and result.uid == "111"
