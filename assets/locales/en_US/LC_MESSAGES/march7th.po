@@ -15758,7 +15758,7 @@ msgstr "Astra Yao"
 msgid "爻光·时若浮光"
 msgstr "Yao Guang • Fleeting Glow"
 
-#: app/overview/ornament.py:42
+#: utils/christmas.py:9
 msgid "摇一摇圣诞挂饰"
 msgstr "Shake the Christmas ornament"
 
@@ -15903,7 +15903,7 @@ msgstr ""
 "Switch holiday appearance automatically by date, choose one manually, or "
 "turn it off"
 
-#: utils/holiday.py:46
+#: utils/holiday.py:19
 msgid "跟随节日"
 msgstr "Follow holidays"
 
@@ -15912,6 +15912,6 @@ msgctxt "holiday_theme"
 msgid "关闭"
 msgstr "Off"
 
-#: utils/holiday.py:32
+#: utils/christmas.py:8
 msgid "圣诞节"
 msgstr "Christmas"

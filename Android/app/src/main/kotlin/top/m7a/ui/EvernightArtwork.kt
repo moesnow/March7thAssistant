@@ -40,16 +40,17 @@ import top.m7a.R
 @Composable
 internal fun assistantName() = tr(if (LocalEvernight.current) R.string.evernight_app_name else R.string.app_name)
 
+internal val evernightPoses = mapOf(
+    R.drawable.chibi_full to R.drawable.evernight_full,
+    R.drawable.chibi_typing to R.drawable.evernight_typing,
+    R.drawable.chibi_wave to R.drawable.evernight_wave,
+    R.drawable.chibi_lost to R.drawable.evernight_lost,
+    R.drawable.overview_ok to R.drawable.evernight_overview_ok,
+    R.drawable.chibi_ok to R.drawable.evernight_ok,
+)
+
 @Composable
-internal fun themeArt(ordinary: Int): Int = if (!LocalEvernight.current) ordinary else when (ordinary) {
-    R.drawable.chibi_full -> R.drawable.evernight_full
-    R.drawable.chibi_typing -> R.drawable.evernight_typing
-    R.drawable.chibi_wave -> R.drawable.evernight_wave
-    R.drawable.chibi_lost -> R.drawable.evernight_lost
-    R.drawable.overview_ok -> R.drawable.evernight_overview_ok
-    R.drawable.chibi_ok -> R.drawable.evernight_ok
-    else -> ordinary
-}
+internal fun themeArt(ordinary: Int): Int = if (LocalEvernight.current) evernightPoses[ordinary] ?: ordinary else ordinary
 
 @Composable
 internal fun MascotImage(
@@ -59,24 +60,20 @@ internal fun MascotImage(
     // 原图的固有尺寸决定布局，帽尖不挤占正文空间。
     Box(modifier.paint(painterResource(reference), contentScale = ContentScale.Fit, alpha = 0f)) {
         val image = painterResource(artwork)
-        Image(image, description, Modifier.matchParentSize().withChristmasHat(artwork, image.intrinsicSize, alignment),
+        Image(image, description, Modifier.matchParentSize().withHolidayHat(artwork, image.intrinsicSize, alignment),
             alignment = alignment)
     }
 }
 
-internal fun brandLogoResource(evernight: Boolean, christmas: Boolean): Int = when {
-    christmas && evernight -> R.drawable.christmas_evernight_logo
-    christmas -> R.drawable.christmas_brand_logo
-    evernight -> R.drawable.evernight_logo
-    else -> R.drawable.brand_logo
-}
+internal fun brandLogoResource(evernight: Boolean, holiday: HolidayArt?): Int =
+    if (evernight) holiday?.evernightLogo ?: R.drawable.evernight_logo else holiday?.logo ?: R.drawable.brand_logo
 
 @Composable
 internal fun BrandLogo(artSize: Dp = 36.dp, cornerRadius: Dp = 10.dp) {
     val appearance = LocalAppearance.current
     val tilt = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    val logo = painterResource(brandLogoResource(LocalEvernight.current, LocalChristmas.current))
+    val logo = painterResource(brandLogoResource(LocalEvernight.current, LocalHoliday.current?.artwork))
     Image(
         logo, assistantName(),
         Modifier.size(artSize).clickable(interactionSource = null, indication = null, role = Role.Button) {
@@ -98,8 +95,7 @@ internal fun BrandLogo(artSize: Dp = 36.dp, cornerRadius: Dp = 10.dp) {
 /** 忆灵绘在容器的背景上，尺寸和点击范围由原有内容决定。 */
 @Composable
 internal fun Modifier.evernightBackground(alpha: Float = 0.38f): Modifier {
-    if (!LocalEvernight.current) return this
-    val artwork = eveyArtwork(R.drawable.evey_folded, R.drawable.christmas_folded, LocalChristmas.current)
+    val artwork = eveyPainter() ?: return this
     return drawWithCache {
         val ratio = artwork.intrinsicSize.width / artwork.intrinsicSize.height
         val width = minOf(84.dp.toPx(), size.width, size.height * ratio)

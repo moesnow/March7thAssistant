@@ -10,7 +10,7 @@ from .components.evey_decoration import EveyControlDecoration, EveyTitleDecorati
 from .components.window_frame import publish_brand_with_theme
 from .components.window_sidebar import COMPACT_WIDTH, EXPANDED_WIDTH, WindowSidebar
 from .common.accent import default_accent_color, set_accent_color
-from .common.holiday import HOLIDAY_CHRISTMAS, holiday_clock, normalize_holiday_preference
+from .common.holiday import holiday_clock, normalize_holiday_preference
 
 from qfluentwidgets import NavigationItemPosition, FluentWindow, SplashScreen, Theme, isDarkTheme, setThemeColor, themeColor, qconfig
 from qfluentwidgets import FluentIcon as FIF
@@ -243,17 +243,16 @@ DEFAULT_WINDOW_HEIGHT = 758
 class NavIconDecoration(EveyControlDecoration):
     """侧栏展开后按钮变宽，装饰只贴着图标那一格。"""
 
-    holiday_slot = 'gear'
-    christmas_motif = 'pom'
+    motif_role = 'gear'
     # 给左下的圆角留边，画布内的锚点与齿轮中心重合。
     _size = 42
     _gear_x, _gear_y = 24.5, 17
 
-    def _load_motif(self, mode, holiday=HOLIDAY_CHRISTMAS, motif=None):
-        image = super()._load_motif(mode, holiday, motif)
+    def _load_motif(self, holiday, mode):
+        image = super()._load_motif(holiday, mode)
         if image.isNull():
             return image
-        # 仅在帕姆图层淡化齿轮交叠处。按素材的实际分辨率处理，保留耳尖和帽徽的细节。
+        # 只淡化与齿轮交叠的装饰图层，按素材实际分辨率处理。
         mask = QRadialGradient(self._gear_x, self._gear_y, 10)
         faint = QColor.fromRgbF(0, 0, 0, .91 * .36)
         mask.setColorAt(0, faint)
@@ -267,8 +266,8 @@ class NavIconDecoration(EveyControlDecoration):
 
     def _position(self):
         rect = self._control.geometry()
-        if self._show_christmas_motif():
-            # Fluent 在 (11.5, 10) 绘制 16×16 齿轮。帕姆的画布以齿轮中心为锚点。
+        if self._show_motif():
+            # Fluent 在 (11.5, 10) 绘制 16×16 齿轮。装饰画布以齿轮中心为锚点。
             target = QRectF(rect.left() + 19.5 - self._gear_x, rect.top() + rect.height() / 2 - self._gear_y,
                             self._size, self._size)
             bounds = target.toAlignedRect()

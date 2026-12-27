@@ -11,9 +11,9 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QVBoxLayout, QW
 from qfluentwidgets import BodyLabel, DropDownPushButton, FluentIcon as FIF, PrimaryPushButton, PushButton, \
     isDarkTheme, setCustomStyleSheet
 
-from app.common.holiday import current_holiday, holiday_clock
 from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT
 from app.common.fonts import ui_font_css
+from app.common.holiday import current_holiday_key, holiday_clock
 from app.common.mascot import Mascot, load_mascot, mascot_path, with_mascot_hat
 from app.common.notice import NoticeEvent
 from app.common.run_result import LEVEL_BADGES, RUN_BADGES
@@ -21,7 +21,7 @@ from app.components.image_crossfade import ImageCrossFade
 from module.localization import tr
 from module.overview.snapshot import PHASE_NAMES
 
-from .ornament import ChristmasOrnament
+from .ornament import HolidayOrnament
 from .star_track import COLORS, paint_background, paint_star_track, rgba
 from .style import GREETING_TONES, accent, animations_enabled, primary_button_qss, tinted_button_qss, with_alpha
 from .widgets import PHASES, ChipButton, ElidedTitleLabel, LinkButton, PhaseProgress, Pill
@@ -151,7 +151,7 @@ class MascotWidget(QWidget):
         night = "/evernight/" in path
         landmarks = EVERNIGHT_LANDMARKS if night else MARCH_LANDMARKS
         crown, self._footX = landmarks.get(pose, (0, 0.5))
-        holiday = current_holiday()
+        holiday = current_holiday_key()
         key = f"overview-mascot:{Path(path).absolute()}:{ratio}:{holiday}"
         cached = QPixmapCache.find(key)
         if cached is not None:
@@ -169,7 +169,7 @@ class MascotWidget(QWidget):
         pixmap = _trim_overview_art(pixmap, pose, umbrella=False)
         if holiday:
             # 先量原画再戴帽，鞋底和人物比例不动。点击轮廓随最终图一起重算。
-            pixmap = with_mascot_hat(pixmap, path, expand=True, holiday=holiday)
+            pixmap = with_mascot_hat(pixmap, path, holiday, expand=True)
         pixmap.setDevicePixelRatio(ratio)
         QPixmapCache.insert(key, pixmap)
         return pixmap
@@ -576,7 +576,7 @@ class GreetingCard(QWidget):
         self.buttonLayout = QHBoxLayout(self.buttonBox)
         self.buttonLayout.setContentsMargins(0, 0, 0, 0)
         self.buttonLayout.setSpacing(8)
-        self.ornament = ChristmasOrnament(self)
+        self.ornament = HolidayOrnament(self)
         self.themeButton.raise_()
         self.mascot = HomeMascot(self)
         self.mascot.clicked.connect(self.mascotClicked)
@@ -771,10 +771,11 @@ class GreetingCard(QWidget):
     def _fadeFrom(self):
         return min(self.width() * .46, 520)
 
+    def _bannerHoliday(self):
+        return current_holiday_key() if self._background.isNull() else None
+
     def _placeOrnament(self):
-        holiday = current_holiday() if self._background.isNull() else None
-        mode = self._mode() if holiday else None
-        self.ornament.place(mode, self._fadeFrom(), holiday=holiday)
+        self.ornament.place(self._bannerHoliday(), self._mode(), self._fadeFrom())
 
     def _mode(self):
         if self._evernight:
@@ -816,7 +817,7 @@ class GreetingCard(QWidget):
         size = self.size()
         ratio = self.devicePixelRatioF() or 1.0
         mode = self._mode()
-        holiday = current_holiday() if self._background.isNull() else None
+        holiday = self._bannerHoliday()
         key = (size, ratio, mode, self._background.cacheKey(), holiday)
         if self._surface_cache is not None and self._surface_cache[0] == key:
             return self._surface_cache[1]

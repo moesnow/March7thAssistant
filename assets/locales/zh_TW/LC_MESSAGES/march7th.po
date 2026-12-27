@@ -14845,7 +14845,7 @@ msgstr "耀嘉音"
 msgid "爻光·时若浮光"
 msgstr "爻光·時若浮光"
 
-#: app/overview/ornament.py:42
+#: utils/christmas.py:9
 msgid "摇一摇圣诞挂饰"
 msgstr "搖一搖聖誕吊飾"
 
@@ -14969,7 +14969,7 @@ msgstr "節日限定外觀"
 msgid "按日期自动切换节日外观，也可手动指定或关闭"
 msgstr "依日期自動切換節日外觀，也可手動指定或關閉"
 
-#: utils/holiday.py:46
+#: utils/holiday.py:19
 msgid "跟随节日"
 msgstr "跟隨節日"
 
@@ -14978,6 +14978,6 @@ msgctxt "holiday_theme"
 msgid "关闭"
 msgstr "關閉"
 
-#: utils/holiday.py:32
+#: utils/christmas.py:8
 msgid "圣诞节"
 msgstr "聖誕節"

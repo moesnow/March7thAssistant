@@ -14999,7 +14999,7 @@ msgstr "アストラ・ヤオ"
 msgid "爻光·时若浮光"
 msgstr "爻光・うたかたの時"
 
-#: app/overview/ornament.py:42
+#: utils/christmas.py:9
 msgid "摇一摇圣诞挂饰"
 msgstr "クリスマスの飾りを揺らす"
 
@@ -15126,7 +15126,7 @@ msgstr "イベント限定外観"
 msgid "按日期自动切换节日外观，也可手动指定或关闭"
 msgstr "日付に合わせて自動で切り替えるか、手動で選択またはオフにできます"
 
-#: utils/holiday.py:46
+#: utils/holiday.py:19
 msgid "跟随节日"
 msgstr "イベントに合わせる"
 
@@ -15135,6 +15135,6 @@ msgctxt "holiday_theme"
 msgid "关闭"
 msgstr "オフ"
 
-#: utils/holiday.py:32
+#: utils/christmas.py:8
 msgid "圣诞节"
 msgstr "クリスマス"
