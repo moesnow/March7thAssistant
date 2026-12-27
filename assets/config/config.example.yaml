@@ -6,6 +6,8 @@ ui_language: auto # 可选值 / 가능한 값: auto (自动判断), zh_CN (简�
 
 # 界面主题：auto（跟随系统）、light（浅色）、dark（深色）、evernight（长夜，解锁后可选）
 ui_theme: auto
+# 节日限定外观：auto（跟随节日）、off（关闭）、christmas（圣诞节）
+ui_holiday_theme: auto
 evernight_unlocked: false # 长夜主题解锁状态，由应用保存。
 evernight_theme_button_used: false # 长夜主题下问候区的「界面主题」按钮点过一次后不再显示，由应用保存。
 
@@ -258,7 +260,7 @@ currencywars_timestamp: 0 # 上次检测到完成货币战争积分奖励的时�
 currencywars_bonus_enable: false # 在领取积分奖励后自动执行位面饰品快速提取消耗深度沉浸器。true 开启，false 关闭。
 currencywars_fast_mode: false # 是否启用货币战争速通模式，仅在首领节点尝试装备武器。true 开启，false 关闭。
 currencywars_inmatch_guide: false # 启用局内自动推荐攻略阵容。读取游戏内推荐攻略第一条并应用其阵容；读取失败时回退到上方所选的货币战争策略阵容。true 开启，false 关闭。
-currencywars_strategy: default # 货币战争策略，可选默认（default，按费用和星级上阵，1-1 缺前台时从商店补位）、连击那刻夏（s2_anaxa_high）或那刻夏（A820，s2_anaxa_a820）。旧的 aglaea、seele 和 s2_anaxa 可在设置中手动改选，运行时自动迁移到连击那刻夏。
+currencywars_strategy: default # 货币战争策略，可选通用策略（default，仅推荐最低难度；按费用和星级上阵，1-1 缺前台时从商店补位）、连击那刻夏（s2_anaxa_high）或那刻夏（A820，s2_anaxa_a820）。高难度建议使用快捷配置或专用策略；旧的 aglaea、seele 和 s2_anaxa 可在设置中手动改选，运行时自动迁移到连击那刻夏。
 currencywars_investment_priority: strategy # 投资环境和投资策略的选择优先级。默认阵容固定图鉴优先。其余阵容的 "strategy" 按阵容策略选，"catalog" 优先未收录项。
 currencywars_remembrance_trailblazer_name: "" # 开拓者在游戏内的实际显示名字，由玩家自定义
 

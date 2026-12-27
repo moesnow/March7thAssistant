@@ -240,6 +240,25 @@ def test_notification_falls_back_to_regular_logo(monkeypatch, tmp_path):
     assert christmas.notification_logo(tmp_path) == tmp_path / "assets/screenshot/March7th.png"
 
 
+@pytest.mark.parametrize("day,preference,festive", [
+    (24, "off", False),
+    (23, "christmas", True),
+    (28, "christmas", True),
+    (24, "auto", True),
+    (23, "auto", False),
+])
+def test_notification_artwork_respects_holiday_preference(native, monkeypatch, day, preference, festive):
+    from module.config import cfg
+
+    monkeypatch.setattr(christmas, "date", SimpleNamespace(today=lambda: date(2026, 12, day)))
+    monkeypatch.setitem(cfg.config, "ui_holiday_theme", preference)
+    name = "assets/app/images/christmas/notification.png" if festive else "assets/screenshot/March7th.png"
+    assert christmas.notification_logo() == Path(name)
+    toast.send_toast("标题", "正文")
+    image = ET.fromstring(native.xml).find("./visual/binding/image")
+    assert image.get("src") == (toast._install_root() / name).as_uri()
+
+
 @pytest.mark.parametrize("setting, code", list(toast._SETTINGS.items()) + [(99, "windows_failed")])
 def test_disabled_notifications_are_not_sent(native, setting, code):
     native.setting = setting

@@ -7,9 +7,18 @@ from PySide6.QtWidgets import QPushButton
 from module.config import cfg
 from module.connection_values import build_target_supported
 from module.instance_limits import ECHO
-from module.localization import get_instance_names, get_raw_instance_names, tr
+from module.localization import get_instance_names, get_raw_instance_names, tr, trc
 from utils.desktop import open_log_folder
 from ..tools.check_theme_change import applyTheme, current_theme_preference
+from ..common.holiday import (
+    HOLIDAY_AUTO,
+    HOLIDAY_OFF,
+    configured_holiday_preference,
+    holiday_clock,
+    holiday_options,
+    normalize_holiday_preference,
+)
+from ..common.icon import UiIcon
 from ..components.evey_decoration import EveyControlDecoration
 from app.common.signal_bus import signalBus
 
@@ -117,6 +126,42 @@ class ComboBoxSettingCardTheme(ComboBoxSettingCard2):
             previous = self.comboBox.findData(current_theme_preference(self._window))
             with QSignalBlocker(self.comboBox):
                 self.comboBox.setCurrentIndex(max(0, previous))
+
+
+class ComboBoxSettingCardHoliday(ComboBoxSettingCard2):
+    """节日限定外观设置卡：与深浅色主题独立，切换后即时刷新。"""
+
+    def __init__(self, window, parent=None):
+        self._window = window if hasattr(window, 'set_ui_holiday_theme') else None
+        texts = {
+            (trc('holiday_theme', '关闭') if value == HOLIDAY_OFF else tr(label)): value
+            for value, label in holiday_options()
+        }
+        super().__init__(
+            'ui_holiday_theme',
+            UiIcon.SPARKLE,
+            tr('节日限定外观'),
+            tr('按日期自动切换节日外观，也可手动指定或关闭'),
+            texts=texts,
+            parent=parent,
+        )
+        self.setConfigValue(cfg.get_value('ui_holiday_theme', HOLIDAY_AUTO), refresh=False)
+
+    def setConfigValue(self, value, *, refresh=True):
+        normalized = normalize_holiday_preference(value)
+        with QSignalBlocker(self.comboBox):
+            index = self.comboBox.findData(normalized)
+            self.comboBox.setCurrentIndex(max(0, index))
+        if refresh:
+            holiday_clock().refresh()
+
+    def _onCurrentIndexChanged(self, index: int):
+        preference = self.comboBox.itemData(index)
+        if self._window is None:
+            super()._onCurrentIndexChanged(index)
+            holiday_clock().refresh()
+        elif not self._window.set_ui_holiday_theme(preference):
+            self.setConfigValue(configured_holiday_preference(cfg), refresh=False)
 
 
 class ComboBoxSettingCardLog(SettingCard):

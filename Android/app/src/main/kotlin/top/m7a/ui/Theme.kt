@@ -207,9 +207,11 @@ internal fun M7ATheme(dark: Boolean, appearance: Appearance, content: @Composabl
     val evernight = appearance.evernightActive
     val brand = brandColors(dark, evernight)
     val scheme = if (evernight) EvernightScheme else if (dark) DarkScheme else LightScheme
+    val holiday = rememberActiveHoliday(appearance.holidayTheme)
     CompositionLocalProvider(
         LocalAppearance provides appearance, LocalEvernight provides evernight, LocalBrand provides brand,
-        LocalChristmas provides rememberChristmas(),
+        LocalHoliday provides holiday,
+        LocalChristmas provides (holiday == HOLIDAY_CHRISTMAS),
     ) {
         MaterialTheme(
             colorScheme = scheme,

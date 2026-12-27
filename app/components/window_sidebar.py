@@ -8,7 +8,7 @@ from PySide6.QtGui import QCursor, QIcon, QMouseEvent, QPixmap
 from PySide6.QtWidgets import QGraphicsOpacityEffect
 from qfluentwidgets import NavigationTreeWidget, ToolButton, ToolTipFilter, isDarkTheme, setCustomStyleSheet
 
-from app.common.christmas import christmas_clock, is_christmas
+from app.common.holiday import HOLIDAY_BY_ID, current_holiday, holiday_clock
 from app.components.window_frame import hold_sidebar_frame
 from app.overview import style
 from module.localization import tr
@@ -90,7 +90,7 @@ class WindowSidebar(QObject):
         window.installEventFilter(self)
         self._watchWindowHandle()
         self._setWidth(initial_width)
-        christmas_clock().changed.connect(self.retranslateUi)
+        holiday_clock().changed.connect(self.retranslateUi)
         self.retranslateUi()
         self.button.show()
         if window.underMouse():
@@ -103,9 +103,11 @@ class WindowSidebar(QObject):
         evernight = self.window._evernight_active
         motif = 'evernight-brooch' if evernight else 'march-clasp'
         icon = QIcon(f'./assets/app/images/sidebar/{motif}.svg')
-        if is_christmas():
+        holiday = current_holiday()
+        theme = HOLIDAY_BY_ID.get(holiday) if holiday else None
+        if holiday and theme and theme.sidebar:
             mode = 'evernight' if evernight else 'dark' if isDarkTheme() else 'light'
-            flake = QPixmap(f'./assets/app/images/christmas/{mode}-flake.webp')
+            flake = QPixmap(f'./assets/app/images/{holiday}/{mode}-{theme.sidebar}.webp')
             if not flake.isNull():
                 icon = QIcon(flake)
         self.button.setIcon(icon)

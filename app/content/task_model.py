@@ -6,7 +6,13 @@ from module.localization import tr
 from module.overview.shortcuts import available_actions
 from module.task_catalog import BY_ID, PAGE_ACTIONS, TASKS, estimate, status
 from module.settings_registry import SETTINGS
-from tasks.weekly.currency_wars_strategy import DEFAULT_STRATEGY, HIGH_ANAXA, PROMOTION_CAP_DIFFICULTY, STRATEGY_NAMES
+from tasks.weekly.currency_wars_strategy import (
+    DEFAULT_STRATEGY,
+    HIGH_ANAXA,
+    PROMOTION_CAP_DIFFICULTY,
+    STRATEGY_NAMES,
+    needs_strategy_guidance,
+)
 from .settings_state import config_events
 from .visibility import setting_visible
 
@@ -148,6 +154,9 @@ class TaskModel(QObject):
     def presets(self, task_id):
         return tuple((key, tr(label)) for key, label in BY_ID[task_id].presets)
 
+    def can_apply_preset(self, task_id):
+        return not self._binding_blocked() and bool(self.presets(task_id)) and self.available(task_id)
+
     def apply_preset(self, task_id, preset):
         label = dict(self.presets(task_id)).get(preset)
         if self._binding_blocked() or not label or not self.available(task_id):
@@ -172,6 +181,17 @@ class TaskModel(QObject):
     def notice(self, task_id):
         if task_id == "currencywars" and self.config.get_value("currencywars_strategy") not in tuple(STRATEGY_NAMES):
             return tr("请更新货币战争策略")
+        return ""
+
+    def strategy_guidance_notice(self, task_id):
+        if task_id != "currencywars":
+            return ""
+        if needs_strategy_guidance(
+            self.config.get_value("currencywars_rank_difficulty"),
+            self.config.get_value("currencywars_strategy"),
+            inmatch_guide=bool(self.config.get_value("currencywars_inmatch_guide", False)),
+        ):
+            return tr("当前职级难度下仍在使用通用策略，可能会导致通关失败。建议改用高难度快捷配置或更换阵容策略。")
         return ""
 
     def update_strategy(self):
