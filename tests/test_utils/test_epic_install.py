@@ -76,10 +76,11 @@ def test_no_epic_data(sources):
 
 def test_client_file_with_header_addon_and_broken_lines(sources):
     sources.client({"version": 1, "writtenAt": "now", "entries": 3}, b"", b"{", b"\xff\xfe", b"[]", b"null",
-                   client_record(dir=None), client_record(dir="relative"), client_record(artifactId=""),
-                   client_record(dir=ROOT + "Other", artifactId="other"),
-                   client_record(artifactId="dlc", parentInstallationId="ID", launchExecutable=None),
-                   client_record())
+                   client_record(installationId="NODIR", dir=None), client_record(installationId="RELATIVE", dir="relative"),
+                   client_record(installationId="NOAPP", artifactId=""), client_record(installationId=[]),
+                   client_record(installationId="OTHER", dir=ROOT + "Other", artifactId="other"),
+                   client_record(),
+                   client_record(installationId="DLC", artifactId="dlc", parentInstallationId="ID", launchExecutable=None))
     assert epic.find_epic_install(GAME) == EXPECTED
     assert (ROOT, APP_ID, "launcher_epic.exe") in list(epic.installation_records())
 
@@ -96,9 +97,26 @@ def test_client_file_with_bom(sources):
 
 
 def test_overlapping_client_records_are_rejected(sources):
-    sources.client(client_record(), client_record(dir=ROOT + r"\games", artifactId="overlap"))
+    sources.client(client_record(), client_record(installationId="OVERLAP", dir=ROOT + r"\games", artifactId="overlap"))
     with pytest.raises(epic.EpicLaunchError, match="多个 Epic 安装记录"):
         epic.find_epic_install(GAME)
+
+
+def test_deleted_client_record_releases_directory(sources):
+    # 卸载时先改写为 complete=false，再追加不含目录的删除记录；之后同一目录可能装入其他版本。
+    removed = client_record(), client_record(complete=False), {"installationId": "ID", "deleted": True}
+    sources.client(*removed)
+    assert epic.find_epic_install(GAME) is None
+    sources.client(*removed, client_record(installationId="NEW", artifactId="new"))
+    assert epic.find_epic_install(GAME) == (ROOT.lower(), "namespace:item:new")
+    sources.client(*removed, client_record())
+    assert epic.find_epic_install(GAME) == EXPECTED
+
+
+def test_moved_client_record_uses_latest_directory(sources):
+    sources.client(client_record(dir=r"C:\Old"), client_record())
+    assert epic.find_epic_install(r"C:\Old\StarRail.exe") is None
+    assert epic.find_epic_install(GAME) == EXPECTED
 
 
 @pytest.mark.parametrize("client_lines", [None, [b"{"], [{"version": 2}]])

@@ -28,7 +28,7 @@ def _launch_id(item):
 
 
 def _client_records():
-    """新版 Epic 客户端（按用户安装）的清单，每行一条 JSON 记录。"""
+    """新版 Epic 客户端（按用户安装）的清单，每行一条 JSON 记录；更新、移动和卸载都会追加新行，同一安装以最后一行为准。"""
     local = os.environ.get("LOCALAPPDATA")
     if not local:
         return
@@ -36,16 +36,19 @@ def _client_records():
         lines = (Path(local) / "com.epicgames.eglv2/installations.jsonl").read_bytes().splitlines()
     except OSError:
         return
+    latest = {}
     for line in lines:
         try:
             item = json.loads(line)
-            # 已安装的游戏有内容待更新时 complete 也会为 false，因此不据此排除；附加内容通过 parentInstallationId 指向主程序。
-            if not item.get("parentInstallationId"):
-                yield item.get("dir"), _launch_id({
-                    "CatalogNamespace": item.get("namespace"), "CatalogItemId": item.get("itemId"),
-                    "AppName": item.get("artifactId")}), item.get("launchExecutable")
-        except (ValueError, AttributeError):
+            latest[item["installationId"]] = item
+        except (ValueError, TypeError, KeyError):
             continue
+    for item in latest.values():
+        # 已安装的游戏有内容待更新时 complete 也会为 false，因此不据此排除；附加内容通过 parentInstallationId 指向主程序。
+        if not item.get("deleted") and not item.get("parentInstallationId"):
+            yield item.get("dir"), _launch_id({
+                "CatalogNamespace": item.get("namespace"), "CatalogItemId": item.get("itemId"),
+                "AppName": item.get("artifactId")}), item.get("launchExecutable")
 
 
 def _registry_records():
