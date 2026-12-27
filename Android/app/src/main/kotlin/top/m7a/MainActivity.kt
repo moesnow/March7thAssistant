@@ -77,6 +77,7 @@ import top.m7a.ui.FeedbackFrameSelection
 import top.m7a.ui.FeedbackNotice
 import top.m7a.ui.GitHubUpdateReleases
 import top.m7a.ui.HOME_TASKS
+import top.m7a.ui.HolidayKey
 import top.m7a.ui.M7ATheme
 import top.m7a.ui.normalizeHolidayPreference
 import top.m7a.ui.Notice
@@ -100,10 +101,9 @@ internal fun shouldKeepScreenOn(state: TaskState, demoMode: Boolean): Boolean =
     !demoMode && state.busy && !state.panelOff
 
 /** 直接观察生效的角色和节日，退到后台结束首次动画时也能更新系统入口。 */
-internal fun Appearance.systemBrand(holiday: State<String?>) = snapshotFlow {
+internal fun Appearance.systemBrand(holiday: State<HolidayKey?>) = snapshotFlow {
     val night = evernightActive
-    val label = if (night) R.string.evernight_app_name else R.string.app_name
-    label to brandLogoResource(night, holiday.value)
+    SystemBrand(night, brandLogoResource(night, holiday.value?.artwork))
 }
 
 /** 需要跨应用或对话框显示的系统提示，使用文字标明级别。 */
@@ -265,19 +265,19 @@ class MainActivity : ComponentActivity() {
             M7ATheme(dark, appearance, holiday.value) {
                 LaunchedEffect(appearance, holiday) {
                     var previousLogo: Int? = null
-                    appearance.systemBrand(holiday).collect { (label, icon) ->
-                        val name = tr(label)
+                    appearance.systemBrand(holiday).collect { brand ->
+                        val name = tr(brand.label)
                         title = name
-                        val bitmap = BitmapFactory.decodeResource(resources, icon)
+                        val bitmap = BitmapFactory.decodeResource(resources, brand.logo)
                         @Suppress("DEPRECATION")
                         fun updateRecents() = setTaskDescription(ActivityManager.TaskDescription(name, bitmap))
 
                         updateRecents()
-                        if (demo == null) appearanceModel.refreshLauncher(icon)
+                        if (demo == null) appearanceModel.refreshLauncher(brand)
                         // Android 异步覆盖同一任务的图标文件，最近任务可能短暂读到旧图。
                         // 换图时用同一张位图再提交一次，便于系统从待写队列读取新图。
-                        if (demo == null && previousLogo != null && previousLogo != icon) updateRecents()
-                        previousLogo = icon
+                        if (demo == null && previousLogo != null && previousLogo != brand.logo) updateRecents()
+                        previousLogo = brand.logo
                     }
                 }
                 Box(Modifier.fillMaxSize()) {
@@ -765,8 +765,8 @@ internal class AppearanceViewModel(private val app: Application) : AndroidViewMo
     ).also { appearance = it }
 
     // 与主题和节日的保存串行，避免快速切换或重建界面时旧的图标最后写入。
-    fun refreshLauncher(logo: Int) = viewModelScope.launch {
-        writes.withLock { withContext(Dispatchers.IO) { syncLauncherIcon(app, logo) } }
+    fun refreshLauncher(brand: SystemBrand) = viewModelScope.launch {
+        writes.withLock { withContext(Dispatchers.IO) { syncLauncherIcon(app, brand) } }
     }
 }
 

@@ -15758,7 +15758,7 @@ msgstr "Astra Yao"
 msgid "爻光·时若浮光"
 msgstr "Yao Guang • Fleeting Glow"
 
-#: app/overview/ornament.py:42
+#: utils/christmas.py:9
 msgid "摇一摇圣诞挂饰"
 msgstr "Shake the Christmas ornament"
 
@@ -15903,23 +15903,23 @@ msgstr ""
 "Switch holiday appearance automatically by date, choose one manually, or "
 "turn it off"
 
-#: app/content/settings/appearance.py:77
+#: app/content/settings/appearance.py:78
 msgid "同步桌面快捷方式图标"
 msgstr "Sync desktop shortcut icons"
 
-#: app/content/settings/appearance.py:77
+#: app/content/settings/appearance.py:78
 msgid "查找已有快捷方式，图标跟随角色和节日外观"
 msgstr "Find shortcuts and sync character and holiday icons"
 
-#: app/content/settings/appearance.py:81
+#: app/content/settings/appearance.py:82
 msgid "同步桌面快捷方式名称"
 msgstr "Sync desktop shortcut names"
 
-#: app/content/settings/appearance.py:81
+#: app/content/settings/appearance.py:82
 msgid "查找已有快捷方式，按角色切换中文名称"
 msgstr "Find shortcuts and use the character’s Chinese name"
 
-#: utils/holiday.py:46
+#: utils/holiday.py:19
 msgid "跟随节日"
 msgstr "Follow holidays"
 
@@ -15928,6 +15928,6 @@ msgctxt "holiday_theme"
 msgid "关闭"
 msgstr "Off"
 
-#: utils/holiday.py:32
+#: utils/christmas.py:8
 msgid "圣诞节"
 msgstr "Christmas"

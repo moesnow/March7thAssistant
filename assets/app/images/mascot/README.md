@@ -62,7 +62,7 @@ python assets/scripts/prepare_mascot.py --source "D:\素材\长夜月" --evernig
 
 桌面三张 `*-banner.webp` 是透明的三倍图，按 404 × 236 逻辑像素导出。上部 138 像素的灯串与挂饰靠顶绘制，下部 98 像素的雪晶与积雪靠底绘制。标准横幅高 188 像素，两层的透明区域会重叠 48 像素，文字换行时两层可以自然分开。
 
-桌面端在 `app/common/mascot.py` 的 `_HATS` 中记录每个姿势的帽子位置，Android 端对应 `ChristmasArtwork.kt` 的 `hatPlacement`。前三个值是相对原图宽度的左边距、上边距和帽宽，最后一个值是绕帽子中心顺时针旋转的角度。全身和半身的 OK 图分别定位。Android 使用 `drawable-nodpi/christmas_*` 素材，横幅按手机人物区单独排版。
+桌面端在 `app/common/mascot.py` 的 `_HATS` 中记录每个姿势的帽子位置，Android 端对应 `HolidayArtwork.kt` 的 `hatPlacement`。前三个值是相对原图宽度的左边距、上边距和帽宽，最后一个值是绕帽子中心顺时针旋转的角度。全身和半身的 OK 图分别定位。Android 使用 `drawable-nodpi/christmas_*` 素材，横幅按手机人物区单独排版。
 
 帮助卡片、搜索空页面、工具箱和更新提示按当前日期加载人偶，已打开的对话框和向导在跨日时刷新插画。Android 的就绪向导、空日志和筛选无结果页共用半身人偶。两端只装饰应用内的 Q 版角色，编队、支援使用的游戏头像和识别原图保持原样。
 

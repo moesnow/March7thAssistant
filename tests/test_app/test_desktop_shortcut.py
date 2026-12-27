@@ -108,6 +108,51 @@ def test_icon_alone_preserves_name_even_if_chinese_name_is_taken(desktop):
     assert taken.read_bytes() == b'keep'
 
 
+def test_annual_shortcut_keeps_manual_year_and_recovers_from_variant_and_missing_art(
+        desktop, holiday_day, tmp_path, monkeypatch, qapp):
+    from datetime import date
+    from app.common.window_icon import runtime_icon_path
+    from module.config import cfg
+    from utils.holiday import HOLIDAY_BY_ID, HolidayTheme
+
+    # 仅在临时安装里注册两套年度样例，使用现有头像作为可解码的 ICO。
+    for year in (2027, 2028):
+        theme = HolidayTheme(
+            f'spring_festival_{year}', f'{year} 春节', 10,
+            lambda day, y=year: day == date(y, 2, 2),
+            variant=lambda day: 'first' if day.day == 1 else None,
+            logo_variants=('first',),
+        )
+        monkeypatch.setitem(HOLIDAY_BY_ID, theme.id, theme)
+    logo = tmp_path / 'assets/logo/evernight'
+    logo.mkdir(parents=True)
+    for filename in ('icon.ico', 'spring_festival_2027.ico', 'spring_festival_2027_first.ico',
+                     'spring_festival_2028.ico'):
+        shutil.copyfile(ROOT / application_icon_path(True), logo / filename)
+    monkeypatch.setattr(cfg, 'config', dict(cfg.config, ui_holiday_theme='auto'))
+    monkeypatch.setattr(shortcuts.paths, 'resource_dir', lambda: tmp_path)
+    monkeypatch.chdir(tmp_path)
+    arguments = subprocess.list2cmdline([str(tmp_path / 'app.py')])
+    link = desktop / '长夜月小助手.lnk'
+    _create(link, arguments=arguments, icon=logo / 'icon.ico')
+
+    def check(day, pref, expected):
+        cfg.config['ui_holiday_theme'] = pref
+        holiday_day(date(2028, 2, day))
+        shortcuts.sync_desktop_shortcuts(True, runtime_icon_path(True), sync_icon=True)
+        _flush()
+        _check(link, logo / expected, arguments=arguments)
+
+    check(1, 'spring_festival_2027', 'spring_festival_2027_first.ico')
+    check(2, 'spring_festival_2027', 'spring_festival_2027.ico')
+    check(2, 'auto', 'spring_festival_2028.ico')
+    check(2, 'off', 'icon.ico')
+    (logo / 'spring_festival_2027.ico').write_bytes(b'broken')
+    check(2, 'spring_festival_2027', 'icon.ico')
+    check(2, 'auto', 'spring_festival_2028.ico')
+    check(3, 'auto', 'icon.ico')
+
+
 def test_name_alone_preserves_link_bytes_without_loading_new_icon(desktop):
     source = desktop / 'March7th Assistant.lnk'
     _create(source, icon=ROOT / application_icon_path(False))

@@ -2169,6 +2169,86 @@ def test_run_story_chapters_recovers_delayed_signal_trace_without_stale_click(mo
     assert (1600, 920) in clicks
 
 
+def test_capture_frame_supports_macos_webkit_cloud_session_without_selenium_driver(monkeypatch):
+    import http.client
+    import io
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from module import config, game
+    from module.automation import automation, screenshot
+    from module.game.cloud import CloudGameController, CloudGamePaidTimeExhaustedError
+    from module.game.cloud_webkit import WebKitCloudSession
+
+    settings = SimpleNamespace(
+        script_path=None,
+        control_backend="cloud",
+        ui_profile="pc_1080",
+        game_title_name="星穹铁道",
+        browser_type="webkit",
+        browser_headless_enable=True,
+        browser_persistent_enable=True,
+        cloud_game_use_paid_time=False,
+    )
+    settings.get_value = lambda key, default=None: getattr(settings, key, default)
+    monkeypatch.setattr(config, "cfg", settings)
+    monkeypatch.setattr(screenshot, "cfg", settings)
+    monkeypatch.setattr(dream_io.sys, "platform", "darwin")
+
+    ctrl = CloudGameController(cfg=settings, logger=MagicMock())
+    session = WebKitCloudSession(ctrl)
+    ctrl._webkit_session = session
+
+    buf = io.BytesIO()
+    Image.new("RGB", (1920, 1080), (20, 40, 60)).save(buf, format="JPEG", quality=90)
+    jpeg_bytes = buf.getvalue()
+
+    fake_client = MagicMock()
+    fake_client.pid = None
+    fake_client.port = 19001
+    fake_client.token = "tok-dreamland"
+    fake_client.request_json.return_value = {"ok": True, "result": {"ok": True, "sent": False}, "renderGone": False}
+    fake_client.request_binary.return_value = (
+        jpeg_bytes,
+        {"x-m7a-source-width": "1920", "x-m7a-source-height": "1080"},
+        None,
+    )
+    session.client = fake_client
+
+    assert ctrl.driver is None
+    monkeypatch.setattr(game, "get_game_controller", lambda backend=None: ctrl)
+    fake_auto = object.__new__(automation.Automation)
+    fake_auto.screenshot = None
+    fake_auto.screenshot_pos = None
+    fake_auto.screenshot_scale_factor = 1
+    monkeypatch.setitem(sys.modules, "module.automation", SimpleNamespace(auto=fake_auto))
+
+    frame = dream_io.capture_frame()
+    assert frame.bgr.shape == (1080, 1920, 3)
+    assert frame.region == (0, 0, 1920, 1080)
+    assert fake_auto.screenshot is frame.image
+
+    # 瞬时 HTTP 协议异常转为 GameUnavailable，允许 wait_for_frame 重试恢复。
+    fake_client.request_binary.side_effect = http.client.BadStatusLine("truncated")
+    with pytest.raises(dream_io.GameUnavailable, match="截图暂时不可用"):
+        dream_io.capture_frame()
+
+    # 付费时长耗尽异常不能被吞为普通截图不可用。
+    fake_client.request_binary.side_effect = CloudGamePaidTimeExhaustedError("paid_time_exhausted")
+    with pytest.raises(CloudGamePaidTimeExhaustedError):
+        dream_io.capture_frame()
+
+    # WebKit 会话断开后，给出明确未连接提示且不再调用抓帧。
+    fake_client.request_binary.reset_mock()
+    fake_client.request_binary.side_effect = None
+    session.client = None
+    with pytest.raises(dream_io.GameUnavailable, match="尚未连接"):
+        dream_io.capture_frame()
+    fake_client.request_binary.assert_not_called()
+
+
+
 
 
 

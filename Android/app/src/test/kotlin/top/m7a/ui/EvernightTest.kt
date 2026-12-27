@@ -32,8 +32,8 @@ class EvernightTest {
             val night = R.string.evernight_app_name to if (christmas) R.drawable.christmas_evernight_logo else R.drawable.evernight_logo
             val seen = mutableListOf<Pair<Int, Int>>()
             val observer = launch(start = CoroutineStart.UNDISPATCHED) {
-                val holiday = mutableStateOf(if (christmas) HOLIDAY_CHRISTMAS else null)
-                appearance.systemBrand(holiday).collect { seen.add(it) }
+                val holiday = mutableStateOf(if (christmas) HolidayKey(HOLIDAY_CHRISTMAS) else null)
+                appearance.systemBrand(holiday).collect { seen.add(it.label to it.logo) }
             }
             if (!unlocked) {
                 taps(TapSource.LOGO, 10)
@@ -56,21 +56,22 @@ class EvernightTest {
     }
 
     @Test fun christmasArtworkFollowsTheVisibleThemeAtTheIntroMidpoint() {
-        fun decoration() = brandColors(dark = true, evernight = appearance.evernightActive)
-        fun logo() = brandLogoResource(appearance.evernightActive, HOLIDAY_CHRISTMAS)
-        assertEquals(R.drawable.christmas_light, brandColors(dark = false, evernight = false).christmasHero)
+        val artwork = HolidayKey("christmas").artwork
+        fun decoration(dark: Boolean = true) = artwork.banner(brandColors(dark, appearance.evernightActive).mode)
+        fun logo() = brandLogoResource(appearance.evernightActive, artwork)
+        assertEquals(R.drawable.christmas_light, decoration(dark = false).image)
         taps(TapSource.LOGO, 10)
         assertEquals(ThemeMode.EVERNIGHT, saved)
-        assertEquals(R.drawable.christmas_dark, decoration().christmasHero)
-        assertEquals(R.drawable.christmas_dark_ornament, decoration().ornament.image)
+        assertEquals(R.drawable.christmas_dark, decoration().image)
+        assertEquals(R.drawable.christmas_dark_ornament, decoration().ornament)
         assertEquals(R.drawable.christmas_brand_logo, logo())
         appearance.reveal()
-        assertEquals(R.drawable.christmas_evernight, decoration().christmasHero)
-        assertEquals(R.drawable.christmas_evernight_ornament, decoration().ornament.image)
+        assertEquals(R.drawable.christmas_evernight, decoration().image)
+        assertEquals(R.drawable.christmas_evernight_ornament, decoration().ornament)
         assertEquals(R.drawable.christmas_evernight_logo, logo())
         appearance.select(ThemeMode.DARK)
-        assertEquals(R.drawable.christmas_dark, decoration().christmasHero)
-        assertEquals(R.drawable.christmas_dark_ornament, decoration().ornament.image)
+        assertEquals(R.drawable.christmas_dark, decoration().image)
+        assertEquals(R.drawable.christmas_dark_ornament, decoration().ornament)
         assertEquals(R.drawable.christmas_brand_logo, logo())
     }
 

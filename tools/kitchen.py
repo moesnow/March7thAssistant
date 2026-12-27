@@ -481,6 +481,25 @@ def _kitchen_stations(image: Image.Image) -> tuple[bool, bool]:
     return has_grill, has_grill and _read_label(image, TOFU_KEY_LABEL) == "E"
 
 
+def _cloud_session_identity(controller):
+    """返回云游戏当前活跃会话标识（兼容 Selenium 与 macOS WebKit），未连接时返回 None。"""
+    get_identity = getattr(controller, "session_identity", None)
+    if callable(get_identity):
+        return get_identity()
+    is_active = getattr(controller, "is_session_active", None)
+    if callable(is_active):
+        if not is_active():
+            return None
+        driver = getattr(controller, "driver", None)
+        if driver is not None:
+            return ("cloud", id(driver))
+        session = getattr(controller, "_webkit_session", None)
+        client = getattr(session, "client", None) if session is not None else None
+        return ("cloud", id(client or session or controller))
+    driver = getattr(controller, "driver", None)
+    return ("cloud", id(driver)) if driver is not None else None
+
+
 def capture_game():
     """取得当前后端的画面和会话标识，云游戏不依赖原生窗口句柄。"""
     from module.automation.input_base import background_enabled
@@ -489,17 +508,17 @@ def capture_game():
 
     backend = _control_backend()
     if backend == "cloud":
+        from http.client import HTTPException
         from module.game import get_game_controller
         from selenium.common.exceptions import WebDriverException
 
         controller = get_game_controller(backend)
-        driver = controller.driver
-        if driver is None:
+        identity = _cloud_session_identity(controller)
+        if identity is None:
             raise GameUnavailable("云游戏尚未连接，请先进入云游戏")
-        identity = ("cloud", id(driver))
         try:
             result = Screenshot.take_screenshot(cfg.game_title_name)
-        except (OSError, WebDriverException) as error:
+        except (OSError, HTTPException, WebDriverException) as error:
             raise GameUnavailable(f"云游戏截图暂时不可用：{error}") from error
     else:
         from utils.dpi import configure_dpi_awareness

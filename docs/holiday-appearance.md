@@ -168,15 +168,15 @@ internal fun isSpringFestival2027(day: LocalDate) =
 | [桌面快捷方式](../assets/logo/README.md#运行图标与桌面入口) | 仅同步已有的标准快捷方式。图标和名称可分别开启，默认均关闭。两项都关闭时不扫描桌面。图标跟随当前外观，名称只随角色变化 |
 | Android 日期监听 `Holiday.kt` | 在可见期间处理本地零点、日期、时间及时区变化，恢复时重新判断，停止时注销监听并移除回调 |
 | [Android 外观入口](https://github.com/moesnow/March7thAssistant/blob/main/Android/app/src/main/kotlin/top/m7a/ui/Theme.kt) | 沿用基础配色和长夜入场时机，在同一层向下提供当前活动的绘制资源 |
-| Android 系统入口 | 启动器和最近任务使用应用内当前角色和生效的节日外观，名称只随角色变化。手选、关闭和跟随节日共用同一套判断 |
+| Android 系统入口 | 启动器和最近任务使用应用内当前角色和生效的节日外观，名称只随角色变化。没有匹配别名时，启动器回退到同角色的日常入口 |
 
-**桌面快捷方式识别。** Windows 和 Linux 的 `desktop_icon_paths()` 按已登记的节日 ID 为两位角色列出内置 ICO 路径。macOS 通过写入标记和图标摘要识别小助手改过的 Finder 替身。跨日或重启后仍需识别旧节日头像，才能在跟随节日时恢复日常图标。跳过用户自定义的入口。
+**桌面快捷方式识别。** Windows 和 Linux 通过 `desktop_icon_paths()` 识别已登记的内置图标。macOS 通过写入标记和图标摘要识别小助手改过的 Finder 替身。跨日或重启后仍需识别旧节日头像，才能在跟随节日时恢复日常图标。跳过用户自定义的入口。
 
 **Android 启动器接入。** 新增节日头像时，以圣诞节为例核对三处。
 
-1. 在 `EvernightArtwork.kt` 的 `brandLogoResource()` 中接入两位角色的节日头像，在 `res/mipmap-anydpi-v26/` 为三月七和长夜月分别提供自适应图标。
+1. 按活动定义配置两位角色的头像，在 `res/mipmap-anydpi-v26/` 为三月七和长夜月分别提供自适应图标。
 2. 在 `AndroidManifest.xml` 中为每个新图标声明指向 `.LauncherActivity` 的 `activity-alias`，沿用对应角色的名称，新别名默认关闭。
-3. 在 `LauncherIcon.kt` 的 `launcherByLogo` 中，将每个可选头像的 `R.drawable` 资源 ID 映射到对应别名。
+3. 在 `LauncherIcon.kt` 的 `launcherByBrand` 中，将每个角色与头像组成的 `SystemBrand` 映射到对应别名。
 
 页面按用途取图，避免在每个页面重复判断活动名称。缓存键包含会影响该图的活动、变体、显示模式、实际姿势和缩放信息。换装时保留窗口、输入、滚动位置和任务进度。节期内切换基础主题时，装饰随之变化。节期结束后保留用户最后的主题选择。
 
@@ -188,12 +188,8 @@ internal fun isSpringFestival2027(day: LocalDate) =
 
 ### 年度外观与系统入口
 
-上面的[年度款示例](#怎样新增一套年度外观)以 [#1722](https://github.com/moesnow/March7thAssistant/pull/1722) 的登记方式为准，正式活动只有圣诞节。将这套登记方式接入系统入口时，还需完成以下两项改动。
-
-- **Windows 和 Linux**　为 `HolidayDefinition` 增加 `logo_variants`，只列出有独立 ICO 的变体名。例如登记 `logo_variants=("first",)` 后，`desktop_icon_paths()` 应能识别两位角色的 `<id>_first.ico`。往年款和其他变体都按完整路径识别，避免按文件名前缀误改自定义图标。当前变体仍由 `variant(day)` 选择。
+- **Windows 和 Linux**　在 `HolidayDefinition.logo_variants` 中只列出有独立 ICO 的变体名。例如登记 `logo_variants=("first",)` 后，`desktop_icon_paths()` 可以识别两位角色的 `<id>_first.ico`。往年款和其他变体都按完整路径识别，避免按文件名前缀误改自定义图标。当前变体仍由 `variant(day)` 选择。
 - **Android**　从同一份节日偏好和时钟取得 `HolidayKey?`，用 `key?.artwork` 和角色选出头像。将角色和头像组成 `SystemBrand(evernight, logo)`，供最近任务和启动器共用。在 `launcherByBrand` 中按这两个字段映射别名。若组合未登记，仅启动器回退到同角色的日常入口，最近任务仍用应用内头像。已映射的别名必须在清单中声明。
-
-仍使用 `launcherByLogo.getValue(logo)` 的版本必须为每个可选头像登记别名，缺少映射时不会自动回退。
 
 ## 客户端验证
 

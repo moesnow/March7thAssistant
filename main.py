@@ -822,7 +822,7 @@ def run_sub_task_update(action):
 
 
 def run_notify_action():
-    from utils.christmas import notification_logo
+    from utils.holiday import notification_logo
 
     notif.notify(content=cfg.notify_template['TestMessage'], image=str(notification_logo()), level=NotificationLevel.ALL)
     pause_always()

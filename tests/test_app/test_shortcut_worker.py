@@ -48,10 +48,15 @@ def test_disabling_both_options_cancels_pending_desktop_lookup(monkeypatch):
 
 
 def test_recognizes_previous_holiday_icons_from_registered_themes(monkeypatch, tmp_path):
-    monkeypatch.setattr('utils.holiday.HOLIDAY_THEMES', (SimpleNamespace(id='festival'),))
+    from utils.holiday import HOLIDAY_BY_ID, HolidayTheme
+
+    theme = HolidayTheme('festival', '年度款', 10, lambda _: False, logo_variants=('first',))
+    monkeypatch.setitem(HOLIDAY_BY_ID, theme.id, theme)
     icons = desktop_icon_paths(tmp_path)
     assert tmp_path / 'assets/logo/festival.ico' in icons
     assert tmp_path / 'assets/logo/evernight/festival.ico' in icons
+    assert tmp_path / 'assets/logo/evernight/festival_first.ico' in icons
+    assert tmp_path / 'assets/logo/festival_custom.ico' not in icons
     assert tmp_path / 'assets/logo/other.ico' not in icons
 
 

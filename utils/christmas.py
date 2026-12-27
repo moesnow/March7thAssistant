@@ -2,11 +2,25 @@
 from datetime import date, datetime
 from pathlib import Path
 
+from utils.holiday_types import HolidayDefinition
+
+
+HOLIDAY_NAME = "圣诞节"
+ORNAMENT_LABEL = "摇一摇圣诞挂饰"
+
 
 def is_christmas_day(day: date) -> bool:
     if isinstance(day, datetime):
         day = day.date()
     return day.month == 12 and 24 <= day.day < 28
+
+
+CHRISTMAS = HolidayDefinition(
+    id="christmas", name=HOLIDAY_NAME, priority=20, active=is_christmas_day,
+    ornament_label=ORNAMENT_LABEL,
+    tints={"light": "#d4edf5", "dark": "#133951", "evernight": "#531f39"},
+    sidebar="flake", title="crown", gear="pom", about_mascot="chibi_gift",
+)
 
 
 def notification_logo(root: Path = Path("."), *, day: date | None = None, preference=None) -> Path:

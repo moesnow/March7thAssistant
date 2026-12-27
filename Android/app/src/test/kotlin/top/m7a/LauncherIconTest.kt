@@ -19,19 +19,33 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.w3c.dom.Element
 import top.m7a.ui.Appearance
+import top.m7a.ui.Christmas
 import top.m7a.ui.HOLIDAY_AUTO
 import top.m7a.ui.HOLIDAY_CHRISTMAS
 import top.m7a.ui.HOLIDAY_OFF
+import top.m7a.ui.HolidayKey
 import top.m7a.ui.ThemeMode
 import top.m7a.ui.activeHoliday
 import top.m7a.ui.brandLogoResource
+import top.m7a.ui.resolveHoliday
 
 class LauncherIconTest {
     private val overrides = mutableMapOf<String, Int>()
-    private fun changes(theme: ThemeMode, holiday: String? = null): List<Pair<String, Int>> {
-        val logo = brandLogoResource(theme == ThemeMode.EVERNIGHT, holiday)
-        return launcherChanges(logo) { overrides[it] ?: COMPONENT_ENABLED_STATE_DEFAULT }
+    private fun changes(brand: SystemBrand) = launcherChanges(brand) { overrides[it] ?: COMPONENT_ENABLED_STATE_DEFAULT }
+
+    private fun changes(theme: ThemeMode, holiday: HolidayKey? = null): List<Pair<String, Int>> {
+        val night = theme == ThemeMode.EVERNIGHT
+        return changes(SystemBrand(night, brandLogoResource(night, holiday?.artwork)))
     }
+
+    private fun active() = listOf(".MarchLauncher", ".EvernightLauncher", ".ChristmasMarchLauncher", ".ChristmasEvernightLauncher")
+        .filter { alias ->
+            when (overrides[alias]) {
+                COMPONENT_ENABLED_STATE_ENABLED -> true
+                COMPONENT_ENABLED_STATE_DISABLED -> false
+                else -> alias == ".MarchLauncher"
+            }
+        }
 
     private val manifest by lazy {
         DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
@@ -165,20 +179,20 @@ class LauncherIconTest {
             saveTheme = { _, _, done -> done(canSave) }, saveShortcutUsed = {}, now = { 0L },
         )
         val holiday = appearance.activeHoliday(day)
-        val seen = mutableListOf<Pair<Int, Int>>()
+        val seen = mutableListOf<SystemBrand>()
         val observer = launch(start = CoroutineStart.UNDISPATCHED) {
             appearance.systemBrand(holiday).collect { brand ->
                 seen.add(brand)
-                overrides.putAll(launcherChanges(brand.second) { overrides[it] ?: COMPONENT_ENABLED_STATE_DEFAULT })
+                overrides.putAll(changes(brand))
             }
         }
         suspend fun checkBrand(label: Int, logo: Int, alias: String) {
             Snapshot.sendApplyNotifications()
             yield()
-            assertEquals(label to logo, seen.last())
-            assertTrue(launcherChanges(logo) { overrides[it] ?: COMPONENT_ENABLED_STATE_DEFAULT }.isEmpty())
-            val enabled = overrides.filterValues { it == COMPONENT_ENABLED_STATE_ENABLED }.keys.singleOrNull()
-            assertEquals(alias, enabled ?: ".MarchLauncher")
+            val brand = seen.last()
+            assertEquals(label to logo, brand.label to brand.logo)
+            assertTrue(changes(brand).isEmpty())
+            assertEquals(listOf(alias), active())
         }
         checkBrand(R.string.evernight_app_name, R.drawable.christmas_evernight_logo, ".ChristmasEvernightLauncher")
         appearance.select(ThemeMode.DARK)
@@ -200,20 +214,44 @@ class LauncherIconTest {
         assertEquals(6, seen.size)
     }
 
+    @Test fun annualArtworkWithoutAliasesKeepsTheSameCharacterAndAlwaysLeavesALauncher() {
+        // 测试注册表用可区分的资源模拟新头像，不向正式清单加入年度款。
+        val spring = Christmas.copy(
+            id = "spring_festival_2027",
+            active = { it in LocalDate.of(2027, 1, 30)..LocalDate.of(2027, 2, 20) },
+            artwork = Christmas.artwork.copy(logo = R.drawable.chibi_full, evernightLogo = R.drawable.evernight_full),
+        )
+        val themes = listOf(Christmas, spring)
+        for (night in listOf(false, true)) {
+            val theme = if (night) ThemeMode.EVERNIGHT else ThemeMode.DARK
+            val festive = if (night) ".ChristmasEvernightLauncher" else ".ChristmasMarchLauncher"
+            val ordinary = if (night) ".EvernightLauncher" else ".MarchLauncher"
+            for ((preference, day) in listOf(HOLIDAY_AUTO to "2027-01-30", spring.id to "2028-01-26")) {
+                overrides.putAll(changes(theme, HolidayKey(HOLIDAY_CHRISTMAS)))
+                assertEquals(listOf(festive), active())
+                val key = checkNotNull(resolveHoliday(preference, LocalDate.parse(day), themes))
+                assertEquals(HolidayKey(spring.id), key)
+                val logo = brandLogoResource(night, spring.artworkFor(key.variant))
+                assertEquals(if (night) R.drawable.evernight_full else R.drawable.chibi_full, logo)
+                val brand = SystemBrand(night, logo)
+                val steps = changes(brand)
+                assertEquals(listOf(ordinary, festive), steps.map { it.first })
+                overrides += steps.first()
+                assertEquals(setOf(ordinary, festive), active().toSet())
+                overrides.putAll(changes(brand))
+                assertEquals(listOf(ordinary), active())
+                assertTrue(changes(brand).isEmpty())
+            }
+        }
+    }
+
     @Test fun changingRoleOrCrossingChristmasAlwaysEnablesTheNewEntryFirstAndResumesAfterInterruption() {
         val cases = mapOf(
             (ThemeMode.SYSTEM to null) to ".MarchLauncher",
             (ThemeMode.EVERNIGHT to null) to ".EvernightLauncher",
-            (ThemeMode.DARK to HOLIDAY_CHRISTMAS) to ".ChristmasMarchLauncher",
-            (ThemeMode.EVERNIGHT to HOLIDAY_CHRISTMAS) to ".ChristmasEvernightLauncher",
+            (ThemeMode.DARK to HolidayKey(HOLIDAY_CHRISTMAS)) to ".ChristmasMarchLauncher",
+            (ThemeMode.EVERNIGHT to HolidayKey(HOLIDAY_CHRISTMAS)) to ".ChristmasEvernightLauncher",
         )
-        fun active() = cases.values.filter { alias ->
-            when (overrides[alias]) {
-                COMPONENT_ENABLED_STATE_ENABLED -> true
-                COMPONENT_ENABLED_STATE_DISABLED -> false
-                else -> alias == ".MarchLauncher"
-            }
-        }
         for ((from, old) in cases) for ((to, next) in cases) {
             overrides.clear()
             overrides.putAll(changes(from.first, from.second))

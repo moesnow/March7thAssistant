@@ -109,7 +109,7 @@ internal class MascotLayout(private val rest: IntSize, private val artWidth: Int
 }
 
 // 先在横幅上命中人偶，再截走这一手势。衣摆、伞下的透明区域仍能点击主题捷径、滚动页面。
-private fun LayoutCoordinates.hit(point: Offset, bitmap: ImageBitmap, source: IntSize, hat: ChristmasHat?): Boolean {
+private fun LayoutCoordinates.hit(point: Offset, bitmap: ImageBitmap, source: IntSize, hat: HolidayHat?): Boolean {
     if (!isAttached) return false
     val local = localPositionOf(parentLayoutCoordinates ?: return false, point)
     if (size.width > 0 && hat?.hit(local, size.width.toFloat()) == true) return true
@@ -126,7 +126,7 @@ internal fun HeroArt(
 ) {
     val bitmap = ImageBitmap.imageResource(art)
     // 换装只改变绘制与透明轮廓，无需重置拖动进度、落点或鞋底高度。
-    val hat by rememberUpdatedState(christmasHat(art))
+    val hat by rememberUpdatedState(holidayHat(art))
     val bounds = remember(art, bitmap) { figureBounds(art, bitmap) }
     val source = IntSize(bitmap.width, bounds.sole + 1)
     val density = LocalDensity.current
@@ -240,7 +240,7 @@ internal fun HeroArt(
     }, content = {
         Box(Modifier.heightIn(min = HeroArtHeight)) {
             // 以文字所在的实际画幅为边界，节日装饰与人物都停在进度条上方。
-            if (LocalChristmas.current) ChristmasHero(artWidth, Modifier.matchParentSize())
+            HolidayHero(artWidth, Modifier.matchParentSize())
             content()
         }
         Canvas(
