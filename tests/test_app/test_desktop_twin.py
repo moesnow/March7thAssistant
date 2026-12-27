@@ -2935,3 +2935,168 @@ def test_main_window_start_game_blocks_when_twin_connecting_and_allows_game_swit
     assert any("游戏登录框" in content for _, content, _ in notices)
     assert len(launched) == 1
     assert launched[0]["game_path"] == "D:\\GameB\\StarRail.exe"
+
+
+def test_desktop_twin_resolves_account_path_under_non_local_host(monkeypatch):
+    from app import main_window as mw
+    from app.tools import desktop_twin as ui
+    from utils import desktop_twin as dt
+    from utils.registry import gameaccount as ga
+    from utils.windows_session import SessionIdentity
+
+    account_b = SimpleNamespace(
+        uid="2", game_path="D:\\GameB\\StarRail.exe", server="global", switch_method="game",
+    )
+    model = SimpleNamespace(
+        binding_blocked=lambda: False,
+        active=lambda: False,
+        editing=lambda: None,
+        _index={"enabled": True},
+        current=lambda: "2",
+        accounts=lambda: [SimpleNamespace(uid="1", game_path="C:\\GameA\\StarRail.exe", server="cn"), account_b],
+    )
+    monkeypatch.setattr(ui.cfg, "get_value", lambda key, default=None: "C:\\GameA\\StarRail.exe" if key == "game_path" else default)
+    monkeypatch.setattr(ga, "server_for_path", lambda p: "global" if "GameB" in p else "cn")
+    monkeypatch.setattr(ga, "gamereg_uid", lambda p: 1)
+
+    dialog = ui.DesktopTwinDialog.__new__(ui.DesktopTwinDialog)
+    dialog.parent = lambda: SimpleNamespace(accountModel=model)
+    assert dialog._resolve_game_target() == ("D:\\GameB\\StarRail.exe", "2")
+
+    account_b.server = "cn"
+    with pytest.raises(dt.DesktopTwinError, match="同一服务器"):
+        dialog._resolve_game_target()
+    assert dialog._resolve_game_target(validate=False) == ("D:\\GameB\\StarRail.exe", "2")
+    account_b.server = "global"
+
+    notices = []
+    launched = []
+    monkeypatch.setattr(mw, "show_notice", lambda level, content, **kw: notices.append((level, content)))
+    monkeypatch.setattr(dt, "launch_game_in_session", lambda session, cfg, **kw: (launched.append(kw), True)[1])
+    monkeypatch.setattr(mw.QTimer, "singleShot", lambda *args, **kw: None)
+    window = mw.MainWindow.__new__(mw.MainWindow)
+    window._desktop_twin_hosting = True
+    window._desktop_twin_session = SessionIdentity(2, 200)
+    window.accountModel = model
+    monkeypatch.setattr(mw.MainWindow, "_game_launch_in_progress", staticmethod(lambda w: False))
+    monkeypatch.setattr(mw.MainWindow, "_binding_blocked_state", staticmethod(lambda w: False))
+
+    window.startGame()
+    assert len(launched) == 1
+    assert launched[0]["game_path"] == "D:\\GameB\\StarRail.exe"
+    assert launched[0]["uid"] == "2"
+
+
+def test_desktop_twin_start_all_and_history_retry_use_effective_backend(monkeypatch):
+    from app.content import run_controller as rc
+    from app.content import run_models as rm
+    from utils.windows_session import SessionIdentity
+
+    started = []
+    model = SimpleNamespace(
+        binding_blocked=lambda: False,
+        active=lambda: False,
+        _index={"enabled": True},
+        accounts=lambda: [
+            SimpleNamespace(uid="1", rotate=True),
+            SimpleNamespace(uid="2", rotate=True),
+        ],
+    )
+    parent = SimpleNamespace(
+        accountModel=model,
+        _desktop_twin_session=SessionIdentity(2, 200),
+        _desktop_twin_hosting=True,
+        _onStartTask=lambda cmd: (started.append(cmd), True)[1],
+    )
+    controller = rc.RunController.__new__(rc.RunController)
+    controller._desktop_twin_session = SessionIdentity(2, 200)
+    controller.parent = lambda: parent
+    controller.isTaskRunning = lambda: False
+    parent.runController = controller
+
+    assert controller.start_all() is True
+    assert started == [{"program": "self", "args": "main", "account": "all"}]
+
+    monkeypatch.setattr(rm.cfg, "get_value", lambda key, default=None: {"control_backend": "adb", "ui_profile": "touch_720"}.get(key, default))
+    history = rm.RunHistory.__new__(rm.RunHistory)
+    history.parent = lambda: parent
+    history.raw = lambda run_id: {"task": "currencywars"}
+    entry = SimpleNamespace(
+        id="r1",
+        status="failed",
+        accounts=(SimpleNamespace(uid="1"), SimpleNamespace(uid="2")),
+        account=None,
+        page_task=None,
+        retry_step=None,
+    )
+    assert history._retry_command(entry) == {"program": "self", "args": "currencywars", "account": "all"}
+
+
+def test_desktop_twin_process_early_stop_waits_when_cancel_fails(qtbot, monkeypatch):
+    from PySide6.QtCore import QProcess
+    from app.tools import desktop_twin_process as dtp
+    from utils import runs
+    from utils.windows_session import SessionIdentity
+
+    state = {"cancel_calls": 0, "cancel_fail": True, "removed": False, "running": True, "record": None, "killed": False}
+
+    class FlakyLauncher:
+        def cancel_launch(self):
+            state["cancel_calls"] += 1
+            if state["cancel_fail"]:
+                raise RuntimeError("transient COM error")
+
+        def remove_registration(self):
+            state["removed"] = True
+
+        def is_launch_running(self):
+            return state["running"]
+
+    proc = dtp.DesktopTwinProcess(SessionIdentity(2, 200), "20261227-000000-abcd")
+    proc._state = QProcess.Running
+    proc._launcher = FlakyLauncher()
+    finished = []
+    proc.finished.connect(lambda code, status: finished.append((code, status)))
+    monkeypatch.setattr(runs, "load_run", lambda rid: state["record"])
+    monkeypatch.setattr(dtp, "_terminate_worker_tree", lambda pid, ct: state["killed"])
+
+    proc.kill()
+    assert proc._stopping is True
+    assert proc._launcher is not None
+    assert finished == []
+    assert proc.state() == QProcess.Running
+
+    # 如果随后出现了运行记录和 PID，必须先确认原进程退出再发 finished。
+    state["record"] = {"pid": 5678, "pid_create_time": 123.0, "status": runs.STATUS_RUNNING}
+    proc._poll()
+    assert finished == []
+    assert proc.state() == QProcess.Running
+
+    state["killed"] = True
+    proc._poll()
+    assert len(finished) == 1
+    assert proc.state() == QProcess.NotRunning
+
+    # 无运行记录时，cancel_launch 仍失败但排程已结束（is_launch_running=False）也应安全收尾。
+    state2 = {"removed": False}
+
+    class FinishedLauncher:
+        def cancel_launch(self):
+            raise RuntimeError("access denied")
+
+        def remove_registration(self):
+            state2["removed"] = True
+
+        def is_launch_running(self):
+            return False
+
+    proc2 = dtp.DesktopTwinProcess(SessionIdentity(2, 200), "20261227-000001-abcd")
+    proc2._state = QProcess.Running
+    proc2._launcher = FinishedLauncher()
+    finished2 = []
+    proc2.finished.connect(lambda code, status: finished2.append((code, status)))
+    state["record"] = None
+    proc2.kill()
+    assert state2["removed"] is True
+    assert len(finished2) == 1
+    assert proc2.state() == QProcess.NotRunning

@@ -106,6 +106,7 @@ class DesktopTwinProcess(QObject):
         self._buffer = bytearray()
         self._state = QProcess.NotRunning
         self._startup_deadline = None
+        self._stopping = False
         self._finished_emitted = False
         self._scheduled_run_id = run_id
 
@@ -141,6 +142,7 @@ class DesktopTwinProcess(QObject):
         self._buffer.clear()
         self._pid = 0
         self._pid_create_time = None
+        self._stopping = False
 
         full_args = list(arguments or ())
         if "--run-id" not in full_args:
@@ -181,20 +183,21 @@ class DesktopTwinProcess(QObject):
         self._startup_deadline = time.monotonic() + self._startup_timeout
         self._timer.start()
 
-    def _cleanup_launcher(self, *, cancel: bool) -> None:
+    def _cleanup_launcher(self, *, cancel: bool) -> bool:
         launcher = self._launcher
         if launcher is None:
-            return
+            return True
         if cancel:
             try:
                 launcher.cancel_launch()
             except Exception:
-                pass
+                return False
         try:
             launcher.remove_registration()
         except Exception:
             pass
         self._launcher = None
+        return True
 
     def _drain_log_file(self) -> None:
         path = Path(self.log_file)
@@ -217,12 +220,30 @@ class DesktopTwinProcess(QObject):
         self._drain_log_file()
         record = runs.load_run(self.run_id)
         if record is None:
-            if self._startup_deadline is not None and time.monotonic() >= self._startup_deadline:
+            if self._stopping:
+                if self._launcher is not None:
+                    canceled = self._cleanup_launcher(cancel=True)
+                    if not canceled:
+                        is_running = getattr(self._launcher, "is_launch_running", None)
+                        if callable(is_running) and not is_running():
+                            self._cleanup_launcher(cancel=False)
+                            canceled = True
+                    if canceled:
+                        record = runs.load_run(self.run_id)
+                        if record is None:
+                            self._drain_log_file()
+                            self._finish(-1, QProcess.CrashExit)
+                            return
+                if record is None:
+                    return
+            elif self._startup_deadline is not None and time.monotonic() >= self._startup_deadline:
                 self._cleanup_launcher(cancel=True)
                 self._timer.stop()
                 self._state = QProcess.NotRunning
                 self._emit_error_and_finish(QProcess.FailedToStart)
-            return
+                return
+            else:
+                return
 
         if not self._pid and record.get("pid"):
             try:
@@ -234,6 +255,12 @@ class DesktopTwinProcess(QObject):
                 self._cleanup_launcher(cancel=False)
         if record.get("control_file"):
             self.control_file = str(record["control_file"])
+
+        if self._stopping and self._pid > 0 and record.get("status") == runs.STATUS_RUNNING:
+            if _terminate_worker_tree(self._pid, self._pid_create_time):
+                self._drain_log_file()
+                self._finish(-1, QProcess.CrashExit)
+            return
 
         status = record.get("status")
         if status != runs.STATUS_RUNNING:
@@ -265,6 +292,7 @@ class DesktopTwinProcess(QObject):
         self.kill()
 
     def kill(self) -> None:
+        self._stopping = True
         if self._pid > 0:
             stopped = _terminate_worker_tree(self._pid, self._pid_create_time)
             if self._state == QProcess.Running:
@@ -274,7 +302,7 @@ class DesktopTwinProcess(QObject):
                     self._finish(-1, QProcess.CrashExit)
             return
 
-        self._cleanup_launcher(cancel=True)
+        canceled = self._cleanup_launcher(cancel=True)
         if self._state != QProcess.Running:
             return
         self._poll()
@@ -286,8 +314,9 @@ class DesktopTwinProcess(QObject):
                 self._drain_log_file()
                 self._finish(-1, QProcess.CrashExit)
             return
-        self._drain_log_file()
-        self._finish(-1, QProcess.CrashExit)
+        if canceled:
+            self._drain_log_file()
+            self._finish(-1, QProcess.CrashExit)
 
     def waitForFinished(self, msecs: int = 3000) -> bool:
         deadline = time.monotonic() + max(0, msecs) / 1000.0

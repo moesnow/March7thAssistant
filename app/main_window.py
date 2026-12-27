@@ -2100,8 +2100,8 @@ class MainWindow(FluentWindow):
                         title=tr("现在无法运行"), position=InfoBarPosition.TOP, duration=5000, parent=self)
             return
         if twin_session is not None:
-            from utils.desktop_twin import launch_game_in_session
-            account = self.accountModel.editing()
+            from utils.desktop_twin import desktop_twin_selected_account, launch_game_in_session
+            account = desktop_twin_selected_account(self.accountModel, twin_active=True)
             launch_path = None
             if account:
                 from utils.registry import gameaccount

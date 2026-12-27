@@ -33,10 +33,11 @@ from module.localization import tr
 from module.logger import log
 from utils.admin import is_user_admin
 from utils.desktop_twin import (
-    check_child_available, check_parent_session, claim_child_session, connection_reserved,
-    disconnected_child_session, explorer_running_in_session, game_running_in_session,
-    launch_game_in_session, logoff_owned_session, owned_session_info, reserve_connection,
-    reserve_disconnected_child, session_exists, shell_start_command, terminate_game_in_session,
+    DesktopTwinError, check_child_available, check_parent_session, claim_child_session,
+    connection_reserved, desktop_twin_selected_account, disconnected_child_session,
+    explorer_running_in_session, game_running_in_session, launch_game_in_session,
+    logoff_owned_session, owned_session_info, reserve_connection, reserve_disconnected_child,
+    session_exists, shell_start_command, terminate_game_in_session,
 )
 from utils.desktop_twin_shell import (
     CustomShellOverride, confirm_shell_host, shell_host_ready, signal_shell_exit,
@@ -1252,12 +1253,22 @@ class DesktopTwinDialog(QDialog):
         self._report(error, stage=stage, rdp_code=rdp_code, logged_on=logged_on, is_disconnect=is_disconnect,
                      details=details)
 
-    def _resolve_game_target(self) -> tuple[str, str | None]:
+    def _resolve_game_target(self, *, validate: bool = True) -> tuple[str, str | None]:
         account_model = getattr(self.parent(), "accountModel", None)
-        editing = getattr(account_model, "editing", None) if account_model is not None else None
-        account = editing() if callable(editing) else None
+        if validate and account_model is not None:
+            binding_blocked = getattr(account_model, "binding_blocked", None)
+            if callable(binding_blocked) and binding_blocked():
+                refresh = getattr(account_model, "refresh", None)
+                if not callable(refresh) or not refresh(require_sync=True):
+                    raise DesktopTwinError(tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"))
+        account = desktop_twin_selected_account(account_model, twin_active=True)
         if account is not None:
-            return (account.game_path or cfg.get_value("game_path") or ""), account.uid
+            path = account.game_path or cfg.get_value("game_path") or ""
+            if validate and getattr(account, "server", None):
+                from utils.registry import gameaccount
+                if gameaccount.server_for_path(path) != account.server:
+                    raise DesktopTwinError(tr("请为这个账号设置同一服务器的游戏路径"))
+            return path, account.uid
         return (cfg.get_value("game_path") or ""), None
 
     def _start_game(self, checked=False, *, silent_if_running=False):
@@ -1282,7 +1293,7 @@ class DesktopTwinDialog(QDialog):
         if not self._connected or self._stop_task_until or self._logoff_until or self._session is None:
             return
         try:
-            raw_path, _ = self._resolve_game_target()
+            raw_path, _ = self._resolve_game_target(validate=False)
             proc_name = (
                 self._game_process_name
                 or os.path.basename(raw_path)

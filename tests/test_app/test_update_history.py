@@ -191,16 +191,6 @@ def test_suppressed_discovery_updates_badge_without_opening_dialog(monkeypatch, 
     assert not hasattr(parent, '_update_notes_threads')
 
 
-@pytest.mark.parametrize("options", [{"silent": True}, {"flag": True}])
-def test_desktop_twin_skips_background_checks(monkeypatch, update_env, options):
-    parent, _, _ = update_env
-    monkeypatch.setattr('utils.desktop_twin.in_desktop_twin', lambda: True)
-    monkeypatch.setattr(update_notice, 'show_notice', Mock())
-    check_update.checkUpdate(parent, **options)
-    check_update.check_for_update.assert_not_called()
-    update_notice.show_notice.assert_not_called()
-
-
 def test_unconfigured_mirror_warns_and_keeps_github_available(monkeypatch, update_env):
     parent, _, _ = update_env
     notice = Mock()

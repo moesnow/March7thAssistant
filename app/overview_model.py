@@ -113,15 +113,10 @@ class OverviewModel(QObject):
             buttons = tuple(button for button in greeting.buttons if button.id != "retry_run" or
                             (history and (entry := history.entry(button.target)) and history.retry_text(entry)))
             self.snapshot = replace(self.snapshot, greeting=replace(greeting, buttons=buttons))
+        from utils.desktop_twin import desktop_twin_accounts_active
         accounts = getattr(self.window, "accountModel", None)
         twin_active = getattr(self.window, "_desktop_twin_session", None) is not None
-        accounts_active = bool(accounts) and (
-            accounts.active() or (
-                twin_active and not accounts.binding_blocked()
-                and bool(getattr(accounts, "_index", {}).get("enabled"))
-                and bool(accounts.accounts())
-            )
-        )
+        accounts_active = desktop_twin_accounts_active(accounts, twin_active=twin_active)
         if (accounts and self.snapshot.greeting and self.snapshot.greeting.state == "ready" and accounts_active
                 and sum(a.rotate for a in accounts.accounts()) >= 2):
             from module.overview.types import Button

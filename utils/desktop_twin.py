@@ -387,6 +387,41 @@ def desktop_twin_effective_config(config, *, active: bool):
     return DesktopTwinConfigProxy(config) if active else config
 
 
+def desktop_twin_accounts_active(model, *, twin_active: bool) -> bool:
+    if model is None:
+        return False
+    binding_blocked = getattr(model, "binding_blocked", None)
+    if callable(binding_blocked) and binding_blocked():
+        return False
+    if model.active():
+        return True
+    if not twin_active or sys.platform != "win32":
+        return False
+    index = getattr(model, "_index", None)
+    if not isinstance(index, dict) or not index.get("enabled"):
+        return False
+    return bool(model.accounts())
+
+
+def desktop_twin_selected_account(model, *, twin_active: bool):
+    if model is None:
+        return None
+    binding_blocked = getattr(model, "binding_blocked", None)
+    if callable(binding_blocked) and binding_blocked():
+        return None
+    editing = getattr(model, "editing", None)
+    account = editing() if callable(editing) else None
+    if account is not None:
+        return account
+    if not desktop_twin_accounts_active(model, twin_active=twin_active):
+        return None
+    current_fn = getattr(model, "current", None)
+    current_uid = current_fn() if callable(current_fn) else None
+    if not current_uid:
+        return None
+    return next((a for a in model.accounts() if a.uid == current_uid), None)
+
+
 def _process_running_in_session(targets, session_id, *, executable=None):
     if not targets:
         return False
@@ -552,6 +587,22 @@ class ScheduledLauncher:
         except pywintypes.com_error as error:
             if (error.hresult & 0xFFFFFFFF) != 0x8004130B:  # SCHED_E_TASK_NOT_RUNNING
                 raise
+
+    def is_launch_running(self) -> bool:
+        if self._running is None:
+            return False
+        import pywintypes
+
+        try:
+            self._running.Refresh()
+            return int(getattr(self._running, "State", 4)) in (2, 4)  # TASK_STATE_QUEUED / TASK_STATE_RUNNING
+        except pywintypes.com_error as error:
+            if (error.hresult & 0xFFFFFFFF) == 0x8004130B:  # SCHED_E_TASK_NOT_RUNNING
+                self._running = None
+                return False
+            return True
+        except Exception:
+            return True
 
 
 def _prepare_fullscreen_game_settings(game_path, config, *, uid=None, logger=None):

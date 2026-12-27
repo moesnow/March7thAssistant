@@ -630,16 +630,8 @@ class RunController(QObject):
         log.warning(reason)
 
     def _accounts_active(self, model) -> bool:
-        if not model or model.binding_blocked():
-            return False
-        if model.active():
-            return True
-        return bool(
-            self._desktop_twin_session is not None
-            and sys.platform == "win32"
-            and getattr(model, "_index", {}).get("enabled")
-            and model.accounts()
-        )
+        from utils.desktop_twin import desktop_twin_accounts_active
+        return desktop_twin_accounts_active(model, twin_active=self._desktop_twin_session is not None)
 
     def _account_for(self, command):
         from module.accounts.runtime import IGNORED, ROTATABLE
@@ -2268,7 +2260,7 @@ class RunController(QObject):
 
     def start_all(self):
         model = getattr(self.parent(), "accountModel", None)
-        if not model or not model.active() or not any(a.rotate for a in model.accounts()):
+        if not model or not self._accounts_active(model) or not any(a.rotate for a in model.accounts()):
             self.launchNotice.emit(NoticeLevel.WARNING, tr("当前没有可轮流运行的账号"))
             return False
         return self.parent()._onStartTask({"program": "self", "args": "main", "account": "all"})

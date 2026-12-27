@@ -173,16 +173,21 @@ class RunHistory(QObject):
         return read_log(runs.run_file(entry.id, ".log")) if entry and self.entry(entry.id) else []
 
     def _retry_command(self, entry):
+        from utils.desktop_twin import desktop_twin_accounts_active, desktop_twin_effective_config
         record = self.raw(entry.id)
         controller = self.parent().runController
         if not record or controller.isTaskRunning() or entry.status == "running":
             return None
+        parent = self.parent()
+        twin_active = getattr(parent, "_desktop_twin_session", None) is not None
+        twin_hosting = bool(getattr(parent, "_desktop_twin_hosting", False))
+        effective_cfg = desktop_twin_effective_config(cfg, active=twin_active)
         account = "all" if entry.accounts else entry.account.uid if entry.account else None
         if (entry.page_task or entry.retry_step) and not entry.accounts and "account" not in record:
             # 早期记录缺少账号字段，在历史筛选和重试时都归给继承原配置的账号。
             account = getattr(cfg, "account_inherited", None)
-        model = getattr(self.parent(), "accountModel", None)
-        if account and (not model or not model.active() or
+        model = getattr(parent, "accountModel", None)
+        if account and (not model or not desktop_twin_accounts_active(model, twin_active=twin_active) or
                         account != "all" and not any(a.uid == account for a in model.accounts())):
             return None
         task = record.get("task")
@@ -193,7 +198,11 @@ class RunHistory(QObject):
                 return None
             command = build_workflow_task(name, record.get("workflow_step_path"))
         elif task in TASK_NAMES:
-            if task_launch_block_reason(task, cfg):
+            if task_launch_block_reason(
+                task, cfg,
+                desktop_twin_active=twin_active,
+                desktop_twin_hosting=twin_hosting,
+            ):
                 return None
             from module.config.platform import get_ui_profile
             from module.task_catalog import BY_ID, PAGE_ACTIONS
@@ -201,13 +210,13 @@ class RunHistory(QObject):
             command = {"program": "self", "args": task}
             page, step = entry.page_task, entry.retry_step
             if page:
-                touch = get_ui_profile(cfg).name == "touch_720"
+                touch = get_ui_profile(effective_cfg).name == "touch_720"
                 if page not in (*PAGE_ACTIONS, "daily") or (touch and not BY_ID[page].touch):
                     return None
                 command["page_task"] = page
             if step:
                 allowed = PAGE_RETRY_STEPS.get(page, ()) if page else STEPS
-                if step not in allowed or not retry_step_supported(step, cfg):
+                if step not in allowed or not retry_step_supported(step, effective_cfg):
                     return None
                 command.update(args="routine", retry_step=step)
         elif task == "external" and record.get("schedule_id"):
@@ -219,11 +228,10 @@ class RunHistory(QObject):
         else:
             return None
         command["account"] = account
-        parent = self.parent()
         return None if task_launch_block_reason(
             command, cfg,
-            desktop_twin_active=getattr(parent, "_desktop_twin_session", None) is not None,
-            desktop_twin_hosting=bool(getattr(parent, "_desktop_twin_hosting", False)),
+            desktop_twin_active=twin_active,
+            desktop_twin_hosting=twin_hosting,
         ) else command
 
     def retry_text(self, entry):
