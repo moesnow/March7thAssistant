@@ -244,3 +244,81 @@ def test_cloud_main_does_not_request_windows_elevation(cloud_control, monkeypatc
     exec(compile(ast.Module(body=[gate], type_ignores=[]), "main.py", "exec"), scope)
     assert scope["requires_admin"] is False
     elevate.assert_not_called()
+
+
+def test_webkit_cloud_session_captures_without_selenium_driver_and_tracks_recreation(monkeypatch):
+    import http.client
+    import io
+    from unittest.mock import MagicMock
+
+    from module.game.cloud import CloudGameController
+    from module.game.cloud_webkit import WebKitCloudSession
+
+    settings = SimpleNamespace(
+        script_path=None,
+        control_backend="cloud",
+        ui_profile="pc_1080",
+        game_title_name="星穹铁道",
+        browser_type="webkit",
+        browser_headless_enable=True,
+        browser_persistent_enable=True,
+        cloud_game_use_paid_time=False,
+    )
+    settings.get_value = lambda key, default=None: getattr(settings, key, default)
+    monkeypatch.setattr(config, "cfg", settings)
+    monkeypatch.setattr(screenshot, "cfg", settings)
+    monkeypatch.setattr(kitchen.sys, "platform", "darwin")
+
+    ctrl = CloudGameController(cfg=settings, logger=MagicMock())
+    session = WebKitCloudSession(ctrl)
+    ctrl._webkit_session = session
+
+    buf = io.BytesIO()
+    Image.new("RGB", (1920, 1080), (40, 80, 120)).save(buf, format="JPEG", quality=90)
+    jpeg_bytes = buf.getvalue()
+
+    def _make_client(port, token):
+        client = MagicMock()
+        client.pid = None
+        client.port = port
+        client.token = token
+        client.request_json.return_value = {"ok": True, "result": {"ok": True, "sent": False}, "renderGone": False}
+        client.request_binary.return_value = (
+            jpeg_bytes,
+            {"x-m7a-source-width": "1920", "x-m7a-source-height": "1080"},
+            None,
+        )
+        return client
+
+    session.client = _make_client(19101, "tok-1")
+    monkeypatch.setattr(game, "get_game_controller", lambda backend=None: ctrl)
+    monkeypatch.setattr(screenshot.Screenshot, "get_window", Mock(side_effect=AssertionError("云游戏不应查找本地窗口")))
+
+    assert ctrl.driver is None
+    before_id, (img, region, scale) = kitchen.capture_game()
+    assert img.size == (1920, 1080)
+    assert region == (0, 0, 1920, 1080)
+    assert scale == 1
+
+    # 瞬时 HTTP 异常可在等待预算内恢复。
+    session.client.request_binary.side_effect = [
+        http.client.BadStatusLine("reset"),
+        (jpeg_bytes, {"x-m7a-source-width": "1920", "x-m7a-source-height": "1080"}, None),
+    ]
+    with patch.object(kitchen.time, "sleep"):
+        recovered_id, _ = kitchen._wait_for_game(3)
+    assert recovered_id == before_id
+
+    # 重建 WebKit 宿主后会话标识变化，避免把操作发向新会话。
+    session.client = _make_client(19102, "tok-2")
+    after_id, _ = kitchen.capture_game()
+    assert after_id != before_id
+
+    # 断开连接后报错明确且不发抓帧请求。
+    prev_client = session.client
+    prev_client.request_binary.reset_mock()
+    session.client = None
+    with pytest.raises(kitchen.GameUnavailable, match="尚未连接"):
+        kitchen._wait_for_game(0)
+    prev_client.request_binary.assert_not_called()
+

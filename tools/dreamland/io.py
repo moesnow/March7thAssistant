@@ -189,6 +189,14 @@ def fast_input():
         pyautogui.PAUSE = previous
 
 
+def _is_cloud_session_active(controller) -> bool:
+    """判断云游戏控制器当前是否持有活跃会话（兼容 Selenium 与 macOS WebKit）。"""
+    is_active = getattr(controller, "is_session_active", None)
+    if callable(is_active):
+        return bool(is_active())
+    return getattr(controller, "driver", None) is not None
+
+
 def capture_frame() -> Frame:
     """抓取当前游戏画面并同步到 `auto.screenshot*`，返回带 1920x1080 BGR 的 Frame。"""
     from module.automation import auto
@@ -202,15 +210,16 @@ def capture_frame() -> Frame:
         # 网页版的控制器自己重试取帧和重连，失败时抛出带错误码的 WebCloudError，由任务入口处理。
         result = Screenshot.take_screenshot(cfg.game_title_name)
     elif backend == "cloud":
+        from http.client import HTTPException
         from module.game import get_game_controller
         from selenium.common.exceptions import WebDriverException
 
         controller = get_game_controller(backend)
-        if controller.driver is None:
+        if not _is_cloud_session_active(controller):
             raise GameUnavailable("云游戏尚未连接，请先进入云游戏")
         try:
             result = Screenshot.take_screenshot(cfg.game_title_name)
-        except (OSError, WebDriverException) as error:
+        except (OSError, HTTPException, WebDriverException) as error:
             raise GameUnavailable(f"云游戏截图暂时不可用：{error}") from error
     else:
         from utils.dpi import configure_dpi_awareness
