@@ -7,13 +7,16 @@ from PySide6.QtGui import QColor, QImage, QPainter, QRegion, QTransform
 from PySide6.QtWidgets import QAbstractButton
 
 from module.localization import tr
+from utils.holiday import HOLIDAY_BY_ID, HOLIDAY_CHRISTMAS
 
 from . import star_track, style
 
+_UNSET = object()
 
-@lru_cache(maxsize=3)
-def _ornament(mode):
-    return QImage(f"./assets/app/images/christmas/{mode}-ornament.webp")
+
+@lru_cache(maxsize=6)
+def _ornament(mode, holiday=HOLIDAY_CHRISTMAS):
+    return QImage(f"./assets/app/images/{holiday}/{mode}-ornament.webp")
 
 
 def _smoothstep(t):
@@ -53,16 +56,19 @@ class ChristmasOrnament(QAbstractButton):
         self.clicked.connect(self._swing)
         self.hide()
 
-    def place(self, mode, fade_from):
-        if mode is None or star_track._christmas_art(mode).isNull() or _ornament(mode).isNull():
+    def place(self, mode, fade_from, holiday=_UNSET):
+        active = HOLIDAY_CHRISTMAS if holiday is _UNSET else holiday
+        if mode is None or not active or star_track._holiday_art(active, mode).isNull() or _ornament(mode, active).isNull():
             self.hide()
             return
-        art = _ornament(mode)
+        art = _ornament(mode, active)
         if self._art is not art:
             self._reset()
             self._art = art
             self._lit = _highlighted(art, 1.)
-        self.setAccessibleName(tr("摇一摇圣诞挂饰"))
+        theme = HOLIDAY_BY_ID.get(active)
+        label = theme.ornament_label if theme and theme.ornament_label else "摇一摇圣诞挂饰"
+        self.setAccessibleName(tr(label))
         width = self.parentWidget().width()
         scale = star_track.christmas_width(width, fade_from) / 404
         # 404 宽的原画中，灯线在 (129.28, 32.55) 处接住挂饰。两侧留出摆动空间。

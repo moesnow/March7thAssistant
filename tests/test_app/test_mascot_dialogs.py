@@ -50,6 +50,7 @@ def test_confirmations_fit_in_five_languages(qtbot, monkeypatch, content_window,
     from app.card.messagebox_custom import MessageBoxCloseWindow, MessageBoxSupport
     from app.card.uac_free_setting_card import UacFreeSettingCard
     from app.content import PageHost, build_page
+    from app.content.tasks.currencywars import confirm_high_difficulty_strategy
     from app.content.tasks.universe import confirm_external_enable
 
     config = page_config()
@@ -83,7 +84,8 @@ def test_confirmations_fit_in_five_languages(qtbot, monkeypatch, content_window,
             assert hosts["game"].autoLowerGraphicsCard._confirm(True)
             hosts["update"].checkUpdateCard.switchButton.checkedChanged.emit(False)
             assert confirm_external_enable(parent)
-            assert len(set(seen)) == 5
+            assert confirm_high_difficulty_strategy(parent)
+            assert len(set(seen)) == 6
             close = MessageBoxCloseWindow(parent)
             tr = localization.tr
             restored = MessageBox(tr("数据已恢复"), tr("请重新启动小助手以使用这份数据。"), parent)

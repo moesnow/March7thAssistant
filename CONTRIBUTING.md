@@ -151,6 +151,8 @@
 
 新增桌面端或 Android 端的界面提示时，按[界面提示分级](docs/ui-notice-levels.md)选择级别。两端的边界用例和测试入口也收在这份说明里。
 
+新增或调整限定外观时，请参阅[限定外观开发规范](docs/holiday-appearance.md)。按实际涉及的桌面端、Android、官网和在线文档核对素材、日期、切换效果和发布步骤。五语 README 保持日常外观，无需为节日主题另做适配。
+
 CI 会设置 `PYTHONWARNDEFAULTENCODING=1`，读写文本时漏写 `encoding` 会直接报错：中文 Windows 默认按 GBK 读写，CI 的英文 Windows 默认按 cp1252，同一段代码在两边结果不同。想在本机提前发现，在 PowerShell 里先执行 `$env:PYTHONWARNDEFAULTENCODING=1`，再运行测试。
 
 ---

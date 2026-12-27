@@ -6,6 +6,8 @@ from functools import lru_cache
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPen, QPainterPath, QPicture, QPolygonF, QRadialGradient
 
+from utils.holiday import HOLIDAY_BY_ID, HOLIDAY_CHRISTMAS
+
 COLORS = {
     "light": {
         "winter": "#d4edf5",
@@ -49,13 +51,24 @@ def _christmas_art(mode):
     return QImage(f"./assets/app/images/christmas/{mode}-banner.webp")
 
 
+@lru_cache(maxsize=6)
+def _holiday_banner(holiday, mode):
+    return QImage(f"./assets/app/images/{holiday}/{mode}-banner.webp")
+
+
+def _holiday_art(holiday, mode):
+    if holiday == HOLIDAY_CHRISTMAS:
+        return _christmas_art(mode)
+    return _holiday_banner(holiday, mode)
+
+
 def christmas_width(width, fade_from):
     """挂饰和灯串从右边缘等比定位，窄窗口额外为版本标签和摆动留出空间。"""
     available = width - (fade_from - 40 if fade_from is not None else 0)
     return max(196.0, min(404.0, max(310.0, width * .55), (available - 16) / .75))
 
 
-def paint_star_track(painter, rect, mode, anchor_x, fade_from=None, *, track_height=None, christmas=False):
+def paint_star_track(painter, rect, mode, anchor_x, fade_from=None, *, track_height=None, christmas=False, holiday=None):
     """以 anchor_x 为中心、矩形底边为基线画星轨；fade_from 左侧淡出。"""
     ratio = painter.device().devicePixelRatioF() if painter.device() else 1.0
     layer = QImage(max(1, round(rect.width() * ratio)), max(1, round(rect.height() * ratio)),
@@ -66,14 +79,16 @@ def paint_star_track(painter, rect, mode, anchor_x, fade_from=None, *, track_hei
     sub = QPainter(layer)
     sub.setRenderHint(QPainter.RenderHint.Antialiasing)
     height = rect.height() if track_height is None else track_height
-    art = _christmas_art(mode) if christmas else None
+    active = holiday or (HOLIDAY_CHRISTMAS if christmas else None)
+    art = _holiday_art(active, mode) if active else None
     decorated = art is not None and not art.isNull()
     fade_left = fade_from - rect.left() - 40 if fade_from is not None else None
     if decorated:
         # 顶部挂线和底部积雪分别贴边。文字换行使卡片变高时，挂饰仍保持原来的比例。
         width = christmas_width(local.width(), fade_from - rect.left() if fade_from is not None else None)
         target = QRectF(local.right() - width, 0, width, local.height())
-        tint = QColor(COLORS[mode]["winter"])
+        theme = HOLIDAY_BY_ID.get(active)
+        tint = QColor((theme.tints.get(mode) if theme else None) or COLORS[mode]["winter"])
         gradient = QLinearGradient(target.topLeft(), target.topRight())
         gradient.setColorAt(0, QColor(tint.red(), tint.green(), tint.blue(), 0))
         tint.setAlpha(205)

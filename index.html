@@ -124,7 +124,8 @@ h1{margin:22px 0 18px;font-size:clamp(2.25rem,1.35rem + 3.3vw,3.85rem);line-heig
 
 .art{position:relative;width:100%;max-width:540px;margin:0 auto;aspect-ratio:1/1.04}
 .stage{position:absolute;inset:15% 0 0 11%;border-radius:40px;background:var(--stage);border:1px solid var(--line);box-shadow:var(--shadow-lg)}
-.chibi{position:absolute;right:3%;bottom:2.5%;width:60%;height:auto;filter:drop-shadow(0 18px 22px rgba(30,37,71,.2));animation:float 6s ease-in-out infinite}
+.art picture{position:absolute;right:3%;bottom:2.5%;width:60%;animation:float 6s ease-in-out infinite}
+.chibi{width:100%;height:auto;filter:drop-shadow(0 18px 22px rgba(30,37,71,.2))}
 .js .chibi:not(.ok){opacity:0}
 .chibi.ok{transition:opacity .5s}
 @keyframes float{50%{transform:translateY(-8px)}}
@@ -154,7 +155,7 @@ h1{margin:22px 0 18px;font-size:clamp(2.25rem,1.35rem + 3.3vw,3.85rem);line-heig
 @media (max-width:599px){
   .art{aspect-ratio:1/1.15}
   .stage{inset:16% 0 0 5%;border-radius:30px}
-  .chibi{top:3%;bottom:auto;right:0;width:58%}
+  .art picture{top:3%;bottom:auto;right:0;width:58%}
   .toast{width:56%;padding:10px 12px;gap:9px;font-size:12px}
   .toast img{width:30px;height:30px}
   .toast time{display:none}
@@ -248,7 +249,8 @@ h2{font-size:clamp(1.75rem,1.2rem + 1.9vw,2.6rem)}
 .ph-pill::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;animation:pulse 1.6s ease-in-out infinite}
 .ph-hero b{display:block;margin:7px 0 3px;font-size:14.5px;line-height:1.35}
 .ph-hero p{color:var(--p-mut);font-size:10.5px}
-.ph-hero img{position:absolute;right:4px;bottom:34px;width:28%;height:auto}
+.ph-hero picture{position:absolute;right:4px;bottom:34px;width:28%}
+.ph-hero img{width:100%;height:auto}
 .ph-phase{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:11px;color:var(--p-mut);font-size:9.5px;white-space:nowrap}
 .ph-phase span::before{content:"";display:block;height:4px;margin-bottom:3px;border-radius:9px;background:var(--p-off)}
 .ph-phase .d,.ph-phase .a{color:var(--p-ink)}
@@ -355,7 +357,7 @@ html:not(.js) .tablist{display:none}
 /* 下载 */
 /* 抱着礼物盒的三月七：宽屏放在标题左侧（她面朝右，正好"递"向下面的卡片），其余尺寸放在标题上方 */
 .dl-hd{position:relative}
-.gift{display:block;width:120px;margin:0 auto 6px}
+.gift{position:relative;display:block;width:120px;margin:0 auto 6px}
 .gift img{width:100%;height:auto}
 @media (min-width:1200px){.gift{position:absolute;left:-200px;top:-16px;width:180px;margin:0}}
 .dl-meta{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;margin-top:16px;font-size:14px;color:var(--muted)}
@@ -464,6 +466,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 .legal{display:grid;gap:6px;margin-top:40px;padding-top:24px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
 @media (min-width:900px){.foot-grid{grid-template-columns:1.6fr repeat(4,1fr)}.foot-brand{grid-column:auto}}
 
+
 @media (min-width:768px){.wrap{padding:0 32px}}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
@@ -564,11 +567,11 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       </ul>
     </div>
 
-    <div class="art" aria-hidden="true">
+    <div class="art">
       <div class="stage"></div>
-      <svg class="spark" style="top:24%;left:17%"><use href="#i-spark"/></svg>
-      <svg class="spark p" style="top:43%;left:5%;width:16px;height:16px;animation-delay:-1.2s"><use href="#i-spark"/></svg>
-      <svg class="spark p" style="top:7%;right:3%;width:18px;height:18px;animation-delay:-2s"><use href="#i-spark"/></svg>
+      <svg class="spark" aria-hidden="true" style="top:24%;left:17%"><use href="#i-spark"/></svg>
+      <svg class="spark p" aria-hidden="true" style="top:43%;left:5%;width:16px;height:16px;animation-delay:-1.2s"><use href="#i-spark"/></svg>
+      <svg class="spark p" aria-hidden="true" style="top:7%;right:3%;width:18px;height:18px;animation-delay:-2s"><use href="#i-spark"/></svg>
       <picture>
         <source type="image/avif" srcset="/website/img/m7a-chibi-440.avif 440w, /website/img/m7a-chibi-600.avif 600w" sizes="(min-width: 960px) 290px, 52vw">
         <source type="image/webp" srcset="/website/img/m7a-chibi-440.webp 440w, /website/img/m7a-chibi-600.webp 600w" sizes="(min-width: 960px) 290px, 52vw">
@@ -576,12 +579,12 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       </picture>
       <div class="toast">
         <img src="/website/img/m7a-mark-120.webp" width="36" height="36" alt="">
-        <div><b>三月七小助手|･ω･)</b>每日实训已完成</div>
-        <time>04:16</time>
+        <div><b aria-hidden="true">三月七小助手|･ω･)</b><span aria-hidden="true">每日实训已完成</span><span role="status"></span></div>
+        <time aria-hidden="true">04:16</time>
       </div>
       <div class="run">
-        <div class="run-hd">完整运行<span class="live">运行中</span></div>
-        <ul>
+        <div class="run-hd" aria-hidden="true">完整运行<span class="live">运行中</span></div>
+        <ul aria-hidden="true">
           <li><span class="tk"><svg class="i"><use href="#i-check"/></svg></span>兑换码<em>已领取</em></li>
           <li><span class="tk"><svg class="i"><use href="#i-check"/></svg></span>每日实训<em>500 / 500</em></li>
           <li><span class="tk"><svg class="i"><use href="#i-check"/></svg></span>清体力 · 拟造花萼<em>已完成</em></li>
@@ -664,7 +667,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 <section class="sec flow" aria-labelledby="flow-t">
   <div class="wrap">
     <figure class="shot">
-      <picture>
+      <picture class="desktop-shot">
         <source type="image/avif" media="(prefers-color-scheme: dark)" srcset="/website/img/app-home-dark-800.avif 800w, /website/img/app-home-dark-1200.avif 1200w" sizes="(min-width: 1160px) 560px, (min-width: 960px) 48vw, 88vw">
         <source type="image/webp" media="(prefers-color-scheme: dark)" srcset="/website/img/app-home-dark-800.webp 800w, /website/img/app-home-dark-1200.webp 1200w" sizes="(min-width: 1160px) 560px, (min-width: 960px) 48vw, 88vw">
         <source type="image/avif" srcset="/website/img/app-home-800.avif 800w, /website/img/app-home-1200.avif 1200w" sizes="(min-width: 1160px) 560px, (min-width: 960px) 48vw, 88vw">
@@ -719,7 +722,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
           <div class="ph-app"><img src="/website/img/m7a-mark-120.webp" width="26" height="26" alt="" loading="lazy" decoding="async">三月七小助手</div>
           <div class="ph-hero">
             <div><span class="ph-pill">运行中</span><b>正在清体力（第 2 步，共 4 步）</b><p>手机可以照常使用。请保持解锁，不要按电源键。</p></div>
-            <img src="/website/img/m7a-chibi-440.webp" width="954" height="1471" alt="" loading="lazy" decoding="async">
+            <picture><img src="/website/img/m7a-chibi-440.webp" width="954" height="1471" alt="" loading="lazy" decoding="async"></picture>
             <div class="ph-phase"><span class="d">准备</span><span class="d">启动游戏</span><span class="a">执行任务</span><span>收尾</span></div>
           </div>
           <div class="ph-tiles">
@@ -1251,6 +1254,27 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
     }, { timeout: 4000 });
   });
 })();
+</script>
+<script type="module" fetchpriority="low">
+// 三个静态入口用同一段日历判断，平日不请求节日资源。
+const isChristmas = date => date.getMonth() === 11 && date.getDate() >= 24 && date.getDate() < 28;
+let timer, theme;
+function checkHoliday() {
+  const now = new Date();
+  const midnight = new Date(now).setHours(24, 0, 0, 0);
+  clearTimeout(timer);
+  timer = setTimeout(checkHoliday, Math.min(60000, midnight - now));
+  if (!theme && isChristmas(now)) {
+    theme = import('/website/holiday.js?v=9')
+      .then(module => module.start(isChristmas))
+      .catch(() => null); // 加载失败时沿用日常页面。
+  }
+  if (theme) theme.then(refresh => refresh?.());
+}
+window.addEventListener('pageshow', checkHoliday);
+window.addEventListener('focus', checkHoliday);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkHoliday(); });
+checkHoliday();
 </script>
 </body>
 </html>

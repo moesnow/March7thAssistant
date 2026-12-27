@@ -97,6 +97,10 @@ class PageHost(QObject):
             self.refresh_browser_option()
         if self.page_id == "echo" and keys.intersection({"build_target_enable", "control_backend", "ui_profile"}):
             self.echoInstanceCard.refreshNote()
+        if self.page_id == "currencywars" and keys.intersection(
+            {"currencywars_rank_difficulty", "currencywars_strategy", "currencywars_inmatch_guide"}
+        ):
+            self.refresh_currencywars_guidance(keys)
 
     def refresh_visibility(self):
         visibility = Visibility.read(cfg)
