@@ -43,10 +43,16 @@ class TaskPage(PageScrollArea):
         self.notice.actionClicked.connect(model.update_strategy)
         self.notice.hide()
         self.vBoxLayout.addWidget(self.notice)
+        self.strategyNotice = NoticeStrip(self.view, kind="warning")
+        self.strategyNotice.setAction(tr("查看快捷配置"))
+        self.strategyNotice.actionClicked.connect(self.openPresets)
+        self.strategyNotice.hide()
+        self.vBoxLayout.addWidget(self.strategyNotice)
         self.estimate = NoticeStrip(self.view, kind="info")
         self.estimate.hide()
         self.vBoxLayout.addWidget(self.estimate)
         self.host = PageHost(window, self.view)
+        self.host.open_presets = self.openPresets
         self.views = {}
         self.checks = self.order = None
         for section in build_page(task.id, self.host):
@@ -77,6 +83,17 @@ class TaskPage(PageScrollArea):
         margins = self.vBoxLayout.contentsMargins()
         self.header.fitWidth(self.viewport().width() - margins.left() - margins.right())
 
+    def openPresets(self):
+        preset = self.header.presetButton
+        if preset is None or not preset.isEnabled():
+            return False
+        self.view.layout().activate()
+        self.verticalScrollBar().setValue(0)
+        self.ensureWidgetVisible(preset, 0, 24)
+        from app.navigation import highlight
+        highlight(preset)
+        return self.header.openPresetMenu()
+
     def refresh(self):
         model = self.interface.model
         task_id = self.task.id
@@ -86,6 +103,11 @@ class TaskPage(PageScrollArea):
             self.notice.setKind("warning", is_evernight())
             self.notice.setText(notice)
             self.notice.setVisible(bool(notice))
+            guidance = model.strategy_guidance_notice(task_id)
+            self.strategyNotice.setKind("warning", is_evernight())
+            self.strategyNotice.setText(guidance)
+            self.strategyNotice.setAction(tr("查看快捷配置") if model.can_apply_preset(task_id) else "")
+            self.strategyNotice.setVisible(bool(guidance))
             estimate = model.estimate(task_id)
             self.estimate.setKind("info", is_evernight())
             self.estimate.setVisible(estimate is not None)

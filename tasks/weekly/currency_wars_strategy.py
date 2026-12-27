@@ -5,7 +5,16 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 DEFAULT_STRATEGY = "default"
+LOWEST_DIFFICULTY = "lowest"
+CURRENT_DIFFICULTY = "current"
+HIGHEST_DIFFICULTY = "highest"
 PROMOTION_CAP_DIFFICULTY = "promotion_cap"
+RANK_DIFFICULTIES = (
+    LOWEST_DIFFICULTY,
+    CURRENT_DIFFICULTY,
+    HIGHEST_DIFFICULTY,
+    PROMOTION_CAP_DIFFICULTY,
+)
 HIGH_ANAXA = "s2_anaxa_high"
 # S1 的阿格莱雅、希儿和早期普通版那刻夏（s2_anaxa）都并入连击那刻夏。
 LEGACY_STRATEGIES = ("aglaea", "seele", "s2_anaxa")
@@ -154,12 +163,31 @@ LINEUPS = {
 EQUIPMENT_FOCUS = {HIGH_ANAXA: frozenset((CORE, "昔涟", BACK_LEAD))}
 EQUIPMENT_SPREAD_HP = 80
 STRATEGY_NAMES = {
-    DEFAULT_STRATEGY: "默认",
+    DEFAULT_STRATEGY: "通用策略（仅推荐最低难度）",
     HIGH_ANAXA: "连击那刻夏",
     A820_ANAXA: "那刻夏（A820）",
     HIGH_FIREFLY: "寒鸦流萤（高难）",
     HIGH_SERVAL: "寒鸦希露瓦（高难）",
 }
+
+
+def is_higher_rank_difficulty(difficulty: str | None) -> bool:
+    """除「最低职级」外的已定义职级难度都可能进入较高难度对局。"""
+    return difficulty in RANK_DIFFICULTIES and difficulty != LOWEST_DIFFICULTY
+
+
+def needs_strategy_guidance(
+    difficulty: str | None,
+    strategy: str | None,
+    *,
+    inmatch_guide: bool = False,
+) -> bool:
+    """较高职级难度搭配通用策略（且未启用局内推荐攻略）时，应提醒调整策略。"""
+    return (
+        not inmatch_guide
+        and strategy == DEFAULT_STRATEGY
+        and is_higher_rank_difficulty(difficulty)
+    )
 
 
 def resolve_strategy(value: str) -> str:
