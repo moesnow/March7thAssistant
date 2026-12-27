@@ -3,6 +3,8 @@ package top.m7a
 import android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
 import android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
 import android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.addCallback
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.*
@@ -18,6 +20,44 @@ class LauncherIconTest {
 
     private val manifest by lazy {
         DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
+    }
+
+    @Test fun rootBackPreservesLauncherBehaviorWithoutTakingOverOtherTasks() {
+        fun result(sdk: Int, root: Boolean, launcher: Boolean): List<String> {
+            val calls = mutableListOf<String>()
+            val dispatcher = OnBackPressedDispatcher { calls.add("default") }
+            dispatcher.registerLauncherBack(sdk, root, launcher) {
+                calls.add("background")
+                true
+            }
+            dispatcher.onBackPressed()
+            return calls
+        }
+        for (sdk in 29..37) {
+            assertEquals(listOf(if (sdk >= 31) "background" else "default"), result(sdk, true, true))
+            assertEquals(listOf("default"), result(sdk, false, true))
+            // 直接从通知等入口启动，只有 Android 12–13 会按原版主组件的启动器身份退后台。
+            assertEquals(listOf(if (sdk in 31..33) "background" else "default"), result(sdk, true, false))
+        }
+    }
+
+    @Test fun pageBackHasPriorityAndRejectedBackgroundFallsBackOnlyOnce() {
+        val calls = mutableListOf<String>()
+        val dispatcher = OnBackPressedDispatcher { calls.add("default") }
+        var canMove = false
+        dispatcher.registerLauncherBack(35, taskRoot = true, fromLauncher = true) {
+            calls.add("background")
+            canMove
+        }
+        val page = dispatcher.addCallback { calls.add("page") }
+        dispatcher.onBackPressed()
+        assertEquals(listOf("page"), calls)
+        page.isEnabled = false
+        dispatcher.onBackPressed()
+        assertEquals(listOf("page", "background", "default"), calls)
+        canMove = true
+        dispatcher.onBackPressed()
+        assertEquals(listOf("page", "background", "default", "background"), calls)
     }
 
     @Test fun disablingAnAliasCannotTargetTheMainTask() {

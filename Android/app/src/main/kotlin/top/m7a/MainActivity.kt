@@ -202,6 +202,10 @@ class MainActivity : ComponentActivity() {
         val appearanceModel = ViewModelProvider(this)[AppearanceViewModel::class.java]
         appearance = appearanceModel.load(demo != null, demo?.theme)
         val actions = actions()
+        // 先注册兜底，之后 Compose 的页面、全屏、任务确认和解锁动画优先处理返回。
+        onBackPressedDispatcher.registerLauncherBack(
+            Build.VERSION.SDK_INT, isTaskRoot, intent.getBooleanExtra(EXTRA_FROM_LAUNCHER, false),
+        ) { moveTaskToBack(false) }
         setContent {
             val dark = when (appearance.mode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
