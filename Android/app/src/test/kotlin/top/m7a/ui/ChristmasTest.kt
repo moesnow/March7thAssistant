@@ -23,9 +23,10 @@ class ChristmasTest {
             Triple(brandColors(true, false), R.drawable.christmas_dark_ornament, 34.06f),
             Triple(brandColors(true, true), R.drawable.christmas_evernight_ornament, 29.768f),
         )) {
-            assertEquals(image, brand.ornament.image)
+            val banner = Christmas.artwork.banner(brand.mode)
+            assertEquals(image, banner.ornament)
             for (scale in listOf(1f, .72f)) {
-                val pivot = brand.ornament.pivot(scale)
+                val pivot = banner.pivot(scale)
                 assertEquals(x * scale, pivot.x.value + 168f * scale, .001f)
                 assertEquals(17.275f * scale, pivot.y.value, .001f)
             }
@@ -96,7 +97,7 @@ class ChristmasTest {
     @Test fun oneContinuousWindowAcrossFiveMidnightsEveryYear() {
         for (year in 2026..2027) {
             for (month in 1..12) {
-                val days = (23..28).filter { isChristmas(LocalDate.of(year, month, it)) }
+                val days = (23..28).filter { holidayOn(LocalDate.of(year, month, it))?.id == "christmas" }
                 assertEquals(if (month == 12) listOf(24, 25, 26, 27) else emptyList<Int>(), days)
             }
         }
@@ -106,8 +107,8 @@ class ChristmasTest {
             val next = before.plusSeconds(1)
             assertEquals(1_000L, millisToNextMidnight(before))
             assertEquals(1L, millisToNextMidnight(next.minusNanos(1)))
-            assertEquals(day != 23, isChristmas(before.toLocalDate()))
-            assertEquals(day != 27, isChristmas(next.toLocalDate()))
+            assertEquals(if (day == 23) null else HolidayKey("christmas"), holidayOn(before.toLocalDate()))
+            assertEquals(if (day == 27) null else HolidayKey("christmas"), holidayOn(next.toLocalDate()))
         }
     }
 
@@ -115,8 +116,8 @@ class ChristmasTest {
         val instant = Instant.parse("2026-12-27T16:01:00Z")
         val west = instant.atZone(ZoneId.of("America/Los_Angeles"))
         val east = instant.atZone(ZoneId.of("Asia/Shanghai"))
-        assertTrue(isChristmas(west.toLocalDate()))
-        assertFalse(isChristmas(east.toLocalDate()))
+        assertEquals(HolidayKey("christmas"), holidayOn(west.toLocalDate()))
+        assertNull(holidayOn(east.toLocalDate()))
         assertEquals(959 * 60_000L, millisToNextMidnight(west))
         assertEquals(1439 * 60_000L, millisToNextMidnight(east))
         val dst = ZonedDateTime.parse("2026-03-08T00:00:00-08:00[America/Los_Angeles]")
@@ -142,9 +143,9 @@ class ChristmasTest {
 
     @Test fun seasonalLogosAreCompleteImagesAndRestoreTheOriginalsAtMidnight() {
         for (day in 23..28) {
-            val christmas = isChristmas(LocalDate.of(2026, 12, day))
-            val ordinary = brandLogoResource(evernight = false, christmas = christmas)
-            val evernight = brandLogoResource(evernight = true, christmas = christmas)
+            val holiday = holidayOn(LocalDate.of(2026, 12, day))?.artwork
+            val ordinary = brandLogoResource(evernight = false, holiday = holiday)
+            val evernight = brandLogoResource(evernight = true, holiday = holiday)
             assertEquals(if (day in 24..27) R.drawable.christmas_brand_logo else R.drawable.brand_logo, ordinary)
             assertEquals(if (day in 24..27) R.drawable.christmas_evernight_logo else R.drawable.evernight_logo, evernight)
             assertNull(hatPlacement(ordinary))
