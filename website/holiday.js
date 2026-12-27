@@ -41,20 +41,25 @@
   function hang(image) {
     const button = art.querySelector('.ornament');
     const toast = art.querySelector('.toast');
+    const portrait = toast.querySelector('img');
     const run = art.querySelector('.run');
     const wish = toast.querySelector('[role="status"]');
     const greetings = ['圣诞快乐呀！', '愿你满载而归！', '一起去看雪吧！', '今天也要开心哦！'];
     let reset, count = 0;
 
-    // 两张卡片会随屏宽和文字换行改变高度。挂绳接在上卡底边，空隙不足时收起。
+    // 卡片间距不足时，借用通知头像的位置。始终保留同一个按钮和点击进度。
     function place() {
       const top = toast.getBoundingClientRect().bottom;
       const gap = run.getBoundingClientRect().top - top - 10;
       const width = Math.min(95, art.clientWidth * 0.2, gap * image.naturalWidth / image.naturalHeight);
-      button.hidden = width < 44;
-      art.classList.toggle('has-ornament', !button.hidden);
-      button.style.width = Math.max(0, width) + 'px';
-      button.style.top = (top - art.getBoundingClientRect().top) + 'px';
+      const compact = width < 44;
+      const bounds = art.getBoundingClientRect();
+      const slot = portrait.getBoundingClientRect();
+      art.classList.toggle('compact-ornament', compact);
+      art.classList.toggle('has-ornament', !compact);
+      button.style.width = compact ? '' : width + 'px';
+      button.style.left = compact ? (slot.left + slot.width / 2 - bounds.left) + 'px' : '';
+      button.style.top = ((compact ? slot.top + slot.height / 2 : top) - bounds.top) + 'px';
     }
 
     function clearGreeting() {
@@ -106,6 +111,7 @@
     button.appendChild(image);
     button.addEventListener('click', ring);
     place();
+    button.hidden = false;
     const observer = new ResizeObserver(place);
     [art, toast, run].forEach(el => observer.observe(el));
     return function () {
@@ -115,7 +121,7 @@
       button.removeEventListener('click', ring);
       button.hidden = true;
       image.remove();
-      art.classList.remove('has-ornament');
+      art.classList.remove('has-ornament', 'compact-ornament');
     };
   }
 

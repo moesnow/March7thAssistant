@@ -514,6 +514,10 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 .ornament img{width:100%;transform-origin:50% 0;filter:drop-shadow(0 5px 5px #6332521a)}
 .ornament:hover img,.ornament:focus-visible img{filter:brightness(1.1) drop-shadow(0 4px 8px #ffb65380)}
 .has-ornament .stage + .spark{display:none}
+.compact-ornament .toast img{visibility:hidden}
+.compact-ornament .ornament{width:44px;height:44px;transform:translate(-50%,-50%);border-radius:50%;outline-offset:-3px}
+.compact-ornament .ornament img{width:28px;margin:auto}
+.compact-ornament .ornament.ring::before,.compact-ornament .ornament.ring::after{display:none}
 .christmas .toast [role=status],.souvenir-open .toast [role=status]{color:var(--pink);font-weight:700}
 .souvenir{display:none}
 .souvenir-open .run-hd,.souvenir-open .run>ul{visibility:hidden}
@@ -1484,6 +1488,6 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
   });
 })();
 </script>
-<script async src="/website/holiday.js?v=7"></script>
+<script async src="/website/holiday.js?v=8"></script>
 </body>
 </html>
