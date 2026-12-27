@@ -3100,3 +3100,76 @@ def test_desktop_twin_process_early_stop_waits_when_cancel_fails(qtbot, monkeypa
     assert state2["removed"] is True
     assert len(finished2) == 1
     assert proc2.state() == QProcess.NotRunning
+
+
+def test_desktop_twin_process_startup_timeout_waits_when_cancel_fails(qtbot, monkeypatch):
+    import time
+    from PySide6.QtCore import QProcess
+    from app.tools import desktop_twin_process as dtp
+    from utils import runs
+    from utils.windows_session import SessionIdentity
+
+    state = {"cancel_fail": True, "running": True, "record": None, "killed": False}
+
+    class FlakyLauncher:
+        def cancel_launch(self):
+            if state["cancel_fail"]:
+                raise RuntimeError("transient COM error")
+
+        def remove_registration(self):
+            pass
+
+        def is_launch_running(self):
+            return state["running"]
+
+    monkeypatch.setattr(runs, "load_run", lambda rid: state["record"])
+    monkeypatch.setattr(dtp, "_terminate_worker_tree", lambda pid, ct: state["killed"])
+
+    # 场景 1：超时且 Stop 失败时保留句柄，随后出现迟到 PID 必须先确认退出再报 FailedToStart/finished。
+    proc = dtp.DesktopTwinProcess(SessionIdentity(2, 200), "20261227-100000-abcd")
+    proc._state = QProcess.Running
+    proc._startup_deadline = time.monotonic() - 1
+    proc._launcher = FlakyLauncher()
+    errors, finished = [], []
+    proc.errorOccurred.connect(errors.append)
+    proc.finished.connect(lambda code, status: finished.append((code, status)))
+
+    proc._poll()
+    assert proc._stopping is True
+    assert proc._launcher is not None
+    assert proc.state() == QProcess.Running
+    assert errors == []
+    assert finished == []
+
+    state["record"] = {"pid": 6789, "pid_create_time": 456.0, "status": runs.STATUS_RUNNING}
+    proc._poll()
+    assert proc.state() == QProcess.Running
+    assert errors == []
+    assert finished == []
+
+    state["killed"] = True
+    proc._poll()
+    assert errors == [QProcess.FailedToStart]
+    assert len(finished) == 1
+    assert proc.state() == QProcess.NotRunning
+
+    # 场景 2：超时后 Stop 首次失败、次次成功且无运行记录时，在取消成功后报 FailedToStart/finished。
+    state.update(cancel_fail=True, running=True, record=None, killed=False)
+    proc2 = dtp.DesktopTwinProcess(SessionIdentity(2, 200), "20261227-100001-abcd")
+    proc2._state = QProcess.Running
+    proc2._startup_deadline = time.monotonic() - 1
+    proc2._launcher = FlakyLauncher()
+    errors2, finished2 = [], []
+    proc2.errorOccurred.connect(errors2.append)
+    proc2.finished.connect(lambda code, status: finished2.append((code, status)))
+
+    proc2._poll()
+    assert proc2.state() == QProcess.Running
+    assert errors2 == []
+    assert finished2 == []
+
+    state["cancel_fail"] = False
+    proc2._poll()
+    assert errors2 == [QProcess.FailedToStart]
+    assert len(finished2) == 1
+    assert proc2.state() == QProcess.NotRunning
