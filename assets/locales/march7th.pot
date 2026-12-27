@@ -14727,3 +14727,11 @@ msgstr ""
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr ""
+
+#: app/content/settings/advanced.py:39
+msgid "游戏文本语言"
+msgstr ""
+
+#: app/content/settings/advanced.py:40
+msgid "仅本地 PC。日语 OCR 为实验功能，部分任务和图片识别尚未适配。重启任务后生效。"
+msgstr ""

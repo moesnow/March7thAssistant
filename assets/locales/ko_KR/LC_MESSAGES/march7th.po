@@ -15096,3 +15096,11 @@ msgstr "스토리 스킵"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "켜면 이벤트 컷신·대화·기지 일화를 자동으로 건너뜁니다. 기본값은 꺼짐이며 스토리를 다 본 뒤 자동으로 이어서 진행합니다. 이번 스토리가 꽤 재미있어 스킵은 권장하지 않습니다"
+
+#: app/content/settings/advanced.py:39
+msgid "游戏文本语言"
+msgstr "게임 텍스트 언어"
+
+#: app/content/settings/advanced.py:40
+msgid "仅本地 PC。日语 OCR 为实验功能，部分任务和图片识别尚未适配。重启任务后生效。"
+msgstr "로컬 PC 전용입니다. 일본어 OCR은 실험 기능으로 일부 작업 및 이미지 인식을 아직 지원하지 않습니다. 작업을 다시 시작하면 적용됩니다."

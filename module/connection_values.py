@@ -39,6 +39,11 @@ def configured_profile(config):
     return "pc_1080" if profile is None else profile
 
 
+def japanese_game_enabled(config):
+    return (getattr(config, "game_language", None) == "ja_JP"
+            and configured_profile(config) == "pc_1080" and configured_backend(config) == "local")
+
+
 def build_target_supported(config, *, touch=None):
     if touch is None:
         touch = configured_profile(config) == "touch_720"

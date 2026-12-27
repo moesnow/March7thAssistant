@@ -15834,3 +15834,11 @@ msgstr "Skip Story"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "Automatically skips event cutscenes, dialogue, and anecdotes when enabled. Off by default (pauses passively until you finish watching). The story is genuinely fun, so skipping is not recommended"
+
+#: app/content/settings/advanced.py:39
+msgid "游戏文本语言"
+msgstr "Game Text Language"
+
+#: app/content/settings/advanced.py:40
+msgid "仅本地 PC。日语 OCR 为实验功能，部分任务和图片识别尚未适配。重启任务后生效。"
+msgstr "Local PC only. Japanese OCR is experimental. Some tasks and image recognition features are not yet supported. Restart the task to apply changes."

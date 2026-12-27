@@ -11,7 +11,8 @@ from contextvars import ContextVar
 from contextlib import contextmanager
 import traceback
 from ruamel.yaml import YAML
-from module.connection_values import resolve_effective_backend
+from module.connection_values import japanese_game_enabled, resolve_effective_backend
+from utils.game_window import JA_TITLE, ZH_TITLE
 from module.instance_limits import normalize_renamed_instance_value
 from utils import paths
 from utils.runs import session_after_finish
@@ -595,6 +596,9 @@ class Config(metaclass=SingletonMeta):
             value = layer.values[key] if layer and key in layer.values else self.config.get(key, default)
         if key == "after_finish":
             value = session_after_finish(value)
+        # 启动检测、截图和输入共用有效标题。保留配置原值，切回中文时无需手动恢复。
+        if key == "game_title_name" and value == ZH_TITLE and japanese_game_enabled(self):
+            return JA_TITLE
         # 如果是可变对象（如列表、字典等），返回拷贝
         if isinstance(value, (list, dict, set)):
             value = copy.deepcopy(value)

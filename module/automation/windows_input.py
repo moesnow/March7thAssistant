@@ -6,6 +6,8 @@ from pathlib import Path
 import threading
 import time
 
+from utils.game_window import find_game_window
+
 
 # 窗口不可后台操作的原因（BackgroundInput 据此决定等待、报错还是交给原有错误处理）
 WINDOW_EXITED = 'exited'        # 游戏进程已退出
@@ -254,7 +256,7 @@ class WindowsInputApi:
             return None
 
     def resolve(self, title, process_name):
-        hwnd = self.gui.FindWindow('UnityWndClass', title)
+        hwnd = find_game_window(self.gui, title)
         identity = self.identity(hwnd)
         if identity and Path(self.psutil.Process(identity.pid).name()).stem.casefold() == Path(process_name).stem.casefold():
             return identity

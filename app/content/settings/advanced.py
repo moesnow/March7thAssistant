@@ -35,6 +35,12 @@ def build(host):
         texts={tr('简洁'): 'INFO', tr('详细'): 'DEBUG'},
         parent=host.card_parent,
     )
+    host.gameLanguageCard = ComboBoxSettingCard2(
+        "game_language", FIF.GAME, tr("游戏文本语言"),
+        tr("仅本地 PC。日语 OCR 为实验功能，部分任务和图片识别尚未适配。重启任务后生效。"),
+        texts={"简体中文": "zh_CN", "日本語": "ja_JP"},
+        parent=host.card_parent,
+    )
     host.ocrGpuAccelerationCard = ComboBoxSettingCard2(
         "ocr_gpu_acceleration",
         FIF.SPEED_HIGH,
