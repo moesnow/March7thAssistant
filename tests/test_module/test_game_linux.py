@@ -1126,3 +1126,11 @@ def test_registry_features_skip_on_linux(monkeypatch):
     assert controller.change_auto_hdr("disable") is None
     assert controller.restore_auto_hdr() is None
     assert controller.change_auto_battle(True) is None
+
+
+def test_foreground_capture_supported_tracks_wayland_environment(monkeypatch):
+    monkeypatch.delenv("XDG_SESSION_TYPE", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert linux.foreground_capture_supported()
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    assert not linux.foreground_capture_supported()

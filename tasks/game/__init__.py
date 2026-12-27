@@ -479,13 +479,20 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
         auto.click_element("./assets/images/screen/agree_update.png", "image", 0.9, take_screenshot=False)
         if login_switch is not None:
             return False
-        # 适配B服，需要点击“登录”，强制使用前台截图方式（#901）
-        if auto.find_element(("bilibili游戏隐私政策提示", "登录记录"), "text", use_background_screenshot=False):
+        # 适配B服，需要点击“登录”，强制使用前台截图方式（#901）。
+        # 原生 Wayland 无法安全合成“实际可见画面”，前台截图会持续失败并
+        # 阻塞整个启动循环。该检查是 B 服的可选兼容逻辑，无法提供前台截图时跳过。
+        foreground_capture_supported = True
+        if sys.platform == "linux":
+            from module.game import linux as linux_game
+            foreground_capture_supported = linux_game.foreground_capture_supported()
+        if foreground_capture_supported and auto.find_element(
+                ("bilibili游戏隐私政策提示", "登录记录"), "text", use_background_screenshot=False):
             if auto.matched_text == "bilibili游戏隐私政策提示":
                 auto.click_element("同意", "text", take_screenshot=False)
             elif auto.matched_text == "登录记录":
                 auto.click_element("登录", "text", take_screenshot=False)
-        else:
+        elif foreground_capture_supported:
             auto.click_element("./assets/images/screen/bilibili_login.png", "image", 0.9, take_screenshot=False)
             auto.click_element("./assets/images/screen/bilibili_login_2.png", "image", 0.9, take_screenshot=False)
             auto.click_element("./assets/images/screen/bilibili_login_3.png", "image", 0.9, take_screenshot=False)

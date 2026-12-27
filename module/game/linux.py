@@ -774,6 +774,11 @@ def _native_wayland_session():
             or bool(os.environ.get("WAYLAND_DISPLAY", "").strip()))
 
 
+def foreground_capture_supported():
+    """判断本地截图是否支持前台画面合成。"""
+    return not _native_wayland_session()
+
+
 def capture_visible_image(left, top, width, height):
     """截取指定根坐标区域内实际可见的画面，按堆叠顺序合成各窗口。
 
