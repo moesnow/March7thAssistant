@@ -511,6 +511,150 @@ def terminate_game_in_session(process_name, session_id, *, executable=None, time
     return terminated
 
 
+_DEFAULT_ALLOWED_SESSION_NAMES = frozenset({
+    "starrail.exe",
+    "unitycrashhandler64.exe",
+    "zfgamebrowser.exe",
+    "m7a.exe",
+    "march7th assistant.exe",
+    "march7th launcher.exe",
+})
+
+
+def _path_under_dir(path: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:
+        return False
+
+
+def _normalize_allowed_root(path) -> str | None:
+    if not path:
+        return None
+    try:
+        norm = os.path.normcase(os.path.abspath(str(path)))
+        if len(Path(norm).parts) <= 1:
+            return None
+        home = os.path.normcase(os.path.abspath(str(Path.home())))
+        if norm == home:
+            return None
+        return norm
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _is_protected_windows_app(exe_norm: str) -> bool:
+    system_root = os.path.normcase(os.path.abspath(os.environ.get("SystemRoot") or r"C:\Windows"))
+    if _path_under_dir(exe_norm, system_root):
+        return True
+    program_files = os.environ.get("ProgramFiles") or r"C:\Program Files"
+    win_apps = os.path.normcase(os.path.abspath(os.path.join(program_files, "WindowsApps")))
+    if _path_under_dir(exe_norm, win_apps):
+        rel = os.path.relpath(exe_norm, win_apps)
+        top = rel.split(os.sep, 1)[0].casefold()
+        if top.startswith(("microsoft.", "windows.")):
+            return True
+    return False
+
+
+def cleanup_stray_apps_in_session(identity, *, allowed_roots=(), allowed_names=(), logger=None) -> list[str]:
+    """清理子会话中因计划任务或系统启动项自动拉起的无关用户进程。
+
+    仅针对当前用户拥有、已确认归属且处于活动状态的非控制台子会话执行；
+    绝不终止系统目录、Windows 内置商店应用、无法读取路径的进程、助手/游戏及其后代进程。
+    """
+    if sys.platform != "win32" or identity is None:
+        return []
+    import getpass
+    from collections import deque
+    from utils.desktop_twin_shell import active_console_session_id
+
+    session_id = getattr(identity, "session_id", 0)
+    if session_id <= 0:
+        return []
+    host_sid = process_session_id()
+    console_sid = active_console_session_id()
+    if session_id == host_sid or session_id == console_sid:
+        return []
+    info = owned_session_info(identity)
+    if info is None or not info.active:
+        return []
+
+    caller_roots = [r for r in (_normalize_allowed_root(p) for p in allowed_roots) if r]
+    allowed_name_set = _DEFAULT_ALLOWED_SESSION_NAMES | {str(n).casefold() for n in allowed_names if n}
+    current_user = getpass.getuser().casefold()
+    self_pid = os.getpid()
+
+    snapshot = []
+    children_map: dict[int, list[int]] = {}
+    for proc in psutil.process_iter(["pid", "ppid", "name", "username"]):
+        try:
+            pid = int(proc.info["pid"])
+            if pid <= 4 or pid == self_pid:
+                continue
+            if process_session_id(pid) != session_id:
+                continue
+            raw_user = proc.info.get("username") or ""
+            user = raw_user.split("\\")[-1].casefold()
+            if not user or user != current_user:
+                continue
+            ppid = int(proc.info.get("ppid") or 0)
+            name = str(proc.info.get("name") or "")
+            try:
+                exe = proc.exe()
+                exe_norm = os.path.normcase(os.path.abspath(exe)) if exe else None
+            except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess, OSError):
+                exe_norm = None
+            snapshot.append((pid, ppid, name, exe_norm, proc))
+            children_map.setdefault(ppid, []).append(pid)
+        except Exception:
+            continue
+
+    seed_pids = [
+        pid for pid, _ppid, name, exe_norm, _proc in snapshot
+        if name.casefold() in allowed_name_set
+        or (exe_norm is not None and any(_path_under_dir(exe_norm, r) for r in caller_roots))
+    ]
+    protected_pids = set(seed_pids)
+    queue = deque(seed_pids)
+    while queue:
+        cur = queue.popleft()
+        for child_pid in children_map.get(cur, ()):
+            if child_pid not in protected_pids:
+                protected_pids.add(child_pid)
+                queue.append(child_pid)
+
+    targets = [
+        (name, proc) for pid, _ppid, name, exe_norm, proc in snapshot
+        if exe_norm is not None
+        and pid not in protected_pids
+        and name.casefold() not in allowed_name_set
+        and not _is_protected_windows_app(exe_norm)
+        and not any(_path_under_dir(exe_norm, r) for r in caller_roots)
+    ]
+    if not targets:
+        return []
+
+    info = owned_session_info(identity)
+    if info is None or not info.active:
+        return []
+
+    cleaned = []
+    seen = set()
+    for name, proc in targets:
+        try:
+            proc.terminate()
+            key = name.casefold()
+            if name and key not in seen:
+                seen.add(key)
+                cleaned.append(name)
+        except psutil.Error:
+            continue
+    if cleaned and logger is not None:
+        logger.info(f"桌面分身：已清理子会话中自动启动的无关进程：{', '.join(cleaned)}")
+    return cleaned
+
+
 class ScheduledLauncher:
     """独占一个无触发器的任务和 RunEx 返回的运行实例，在指定子会话内以最高权限启动程序。"""
 

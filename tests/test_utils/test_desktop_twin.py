@@ -432,3 +432,82 @@ def test_game_cleanup_does_not_terminate_main_session_or_other_executable(monkey
     processes[0].terminate.assert_not_called()
     processes[1].terminate.assert_not_called()
     processes[2].terminate.assert_called_once()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows child session cleanup")
+def test_cleanup_stray_apps_in_session_protects_system_game_and_descendants(monkeypatch):
+    import getpass
+    import os
+    from pathlib import Path
+    from types import SimpleNamespace
+    import psutil
+    import utils.desktop_twin as dt
+    import utils.desktop_twin_shell as dts
+    from utils.windows_session import SessionIdentity
+
+    terminated = []
+    current_user = getpass.getuser()
+    win_dir = os.environ.get("SystemRoot") or r"C:\Windows"
+    prog_files = os.environ.get("ProgramFiles") or r"C:\Program Files"
+    home = str(Path.home())
+
+    class FakeProc:
+        def __init__(self, pid, ppid, name, username, exe, *, sid=2, access_denied=False):
+            self.info = {"pid": pid, "ppid": ppid, "name": name, "username": username}
+            self._exe = exe
+            self._sid = sid
+            self._access_denied = access_denied
+
+        def exe(self):
+            if self._access_denied:
+                raise psutil.AccessDenied(self.info["pid"])
+            return self._exe
+
+        def terminate(self):
+            terminated.append(self.info["name"])
+
+    procs = [
+        # 应清理：子会话内当前用户的无关自启应用
+        FakeProc(101, 50, "Weixin.exe", f"PC\\{current_user}", r"C:\Program Files\Tencent\Weixin\Weixin.exe"),
+        FakeProc(102, 101, "WeChatAppEx.exe", f"PC\\{current_user}", r"C:\Users\u\AppData\Roaming\Tencent\WeChatAppEx.exe"),
+        FakeProc(103, 50, "WinMemoryCleaner.exe", f"PC\\{current_user}", os.path.join(home, "Downloads", "WinMemoryCleaner.exe")),
+        # 不应清理：主会话/控制台会话进程
+        FakeProc(201, 50, "QQ.exe", f"PC\\{current_user}", r"C:\Program Files\Tencent\QQNT\QQ.exe", sid=1),
+        # 不应清理：SYSTEM 进程
+        FakeProc(202, 4, "svchost.exe", "NT AUTHORITY\\SYSTEM", os.path.join(win_dir, "System32", "svchost.exe")),
+        # 不应清理：Windows 系统目录与驱动组件
+        FakeProc(203, 50, "sihost.exe", f"PC\\{current_user}", os.path.join(win_dir, "System32", "sihost.exe")),
+        FakeProc(204, 50, "rdpclip.exe", f"PC\\{current_user}", os.path.join(win_dir, "System32", "rdpclip.exe")),
+        FakeProc(205, 50, "LenovoIS.exe", f"PC\\{current_user}", os.path.join(win_dir, "System32", "DriverStore", "LenovoIS.exe")),
+        # 不应清理：Windows 内置应用
+        FakeProc(206, 50, "ShellHost.exe", f"PC\\{current_user}", os.path.join(prog_files, "WindowsApps", "Microsoft.Shell_1.0", "ShellHost.exe")),
+        # 不应清理：无法读取路径的进程
+        FakeProc(207, 50, "Protected.exe", f"PC\\{current_user}", "", access_denied=True),
+        # 不应清理：小助手、游戏、游戏浏览器以及游戏后代进程
+        FakeProc(301, 50, "m7a.exe", f"PC\\{current_user}", r"D:\Apps\M7A\m7a.exe"),
+        FakeProc(302, 50, "StarRail.exe", f"PC\\{current_user}", r"D:\Games\Star Rail\StarRail.exe"),
+        FakeProc(303, 302, "ZFGameBrowser.exe", f"PC\\{current_user}", r"D:\Games\Star Rail\ZFGameBrowser.exe"),
+        FakeProc(304, 302, "GameHelper.exe", f"PC\\{current_user}", r"C:\Temp\GameHelper.exe"),
+    ]
+    sid_map = {p.info["pid"]: p._sid for p in procs}
+
+    monkeypatch.setattr(dt, "process_session_id", lambda pid=None: 1 if pid is None else sid_map.get(pid, 1))
+    monkeypatch.setattr(dts, "active_console_session_id", lambda: 1)
+    monkeypatch.setattr(dt, "owned_session_info", lambda ident: SimpleNamespace(active=True, identity=ident))
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs: list(procs))
+
+    identity = SessionIdentity(2, 1000)
+    # 即使误传用户主目录与盘符根目录，也必须被拒绝，不得放行 Downloads 里的无关程序。
+    cleaned = dt.cleanup_stray_apps_in_session(
+        identity,
+        allowed_roots=[home, "C:\\", r"D:\Apps\M7A", r"D:\Games\Star Rail"],
+    )
+    assert cleaned == ["Weixin.exe", "WeChatAppEx.exe", "WinMemoryCleaner.exe"]
+    assert terminated == ["Weixin.exe", "WeChatAppEx.exe", "WinMemoryCleaner.exe"]
+
+    # 安全边界：主会话/控制台会话/未归属/非活动会话一律不清理。
+    terminated.clear()
+    assert dt.cleanup_stray_apps_in_session(SessionIdentity(1, 1000)) == []
+    monkeypatch.setattr(dt, "owned_session_info", lambda ident: None)
+    assert dt.cleanup_stray_apps_in_session(identity) == []
+    assert terminated == []

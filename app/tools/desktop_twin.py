@@ -2,8 +2,10 @@
 
 import ctypes
 import os
+import sys
 import time
 from ctypes import wintypes
+from pathlib import Path
 
 import win32con
 import win32gui
@@ -34,16 +36,18 @@ from module.logger import log
 from utils.admin import is_user_admin
 from utils.desktop_twin import (
     DesktopTwinError, check_child_available, check_parent_session, claim_child_session,
-    connection_reserved, desktop_twin_selected_account, disconnected_child_session,
-    explorer_running_in_session, game_running_in_session, launch_game_in_session,
-    logoff_owned_session, owned_session_info, reserve_connection, reserve_disconnected_child,
-    session_exists, shell_start_command, terminate_game_in_session,
+    cleanup_stray_apps_in_session, connection_reserved, desktop_twin_selected_account,
+    disconnected_child_session, explorer_running_in_session, game_running_in_session,
+    launch_game_in_session, logoff_owned_session, owned_session_info, reserve_connection,
+    reserve_disconnected_child, session_exists, shell_start_command, terminate_game_in_session,
 )
 from utils.desktop_twin_shell import (
     CustomShellOverride, confirm_shell_host, shell_host_ready, signal_shell_exit,
 )
 from utils.desktop_twin_diagnostics import record_error
 from utils.windows_session import child_sessions_enabled, enable_child_sessions, process_session_id, session_info
+
+_STRAY_CLEANUP_OFFSETS = (2.0, 5.0, 10.0, 16.0)
 
 
 _DESKTOP_ASPECT = DESKTOP_SIZE[0] / DESKTOP_SIZE[1]
@@ -359,6 +363,7 @@ class DesktopTwinDialog(QDialog):
         self._explorer_check_until = None
         self._explorer_warned = False
         self._shell_confirmed = False
+        self._stray_cleanup_deadlines = []
         self._restore_shell_override()
         # 分身的声音由本进程里的 RDP 控件播放，窗口看不见时静音
         self._audio = ProcessAudioMuter(marker=os.path.abspath(os.path.join(paths.cache_dir(), "desktop_twin_muted")))
@@ -1172,6 +1177,7 @@ class DesktopTwinDialog(QDialog):
         self._explorer_check_until = None
         self._explorer_warned = False
         self._shell_confirmed = False
+        self._stray_cleanup_deadlines = []
         self._restore_shell_override()
         if was_connected:
             self.sessionChanged.emit(None)
@@ -1236,6 +1242,7 @@ class DesktopTwinDialog(QDialog):
                     self._shell_override_deadline = now + 8.0
                 self._explorer_check_until = now + 5.0
                 self._explorer_warned = False
+                self._stray_cleanup_deadlines = [now + offset for offset in _STRAY_CLEANUP_OFFSETS]
                 if auto_launch:
                     self._start_game(silent_if_running=True)
                 self.retranslateUi()
@@ -1374,6 +1381,18 @@ class DesktopTwinDialog(QDialog):
                         log.warning("桌面分身：检测到子会话中仍在运行 explorer.exe，自定义外壳可能未生效")
                     elif now >= self._explorer_check_until:
                         self._explorer_check_until = None
+                if (self._stray_cleanup_deadlines and not self._stop_task_until
+                        and not self._logoff_until and now >= self._stray_cleanup_deadlines[0]):
+                    self._stray_cleanup_deadlines.pop(0)
+                    try:
+                        cleanup_stray_apps_in_session(
+                            self._session,
+                            allowed_roots=self._stray_cleanup_allowed_roots(),
+                            allowed_names=self._stray_cleanup_allowed_names(),
+                            logger=log,
+                        )
+                    except Exception as exc:
+                        log.debug(f"桌面分身：清理子会话无关进程时出错：{exc}")
             if self._game_starting_until and not self._stop_task_until:
                 if (self._session and self._game_process_name
                         and game_running_in_session(self._game_process_name, self._session.session_id,
@@ -1417,8 +1436,42 @@ class DesktopTwinDialog(QDialog):
             self._logoff_lease = None
             self._refresh_recovery_session()
 
+    def _stray_cleanup_allowed_roots(self) -> list[str]:
+        roots = [
+            str(paths.executable_dir()),
+            str(paths.resource_dir()),
+            str(Path(sys.executable).resolve().parent),
+            str(Path(sys.base_prefix).resolve()),
+        ]
+        for candidate in self._configured_game_and_launcher_paths():
+            parent = str(Path(candidate).parent)
+            if parent:
+                roots.append(parent)
+        return roots
+
+    def _stray_cleanup_allowed_names(self) -> set[str]:
+        return {Path(candidate).name.casefold() for candidate in self._configured_game_and_launcher_paths() if Path(candidate).name}
+
+    def _configured_game_and_launcher_paths(self) -> list[str]:
+        found = []
+        for raw in (cfg.get_value("game_path"), cfg.get_value("launcher_path"), getattr(self, "_game_executable", "")):
+            if raw:
+                found.append(str(raw))
+        model = getattr(self.parent(), "accountModel", None)
+        accounts_fn = getattr(model, "accounts", None) if model is not None else None
+        if callable(accounts_fn):
+            try:
+                for account in accounts_fn() or ():
+                    gp = getattr(account, "game_path", None)
+                    if gp:
+                        found.append(str(gp))
+            except Exception:
+                pass
+        return found
+
     def _start_logoff(self):
         self._stop_task_until = None
+        self._stray_cleanup_deadlines = []
         self._display_restore_timer.stop()
         self._restore_shell_override()
         self._error = ""

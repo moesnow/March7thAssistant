@@ -3252,3 +3252,50 @@ def test_desktop_twin_process_exits_when_record_missing_and_cached_pid_gone(qtbo
     proc2._poll()
     assert finished2 == [(0, QProcess.NormalExit)]
     assert proc2.state() == QProcess.NotRunning
+
+
+def test_desktop_twin_dialog_schedules_and_clears_stray_app_cleanup(monkeypatch):
+    from unittest.mock import Mock
+    from app.tools import desktop_twin as ui
+    from utils.windows_session import SessionIdentity
+
+    calls = []
+    monkeypatch.setattr(
+        ui, "cleanup_stray_apps_in_session",
+        lambda session, **kw: (calls.append((session, kw)), ["Weixin.exe"])[1],
+    )
+    dialog = ui.DesktopTwinDialog.__new__(ui.DesktopTwinDialog)
+    dialog._session = SessionIdentity(2, 200)
+    dialog._connected = True
+    dialog._stop_task_until = None
+    dialog._logoff_until = None
+    dialog._connect_until = None
+    dialog._shell_confirmed = True
+    dialog._shell_override = Mock(active=False)
+    dialog._shell_override_deadline = None
+    dialog._explorer_check_until = None
+    dialog._explorer_warned = False
+    dialog._game_starting_until = None
+    dialog._game_executable = r"D:\Games\Star Rail\StarRail.exe"
+    dialog._game_process_name = "StarRail.exe"
+    dialog._rdp = Mock(error=None)
+    dialog._audio_check_at = float("inf")
+    dialog._stray_cleanup_deadlines = [100.0, 105.0]
+    dialog.parent = lambda: SimpleNamespace(accountModel=None)
+    dialog.isVisible = lambda: False
+
+    monkeypatch.setattr(ui.time, "monotonic", lambda: 101.0)
+    dialog._poll()
+    assert len(calls) == 1
+    assert calls[0][0] == SessionIdentity(2, 200)
+    assert dialog._stray_cleanup_deadlines == [105.0]
+
+    # 注销时清空尚未触发的清理计划。
+    dialog._display_restore_timer = Mock()
+    dialog._restore_shell_override = Mock()
+    dialog._release_logoff_lease = Mock()
+    dialog.retranslateUi = Mock()
+    monkeypatch.setattr(ui, "logoff_owned_session", lambda ident: True)
+    monkeypatch.setattr(ui, "signal_shell_exit", lambda sid: None)
+    dialog._start_logoff()
+    assert dialog._stray_cleanup_deadlines == []
