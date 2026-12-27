@@ -1211,6 +1211,7 @@ class DesktopTwinDialog(QDialog):
         elif self._rdp.logged_on:
             stage = "登录后核对分身会话"
             first_connection = self._session is None
+            fresh_session = self._session is None and self._recovery_session is None
             try:
                 identity = self._session or self._recovery_session
                 if identity is None:
@@ -1242,7 +1243,9 @@ class DesktopTwinDialog(QDialog):
                     self._shell_override_deadline = now + 8.0
                 self._explorer_check_until = now + 5.0
                 self._explorer_warned = False
-                self._stray_cleanup_deadlines = [now + offset for offset in _STRAY_CLEANUP_OFFSETS]
+                self._stray_cleanup_deadlines = (
+                    [now + offset for offset in _STRAY_CLEANUP_OFFSETS] if fresh_session else []
+                )
                 if auto_launch:
                     self._start_game(silent_if_running=True)
                 self.retranslateUi()

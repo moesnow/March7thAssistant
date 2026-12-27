@@ -3299,3 +3299,52 @@ def test_desktop_twin_dialog_schedules_and_clears_stray_app_cleanup(monkeypatch)
     monkeypatch.setattr(ui, "signal_shell_exit", lambda sid: None)
     dialog._start_logoff()
     assert dialog._stray_cleanup_deadlines == []
+
+
+def test_desktop_twin_reconnect_skips_stray_app_cleanup(monkeypatch):
+    from unittest.mock import Mock
+    from app.tools import desktop_twin as ui
+    from utils.windows_session import SessionIdentity
+
+    def make_dialog(*, session=None, recovery_session=None):
+        dialog = ui.DesktopTwinDialog.__new__(ui.DesktopTwinDialog)
+        dialog._session = session
+        dialog._recovery_session = recovery_session
+        dialog._login_started_at = 100
+        dialog._connect_until = 999.0
+        dialog._connected = False
+        dialog._child_lease = None
+        dialog._shell_confirmed = False
+        dialog._shell_override = Mock(active=False)
+        dialog._shell_override_deadline = None
+        dialog._explorer_check_until = None
+        dialog._explorer_warned = False
+        dialog._stray_cleanup_deadlines = []
+        dialog._rdp = Mock(error=None, logged_on=True)
+        dialog.sessionChanged = Mock()
+        dialog.retranslateUi = Mock()
+        dialog._start_game = Mock()
+        dialog._cancel_connection = Mock()
+        dialog._report = Mock()
+        return dialog
+
+    ident = SessionIdentity(2, 200)
+    monkeypatch.setattr(ui, "claim_child_session", lambda _at: ident)
+    monkeypatch.setattr(ui, "owned_session_info", lambda _ident: SimpleNamespace(active=True, identity=ident))
+    monkeypatch.setattr(ui, "reserve_connection", lambda _sid: Mock())
+    monkeypatch.setattr(ui, "confirm_shell_host", lambda _sid: True)
+
+    # 新建会话时安排清理计划。
+    fresh = make_dialog()
+    fresh._poll_connection(100.0, auto_launch=False)
+    assert fresh._stray_cleanup_deadlines == [100.0 + offset for offset in ui._STRAY_CLEANUP_OFFSETS]
+
+    # 重连已有 _session 时不安排清理。
+    reconnect = make_dialog(session=ident)
+    reconnect._poll_connection(100.0, auto_launch=False)
+    assert reconnect._stray_cleanup_deadlines == []
+
+    # 恢复 _recovery_session 时不安排清理。
+    recover = make_dialog(recovery_session=ident)
+    recover._poll_connection(100.0, auto_launch=False)
+    assert recover._stray_cleanup_deadlines == []
