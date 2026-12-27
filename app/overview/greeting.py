@@ -13,7 +13,7 @@ from qfluentwidgets import BodyLabel, DropDownPushButton, FluentIcon as FIF, Pri
 
 from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT
 from app.common.fonts import ui_font_css
-from app.common.holiday import current_holiday, holiday_clock
+from app.common.holiday import current_holiday_key, holiday_clock
 from app.common.mascot import Mascot, load_mascot, mascot_path, with_mascot_hat
 from app.common.notice import NoticeEvent
 from app.common.run_result import LEVEL_BADGES, RUN_BADGES
@@ -151,7 +151,7 @@ class MascotWidget(QWidget):
         night = "/evernight/" in path
         landmarks = EVERNIGHT_LANDMARKS if night else MARCH_LANDMARKS
         crown, self._footX = landmarks.get(pose, (0, 0.5))
-        holiday = current_holiday()
+        holiday = current_holiday_key()
         key = f"overview-mascot:{Path(path).absolute()}:{ratio}:{holiday}"
         cached = QPixmapCache.find(key)
         if cached is not None:
@@ -772,7 +772,7 @@ class GreetingCard(QWidget):
         return min(self.width() * .46, 520)
 
     def _bannerHoliday(self):
-        return current_holiday() if self._background.isNull() else None
+        return current_holiday_key() if self._background.isNull() else None
 
     def _placeOrnament(self):
         self.ornament.place(self._bannerHoliday(), self._mode(), self._fadeFrom())

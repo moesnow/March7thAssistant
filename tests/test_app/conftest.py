@@ -34,11 +34,11 @@ def holiday_day(monkeypatch):
     """常规界面断言固定用普通日，跨日时让所有窗口共享同一个时钟。"""
     from datetime import date, datetime, time
     from PySide6.QtGui import QGuiApplication
-    from app.common import holiday
+    from app.common import christmas
 
     def set_day(day):
         now = datetime.combine(day, time(12))
-        monkeypatch.setattr(holiday, "_local_now", lambda: now)
+        monkeypatch.setattr(christmas, "_local_now", lambda: now)
         clock = getattr(QGuiApplication.instance(), "_holiday_clock", None)
         if clock:
             clock.refresh()

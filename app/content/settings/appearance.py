@@ -3,6 +3,7 @@ from qfluentwidgets import FluentIcon as FIF
 from app.common.icon import UiIcon
 from app.card.comboboxsettingcard2 import (
     ComboBoxSettingCard2,
+    ComboBoxSettingCardHoliday,
     ComboBoxSettingCardLanguage,
     ComboBoxSettingCardTheme,
 )
@@ -38,6 +39,7 @@ def build(host):
     )
     host.themeCard = ComboBoxSettingCardTheme(host.window)
     host.themeCard.setParent(host.card_parent)
+    host.holidayThemeCard = ComboBoxSettingCardHoliday(host.window, parent=host.card_parent)
     host.uiFontCard = FontSettingCard(
         "ui_font", FIF.FONT, tr('界面字体'),
         tr('选择界面显示使用的字体，重启后生效'),

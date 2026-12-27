@@ -13,18 +13,21 @@ BANNER_WIDTH = 404
 
 COLORS = {
     "light": {
+        "winter": "#d4edf5",
         "stops": ("#fdeef5", "#f7eefa", "#eef4fd"), "glow": (201, 58, 118, 42), "orbit": (201, 58, 118, 105),
         "dashed": (100, 181, 236, 150), "rail": (126, 116, 160, 95), "planet": ("#cbe9fb", "#5daee8"),
         "stars": ("#c93a76", "#b49ae0"), "crystal": "#64b5ec", "constellation": (96, 96, 130, 120),
         "border": (0, 0, 0, 16),
     },
     "dark": {
+        "winter": "#133951",
         "stops": ("#2d2232", "#282339", "#202636"), "glow": (245, 163, 199, 44), "orbit": (245, 163, 199, 86),
         "dashed": (124, 195, 242, 104), "rail": (255, 255, 255, 46), "planet": ("#b6def9", "#4b9bd6"),
         "stars": ("#f5a3c7", "#bba6ee"), "crystal": "#7cc3f2", "constellation": (255, 255, 255, 96),
         "border": (255, 255, 255, 22),
     },
     "evernight": {
+        "winter": "#531f39",
         "stops": ("#1c1a2c", "#251a2f", "#321a2b"), "glow": (224, 101, 109, 50), "orbit": (224, 101, 109, 100),
         "dashed": (156, 164, 232, 92), "rail": (255, 255, 255, 42), "planet": ("#f5b3b8", "#a8344a"),
         "stars": ("#e0656d", "#c8b8f2"), "crystal": "#a3b5ee", "constellation": (255, 255, 255, 96),
@@ -76,7 +79,7 @@ def paint_star_track(painter, rect, mode, anchor_x, fade_from=None, *,
         # 上下两层分别贴边。文字换行使卡片变高时，挂饰仍保持原来的比例。
         width = banner_width(local.width(), fade_from - rect.left() if fade_from is not None else None)
         target = QRectF(local.right() - width, 0, width, local.height())
-        tint = QColor(holiday.definition.tints[mode])
+        tint = QColor(holiday.definition.tints.get(mode) or COLORS[mode]["winter"])
         gradient = QLinearGradient(target.topLeft(), target.topRight())
         gradient.setColorAt(0, QColor(tint.red(), tint.green(), tint.blue(), 0))
         tint.setAlpha(205)

@@ -8,7 +8,7 @@ from PySide6.QtGui import QCursor, QIcon, QMouseEvent
 from PySide6.QtWidgets import QGraphicsOpacityEffect
 from qfluentwidgets import NavigationTreeWidget, ToolButton, ToolTipFilter, isDarkTheme, setCustomStyleSheet
 
-from app.common.holiday import current_holiday, holiday_clock, holiday_image
+from app.common.holiday import current_holiday_key, holiday_clock, holiday_image
 from app.components.window_frame import hold_sidebar_frame
 from app.overview import style
 from module.localization import tr
@@ -102,7 +102,7 @@ class WindowSidebar(QObject):
         label = tr("展开侧边栏") if compact else tr("收起侧边栏")
         evernight = self.window._evernight_active
         mode = 'evernight' if evernight else 'dark' if isDarkTheme() else 'light'
-        decoration = holiday_image(current_holiday(), 'sidebar', mode)
+        decoration = holiday_image(current_holiday_key(), 'sidebar', mode)
         if decoration.isNull():
             motif = 'evernight-brooch' if evernight else 'march-clasp'
             icon = QIcon(f'./assets/app/images/sidebar/{motif}.svg')

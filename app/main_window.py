@@ -10,7 +10,7 @@ from .components.evey_decoration import EveyControlDecoration, EveyTitleDecorati
 from .components.window_frame import publish_brand_with_theme
 from .components.window_sidebar import COMPACT_WIDTH, EXPANDED_WIDTH, WindowSidebar
 from .common.accent import default_accent_color, set_accent_color
-from .common.holiday import holiday_clock
+from .common.holiday import holiday_clock, normalize_holiday_preference
 
 from qfluentwidgets import NavigationItemPosition, FluentWindow, SplashScreen, Theme, isDarkTheme, setThemeColor, themeColor, qconfig
 from qfluentwidgets import FluentIcon as FIF
@@ -818,6 +818,32 @@ class MainWindow(FluentWindow):
             return False
 
         self._apply_ui_theme(selected)
+        return True
+
+    def _show_holiday_error(self, text):
+        bar = show_notice(NoticeEvent.FAILED.level, text, title=tr("节日限定外观"), duration=5000, parent=self)
+        bar.setObjectName("holidayThemeChangeError")
+
+    def set_ui_holiday_theme(self, preference):
+        if notice := self.findChild(QWidget, "holidayThemeChangeError", Qt.FindChildOption.FindDirectChildrenOnly):
+            notice.close()
+        if cfg._readonly or cfg.writes_suspended:
+            self._show_holiday_error(tr("配置写入已暂停，请恢复后再保存。"))
+            return False
+        preference = normalize_holiday_preference(preference)
+        had_previous = 'ui_holiday_theme' in cfg.config
+        previous = cfg.config.get('ui_holiday_theme')
+        try:
+            cfg.set_value('ui_holiday_theme', preference)
+        except OSError as error:
+            if had_previous:
+                cfg.config['ui_holiday_theme'] = previous
+            else:
+                cfg.config.pop('ui_holiday_theme', None)
+            log.warning(f'无法保存节日限定外观：{error}')
+            self._show_holiday_error(tr("无法保存设置：{error}").format(error=error))
+            return False
+        holiday_clock().refresh()
         return True
 
     def _on_theme_changed(self, palette_theme=None):
@@ -1953,6 +1979,7 @@ class MainWindow(FluentWindow):
             self.homeInterface.model.request_refresh()
             evernight = self._load_evernight_selection()
             self._apply_ui_theme(evernight)
+            holiday_clock().refresh()
 
             # 重新初始化通知器
             try:

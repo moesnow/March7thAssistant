@@ -302,6 +302,21 @@ internal enum class CurrencyWarsPreset(
     )
 }
 
+/** 除「最低职级」外的职级难度都可能进入较高难度对局。 */
+internal val CurrencyWarsDifficulty.isHigherDifficulty: Boolean
+    get() = this != CurrencyWarsDifficulty.LOWEST
+
+/** 较高职级难度搭配通用策略（且未启用局内推荐攻略）时，应提醒调整策略。 */
+internal fun TaskConfig.needsCurrencyWarsStrategyGuidance(): Boolean =
+    !currencyWarsInmatchGuide &&
+        currencyWarsStrategy == CurrencyWarsStrategy.DEFAULT &&
+        currencyWarsDifficulty.isHigherDifficulty
+
+/** 手动切换到较高职级难度且仍使用通用策略时，主动弹窗引导。 */
+internal fun shouldPromptCurrencyWarsStrategy(previous: TaskConfig, newDifficulty: CurrencyWarsDifficulty): Boolean =
+    newDifficulty != previous.currencyWarsDifficulty &&
+        previous.copy(currencyWarsDifficulty = newDifficulty).needsCurrencyWarsStrategyGuidance()
+
 /** 任务页底部按钮暂时不能开始的原因，判断顺序和首页大按钮一致。 */
 internal enum class StartBlock { BUSY, WEB_CHECKING, WEB_UPDATE, WEB_SWITCH, WEB_LOGIN, PERMISSION_CHECKING, AUTHORIZE, IDLE }
 

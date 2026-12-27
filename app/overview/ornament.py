@@ -69,11 +69,12 @@ class HolidayOrnament(QAbstractButton):
             self._appearance = (holiday, mode)
             self._art = art
             self._lit = _highlighted(art, 1.)
-        self.setAccessibleName(tr(holiday.definition.ornament_label))
+        theme = holiday.definition
+        self.setAccessibleName(tr(theme.ornament_label or theme.name))
         width = self.parentWidget().width()
         scale = star_track.banner_width(width, fade_from) / star_track.BANNER_WIDTH
         # 挂点跟随横幅右上角，两侧留出摆动空间。
-        px, py = holiday.definition.pivot
+        px, py = theme.pivot
         x, y = width - (star_track.BANNER_WIDTH - px) * scale, py * scale
         bounds = QRectF(x - 46 * scale, y - 2 * scale, 92 * scale, 80 * scale).toAlignedRect()
         self.setGeometry(bounds)

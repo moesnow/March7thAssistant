@@ -46,7 +46,7 @@ private class TapSequence(private val source: TapSource) {
     }
 }
 
-/** 只有主题、解锁和首页捷径的使用记录持久化；提示与首次动画只属于当前界面。 */
+/** 只有主题、节日外观、解锁和首页捷径的使用记录持久化；提示与首次动画只属于当前界面。 */
 internal class Appearance(
     savedTheme: ThemeMode,
     unlocked: Boolean,
@@ -54,10 +54,14 @@ internal class Appearance(
     private val saveTheme: (ThemeMode, Boolean, (Boolean) -> Unit) -> Unit,
     private val saveShortcutUsed: () -> Unit,
     private val now: () -> Long = SystemClock::elapsedRealtime,
+    savedHoliday: String? = HOLIDAY_AUTO,
+    private val saveHoliday: (String, (Boolean) -> Unit) -> Unit = { _, done -> done(true) },
 ) {
     var unlocked by mutableStateOf(unlocked)
         private set
     var mode by mutableStateOf(if (savedTheme == ThemeMode.EVERNIGHT && !unlocked) ThemeMode.SYSTEM else savedTheme)
+        private set
+    var holidayTheme by mutableStateOf(normalizeHolidayPreference(savedHoliday))
         private set
     var shortcutUsed by mutableStateOf(shortcutUsed)
         private set
@@ -75,6 +79,8 @@ internal class Appearance(
     private var savingUnlock = false
     private var requestedMode: ThemeMode? = null
     private var requestId = 0L
+    private var requestedHoliday: String? = null
+    private var holidayRequestId = 0L
     val themeSave = SettingsSaveNotice(R.string.theme_save_failed)
     var visible = true
 
@@ -94,6 +100,20 @@ internal class Appearance(
     fun select(theme: ThemeMode) {
         if (savingUnlock || theme == (requestedMode ?: mode) || (theme == ThemeMode.EVERNIGHT && !unlocked)) return
         changeTheme(theme, firstUnlock = false)
+    }
+
+    fun selectHoliday(preference: String) {
+        val target = normalizeHolidayPreference(preference)
+        if (target == (requestedHoliday ?: holidayTheme)) return
+        val request = ++holidayRequestId
+        requestedHoliday = target
+        saveHoliday(target) { saved ->
+            if (request == holidayRequestId) {
+                requestedHoliday = null
+                themeSave.report(saved)
+            }
+            if (saved) holidayTheme = target
+        }
     }
 
     private fun changeTheme(theme: ThemeMode, firstUnlock: Boolean) {

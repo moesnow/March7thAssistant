@@ -31,6 +31,9 @@ nav{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:28px}
 a{display:inline-flex;align-items:center;height:44px;padding:0 20px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:700;text-decoration:none}
 a:first-child{background:#c93a76;border-color:#c93a76;color:#fff}
 a:hover{border-color:var(--pink)}
+.christmas picture{position:relative}
+.christmas .with-hat::after{content:"";position:absolute;top:-6%;left:3.5%;width:54%;aspect-ratio:280/184;background:url(/assets/app/images/christmas/hat.webp?v=1) center/contain no-repeat;pointer-events:none}
+.christmas main{background:var(--christmas-flake,none) calc(50% - 106px) 46px/22px auto no-repeat,var(--christmas-flake,none) calc(50% + 110px) 128px/16px auto no-repeat}
 </style>
 </head>
 <body>
@@ -48,5 +51,26 @@ a:hover{border-color:var(--pink)}
     <a href="/docs/#/assets/docs/FAQ">常见问题</a>
   </nav>
 </main>
+<script type="module" fetchpriority="low">
+// 三个静态入口用同一段日历判断，平日不请求节日资源。
+const isChristmas = date => date.getMonth() === 11 && date.getDate() >= 24 && date.getDate() < 28;
+let timer, theme;
+function checkHoliday() {
+  const now = new Date();
+  const midnight = new Date(now).setHours(24, 0, 0, 0);
+  clearTimeout(timer);
+  timer = setTimeout(checkHoliday, Math.min(60000, midnight - now));
+  if (!theme && isChristmas(now)) {
+    theme = import('/website/holiday.js?v=9')
+      .then(module => module.start(isChristmas))
+      .catch(() => null); // 加载失败时沿用日常页面。
+  }
+  if (theme) theme.then(refresh => refresh?.());
+}
+window.addEventListener('pageshow', checkHoliday);
+window.addEventListener('focus', checkHoliday);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkHoliday(); });
+checkHoliday();
+</script>
 </body>
 </html>

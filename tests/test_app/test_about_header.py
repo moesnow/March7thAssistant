@@ -16,7 +16,7 @@ from app.common.theme_assets import application_icon_path
 from app.content import PageHost
 from app.content.settings import about
 from module.localization import tr
-from utils.holiday import HOLIDAYS
+from utils.holiday import HOLIDAY_BY_ID
 
 
 @pytest.mark.parametrize("night", [False, True])
@@ -48,8 +48,8 @@ def test_about_header_drops_the_previous_ornament_when_next_holiday_lacks_art(qt
     from app.pages import about as ui
 
     next_day = date(2026, 12, 28)
-    event = replace(HOLIDAYS["christmas"], id="without_banner", priority=99, active=lambda day: day == next_day)
-    monkeypatch.setitem(HOLIDAYS, event.id, event)
+    event = replace(HOLIDAY_BY_ID["christmas"], id="without_banner", priority=99, active=lambda day: day == next_day)
+    monkeypatch.setitem(HOLIDAY_BY_ID, event.id, event)
     holiday_day(date(2026, 12, 27))
     header = ui.AboutHeader("v2026.12.27")
     qtbot.addWidget(header)

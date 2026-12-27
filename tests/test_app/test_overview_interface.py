@@ -18,7 +18,7 @@ from module.localization import tr
 from module.overview.samples import sample_snapshot
 from module.overview.types import Button, DailyTraining, WeeklyItem
 from module.config import cfg
-from utils.holiday import HOLIDAYS
+from utils.holiday import HOLIDAY_BY_ID
 from utils.tasks import supported_tasks
 
 
@@ -510,8 +510,8 @@ def test_christmas_ornament_swings_independently_and_returns_to_rest(page, qtbot
 
 
 def test_ornament_reused_by_another_variant_resets_only_when_appearance_changes(page, qtbot, christmas_day, monkeypatch):
-    definition = replace(HOLIDAYS["christmas"], variant=lambda day: "alternate" if day.day == 25 else None)
-    monkeypatch.setitem(HOLIDAYS, definition.id, definition)
+    definition = replace(HOLIDAY_BY_ID["christmas"], variant=lambda day: "alternate" if day.day == 25 else None)
+    monkeypatch.setitem(HOLIDAY_BY_ID, definition.id, definition)
     christmas_day(24)
     page.render(sample_snapshot("ready"))
     card = page.greeting

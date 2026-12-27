@@ -148,7 +148,7 @@ def test_headwear_uses_actual_art_and_caches_each_variant(qapp, monkeypatch):
         return load(key, role, selector)
 
     monkeypatch.setattr(mascot, "holiday_image", record)
-    monkeypatch.setattr(mascot, "current_holiday", lambda: active)
+    monkeypatch.setattr(mascot, "current_holiday_key", lambda: active)
     for variant in ("first", "second"):
         active = HolidayKey("christmas", variant)
         for pose, selector in ((Mascot.FULL, "evernight"), (Mascot.DIZZY, "default"),
@@ -188,7 +188,7 @@ def test_home_mascot_hat_keeps_feet_and_drag_position(qtbot, christmas_day):
 
 @pytest.mark.parametrize("color", [MARCH7TH_PINK, EVERNIGHT_RED])
 def test_non_home_artwork_uses_current_date_on_repaint(qtbot, christmas_day, monkeypatch, color):
-    from app.common import holiday
+    from app.common import christmas
     from app.components.update_banner import UpdateBanner
     from app.help.search import EmptyState
     from app.help.side import SupportCard
@@ -203,7 +203,7 @@ def test_non_home_artwork_uses_current_date_on_repaint(qtbot, christmas_day, mon
             widget.resize(width, height)
             normal = widget.grab().toImage()
             # 休眠唤醒后可能先重绘，随后才收到跨日通知。
-            monkeypatch.setattr(holiday, "_local_now", lambda: datetime(2026, 12, 24))
+            monkeypatch.setattr(christmas, "_local_now", lambda: datetime(2026, 12, 24))
             dressed = widget.grab().toImage()
             assert dressed != normal, type(widget).__name__
             christmas_day(24)

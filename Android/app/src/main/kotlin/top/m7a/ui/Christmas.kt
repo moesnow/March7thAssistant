@@ -4,7 +4,8 @@ import androidx.compose.ui.unit.dp
 import top.m7a.R
 
 internal val Christmas = HolidayDefinition(
-    id = "christmas",
+    id = HOLIDAY_CHRISTMAS,
+    label = R.string.holiday_christmas,
     priority = 20,
     active = { it.monthValue == 12 && it.dayOfMonth in 24..27 },
     ornamentLabel = R.string.home_christmas_ornament,

@@ -76,6 +76,7 @@ import top.m7a.ui.FeedbackNotice
 import top.m7a.ui.GitHubUpdateReleases
 import top.m7a.ui.HOME_TASKS
 import top.m7a.ui.M7ATheme
+import top.m7a.ui.normalizeHolidayPreference
 import top.m7a.ui.Notice
 import top.m7a.ui.NoticeEvent
 import top.m7a.ui.NoticeLevel
@@ -189,7 +190,7 @@ class MainActivity : ComponentActivity() {
         demoOplusPrompt = demo?.state?.oplusPermissionMonitoringPrompt == true
         demoDisplayScalePrompt = demo?.state?.displayScalePrompt == true
         reportServerFrom(intent)?.let { reporter.server = it }
-        appearance = ViewModelProvider(this)[AppearanceViewModel::class.java].load(demo != null, demo?.theme)
+        appearance = ViewModelProvider(this)[AppearanceViewModel::class.java].load(demo != null, demo?.theme, demo?.holiday)
         val actions = actions()
         setContent {
             val dark = when (appearance.mode) {
@@ -693,7 +694,7 @@ internal class AppearanceViewModel(private val app: Application) : AndroidViewMo
     private val writes = Mutex()
     private var appearance: Appearance? = null
 
-    fun load(preview: Boolean, previewTheme: ThemeMode?): Appearance = appearance ?: Appearance(
+    fun load(preview: Boolean, previewTheme: ThemeMode?, previewHoliday: String? = null): Appearance = appearance ?: Appearance(
         savedTheme = previewTheme ?: ThemeMode.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: ThemeMode.SYSTEM,
         unlocked = prefs.getBoolean("evernight_unlocked", false) || previewTheme == ThemeMode.EVERNIGHT,
         shortcutUsed = prefs.getBoolean("evernight_shortcut_used", false),
@@ -713,6 +714,24 @@ internal class AppearanceViewModel(private val app: Application) : AndroidViewMo
             }
         },
         saveShortcutUsed = { if (!preview) prefs.edit().putBoolean("evernight_shortcut_used", true).apply() },
+        savedHoliday = normalizeHolidayPreference(previewHoliday ?: prefs.getString("holiday_theme", null)),
+        saveHoliday = { holiday, done ->
+            if (preview) done(true) else viewModelScope.launch {
+                writes.withLock {
+                    val saved = withContext(Dispatchers.IO) {
+                        val previous = prefs.getString("holiday_theme", null)
+                        val ok = prefs.edit().putString("holiday_theme", holiday).commit()
+                        if (!ok) {
+                            prefs.edit().apply {
+                                if (previous == null) remove("holiday_theme") else putString("holiday_theme", previous)
+                            }.apply()
+                        }
+                        ok
+                    }
+                    done(saved)
+                }
+            }
+        },
     ).also { appearance = it }
 }
 

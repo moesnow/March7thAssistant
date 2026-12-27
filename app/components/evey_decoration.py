@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 from qfluentwidgets import isDarkTheme
 
 from ..common.evernight_artwork import evernight_artwork
-from ..common.holiday import current_holiday, holiday_clock, holiday_image
+from ..common.holiday import current_holiday_key, holiday_clock, holiday_image
 
 
 class EveyDecoration(QWidget):
@@ -35,7 +35,7 @@ class EveyDecoration(QWidget):
     def _refresh(self):
         self._holiday = QPixmap()
         self._overlay_cache = None
-        if holiday := current_holiday():
+        if holiday := current_holiday_key():
             if self._active:
                 pose = self._image_name.removeprefix('evey-decoration-').removesuffix('.png')
                 self._holiday = holiday_image(holiday, 'evey', pose)

@@ -8,7 +8,7 @@ from PySide6.QtGui import QPainter, QPixmap, QPixmapCache
 from PySide6.QtWidgets import QLabel
 
 from app.common.accent import is_evernight
-from app.common.holiday import current_holiday, holiday_clock, holiday_image
+from app.common.holiday import current_holiday_key, holiday_clock, holiday_image
 from utils.holiday import HolidayKey
 
 
@@ -113,7 +113,7 @@ def load_mascot(pose: Mascot, height: int, dpr: float = 1.0, *, evernight: bool 
     path = mascot_path(pose, evernight=evernight, overview=overview)
     if height <= 0 or dpr <= 0:
         return QPixmap()
-    holiday = current_holiday()
+    holiday = current_holiday_key()
     key = f"mascot:{Path(path).absolute()}:{height}:{dpr}:{holiday}"
     cached = QPixmapCache.find(key)
     if cached is not None:

@@ -20,9 +20,16 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import java.time.LocalDate
 import java.time.ZonedDateTime
+import top.m7a.R
 
+internal const val HOLIDAY_AUTO = "auto"
+internal const val HOLIDAY_OFF = "off"
+internal const val HOLIDAY_CHRISTMAS = "christmas"
+
+/** 每套可手选的年度外观独立登记 id、名称和节期。variant 只区分同一套外观内的变化。 */
 internal data class HolidayDefinition(
     val id: String,
+    @param:StringRes val label: Int,
     val priority: Int,
     val active: (LocalDate) -> Boolean,
     @param:StringRes val ornamentLabel: Int,
@@ -30,6 +37,8 @@ internal data class HolidayDefinition(
     val variant: (LocalDate) -> String? = { null },
     val variants: Map<String, HolidayArt> = emptyMap(),
 ) {
+    fun keyOn(date: LocalDate) = HolidayKey(id, variant(date))
+
     // 变体在定义处用 artwork.copy(...) 只替换差异项。
     fun artworkFor(variant: String?) = variants[variant] ?: artwork
 }
@@ -41,24 +50,57 @@ internal data class HolidayKey(val id: String, val variant: String? = null) {
     val artwork get() = definition.artworkFor(variant)
 }
 
-internal val LocalHoliday = compositionLocalOf<HolidayKey?> { null }
+internal data class HolidayOption(
+    val id: String,
+    @param:StringRes val label: Int,
+)
 
-/** 先按优先级选活动，再选变体。登记项的优先级由测试校验为唯一值。 */
-internal fun holidayOn(date: LocalDate, definitions: List<HolidayDefinition> = holidays): HolidayKey? {
-    val selected = definitions.filter { it.active(date) }.maxByOrNull { it.priority } ?: return null
-    return HolidayKey(selected.id, selected.variant(date))
+internal fun holidayOptions(themes: List<HolidayDefinition> = holidays): List<HolidayOption> = buildList {
+    add(HolidayOption(HOLIDAY_AUTO, R.string.holiday_auto))
+    add(HolidayOption(HOLIDAY_OFF, R.string.holiday_off))
+    for (theme in themes) add(HolidayOption(theme.id, theme.label))
 }
+
+internal fun normalizeHolidayPreference(value: String?, themes: List<HolidayDefinition> = holidays): String {
+    if (value == HOLIDAY_AUTO || value == HOLIDAY_OFF) return value
+    if (value != null && themes.any { it.id == value }) return value
+    return HOLIDAY_AUTO
+}
+
+@StringRes
+internal fun holidayOptionLabel(preference: String?, themes: List<HolidayDefinition> = holidays): Int {
+    val normalized = normalizeHolidayPreference(preference, themes)
+    return holidayOptions(themes).firstOrNull { it.id == normalized }?.label ?: R.string.holiday_auto
+}
+
+/** 优先级只在节期重叠时比较。互斥的年度外观可使用相同优先级。 */
+internal fun holidayOn(date: LocalDate, definitions: List<HolidayDefinition> = holidays): HolidayKey? {
+    return definitions.filter { it.active(date) }.maxByOrNull { it.priority }?.keyOn(date)
+}
+
+/** 手选后保留指定的外观 id，跨年也只在这套外观内选择当天的变体。 */
+internal fun resolveHoliday(
+    preference: String?,
+    date: LocalDate,
+    themes: List<HolidayDefinition> = holidays,
+): HolidayKey? = when (val pref = normalizeHolidayPreference(preference, themes)) {
+    HOLIDAY_OFF -> null
+    HOLIDAY_AUTO -> holidayOn(date, themes)
+    else -> themes.single { it.id == pref }.keyOn(date)
+}
+
+internal val LocalHoliday = compositionLocalOf<HolidayKey?> { null }
 
 internal fun millisToNextMidnight(now: ZonedDateTime): Long {
     val next = now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
     return (next.toInstant().toEpochMilli() - now.toInstant().toEpochMilli()).coerceAtLeast(1L)
 }
 
-/** 外观按设备的本地日历变化，独立于游戏日及任务调度。可见期间只等下一次零点。 */
+/** 外观按设备的本地日历与用户偏好实时更新，独立于游戏日、任务调度与深浅色主题。 */
 @Composable
-internal fun rememberHoliday(): HolidayKey? {
+internal fun rememberActiveHoliday(preference: String): HolidayKey? {
     val context = LocalContext.current
-    var active by remember { mutableStateOf(holidayOn(LocalDate.now())) }
+    var today by remember { mutableStateOf(LocalDate.now()) }
     val clock = remember {
         object : BroadcastReceiver(), Runnable {
             val handler = Handler(Looper.getMainLooper())
@@ -68,7 +110,7 @@ internal fun rememberHoliday(): HolidayKey? {
             override fun run() {
                 handler.removeCallbacks(this)
                 val now = ZonedDateTime.now()
-                active = holidayOn(now.toLocalDate())
+                today = now.toLocalDate()
                 handler.postDelayed(this, millisToNextMidnight(now))
             }
         }
@@ -88,5 +130,5 @@ internal fun rememberHoliday(): HolidayKey? {
     }
     // 休眠期间 Handler 不计时。包括多窗口中暂停后直接恢复的情形。
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { clock.run() }
-    return active
+    return resolveHoliday(preference, today)
 }

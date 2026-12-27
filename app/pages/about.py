@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import BodyLabel, CaptionLabel, FluentIcon as FIF, PrimaryPushButton, PushButton, TitleLabel, isDarkTheme, qconfig
 
-from app.common.holiday import current_holiday, holiday_clock
+from app.common.holiday import current_holiday_key, holiday_clock
 from app.common.mascot import Mascot, mascot_path
 from app.common.window_icon import in_app_icon_path
 from app.overview.greeting import MascotWidget
@@ -90,10 +90,18 @@ class AboutHeader(QWidget):
         self.versionPill.setPill(self._version, "accent", evernight=evernight, surface=surface)
         style_primary(self.updateButton, evernight)
         self.changelogButton.setEvernight(evernight)
-        gift = current_holiday() is not None and (
-            not evernight or "/evernight/" in mascot_path(Mascot.GIFT, evernight=True))
-        self.mascot.setPose(Mascot.GIFT if gift else Mascot.FULL, evernight=evernight)
-        if gift and self.mascot.imageSize().isEmpty():
+        holiday = current_holiday_key()
+        theme = holiday.definition if holiday else None
+        holiday_pose = None
+        if theme and theme.about_mascot:
+            try:
+                candidate = Mascot(theme.about_mascot)
+            except ValueError:
+                candidate = None
+            if candidate is not None and (not evernight or "/evernight/" in mascot_path(candidate, evernight=True)):
+                holiday_pose = candidate
+        self.mascot.setPose(holiday_pose or Mascot.FULL, evernight=evernight)
+        if holiday_pose is not None and self.mascot.imageSize().isEmpty():
             self.mascot.setPose(Mascot.FULL, evernight=evernight)
         self._place()
         self.update()
@@ -103,7 +111,7 @@ class AboutHeader(QWidget):
         self.vBoxLayout.setContentsMargins(28, 22, image.width() + 64, 22)
         self.vBoxLayout.activate()
         mode = self._mode()
-        holiday = current_holiday()
+        holiday = current_holiday_key()
         self.ornament.place(holiday, mode, self._fadeFrom(holiday, mode))
         left = self.width() - 40 - image.width()
         if not self.ornament.isHidden():
@@ -135,7 +143,7 @@ class AboutHeader(QWidget):
         painter.save()
         painter.setClipPath(path)
         paint_background(painter, rect, mode)
-        holiday = current_holiday()
+        holiday = current_holiday_key()
         paint_star_track(painter, rect, mode, self.mascot.x() + self.mascot.width() / 2,
                          fade_from=self._fadeFrom(holiday, mode), holiday=holiday)
         painter.restore()
