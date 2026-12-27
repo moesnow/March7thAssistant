@@ -1,6 +1,6 @@
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QEventPoint, QPointingDevice, QTouchEvent, QWheelEvent
+from PySide6.QtGui import QEventPoint, QInputDevice, QPointingDevice, QTouchEvent, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScroller, QScrollerProperties, QStyle, QWidget
 
@@ -84,6 +84,19 @@ def test_page_scroll_area_grabs_touch_scroll_gesture(scroll_area):
     assert properties.scrollMetric(QScrollerProperties.ScrollMetric.MousePressEventDelay) == pytest.approx(0.0)
 
 
+_TOUCH_DEVICE = None
+
+
+def touch_device():
+    """明确的触屏设备：host 的 primaryPointingDevice 是通用 pointer，Qt 对触控板/触屏判定不同。"""
+    global _TOUCH_DEVICE
+    if _TOUCH_DEVICE is None:
+        _TOUCH_DEVICE = QPointingDevice(
+            "legion-test-touchscreen", 1, QInputDevice.DeviceType.TouchScreen,
+            QPointingDevice.PointerType.Finger, QInputDevice.Capability.Position, 1, 0)
+    return _TOUCH_DEVICE
+
+
 def send_touch(area, kind, state, x, y, timestamp):
     """向滚动区视口发送一个单点触摸事件（PySide6 的 QEventPoint 关键字构造不可用，只能 4 个位置参数）。"""
     viewport = area.viewport()
@@ -93,8 +106,7 @@ def send_touch(area, kind, state, x, y, timestamp):
     point.pressPosition = QPointF(80, 320)
     point.lastPosition = QPointF(x, y)
     point.grabPosition = QPointF(x, y)
-    event = QTouchEvent(kind, QPointingDevice.primaryPointingDevice(),
-                        Qt.KeyboardModifier.NoModifier, [point])
+    event = QTouchEvent(kind, touch_device(), Qt.KeyboardModifier.NoModifier, [point])
     event.setTimestamp(timestamp)
     QApplication.sendEvent(viewport, event)
 
@@ -102,6 +114,7 @@ def send_touch(area, kind, state, x, y, timestamp):
 def test_touch_drag_scrolls_page(scroll_area, qtbot):
     viewport = scroll_area.viewport()
     bar = scroll_area.verticalScrollBar()
+    scroller = QScroller.scroller(viewport)
     qtbot.waitExposed(scroll_area)
     assert viewport.width() > 0 and viewport.height() > 0
     assert bar.maximum() > 0
@@ -111,8 +124,10 @@ def test_touch_drag_scrolls_page(scroll_area, qtbot):
         send_touch(scroll_area, QEvent.Type.TouchUpdate, QEventPoint.State.Updated,
                    80, 320 - 20 * step, 1000 + step * 15)
         qtbot.wait(15)
+    qtbot.waitUntil(lambda: scroller.state() in (QScroller.State.Dragging, QScroller.State.Scrolling),
+                    timeout=2000)
     # 保持按下，等 QScroller 真的把位移提交出来再释放（Linux offscreen 下同步发完就释放会来不及）。
-    qtbot.waitUntil(lambda: bar.value() > 0, timeout=2000)
+    qtbot.waitUntil(lambda: bar.value() > 0, timeout=3000)
     send_touch(scroll_area, QEvent.Type.TouchEnd, QEventPoint.State.Released, 80, 160, 1200)
     QApplication.processEvents()
 
