@@ -100,16 +100,21 @@ def send_touch(area, kind, state, x, y, timestamp):
 
 
 def test_touch_drag_scrolls_page(scroll_area, qtbot):
+    viewport = scroll_area.viewport()
     bar = scroll_area.verticalScrollBar()
+    qtbot.waitExposed(scroll_area)
+    assert viewport.width() > 0 and viewport.height() > 0
+    assert bar.maximum() > 0
     send_touch(scroll_area, QEvent.Type.TouchBegin, QEventPoint.State.Pressed, 80, 320, 1000)
     QApplication.processEvents()
     for step in range(1, 9):
         send_touch(scroll_area, QEvent.Type.TouchUpdate, QEventPoint.State.Updated,
                    80, 320 - 20 * step, 1000 + step * 15)
-        QApplication.processEvents()
+        qtbot.wait(15)
+    # 保持按下，等 QScroller 真的把位移提交出来再释放（Linux offscreen 下同步发完就释放会来不及）。
+    qtbot.waitUntil(lambda: bar.value() > 0, timeout=2000)
     send_touch(scroll_area, QEvent.Type.TouchEnd, QEventPoint.State.Released, 80, 160, 1200)
     QApplication.processEvents()
-    qtbot.waitUntil(lambda: bar.value() > 0, timeout=2000)
 
 
 def test_left_button_drag_does_not_scroll_page(scroll_area, qtbot):

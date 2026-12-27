@@ -186,10 +186,10 @@ def test_detail_table_scrolls_with_touch(make_page, qtbot):
     for step in range(1, 9):
         send_touch(table, QEvent.Type.TouchUpdate, QEventPoint.State.Updated,
                    200, 300 - 20 * step, 1000 + step * 15)
-        QApplication.processEvents()
+        qtbot.wait(15)
+    qtbot.waitUntil(lambda: bar.value() > 0, timeout=2000)
     send_touch(table, QEvent.Type.TouchEnd, QEventPoint.State.Released, 200, 140, 1200)
     QApplication.processEvents()
-    qtbot.waitUntil(lambda: bar.value() > 0, timeout=2000)
 
 
 def test_menu_rows_and_action_ownership_stay_bounded(make_page):
