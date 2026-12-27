@@ -1,4 +1,4 @@
-"""位于控件下层的忆灵与圣诞装饰。"""
+"""位于控件下层的忆灵与节日装饰。"""
 import sys
 
 from PySide6.QtCore import QEvent, QRectF, Qt
@@ -6,11 +6,12 @@ from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 from qfluentwidgets import isDarkTheme
 
-from ..common.christmas import christmas_clock, is_christmas
+from ..common.holiday import HOLIDAY_BY_ID, HOLIDAY_CHRISTMAS, current_holiday, holiday_clock
 from ..common.evernight_artwork import evernight_artwork
 
 
 class EveyDecoration(QWidget):
+    holiday_slot = None
     christmas_motif = None
 
     def __init__(self, parent, image_name, opacity=1.0):
@@ -23,7 +24,7 @@ class EveyDecoration(QWidget):
         self._sprite = None
         self._holiday = QPixmap()
         self._snow_cache = None
-        christmas_clock().changed.connect(self._refresh)
+        holiday_clock().changed.connect(self._refresh)
         self.hide()
 
     def setActive(self, active):
@@ -32,16 +33,23 @@ class EveyDecoration(QWidget):
             self._sprite = evernight_artwork()[self._image_name]
         self._refresh()
 
+    def _holiday_motif(self, holiday):
+        theme = HOLIDAY_BY_ID.get(holiday)
+        if theme is not None and self.holiday_slot:
+            return getattr(theme, self.holiday_slot, None)
+        return self.christmas_motif if holiday == HOLIDAY_CHRISTMAS else None
+
     def _refresh(self):
         self._holiday = QPixmap()
         self._snow_cache = None
-        if is_christmas():
+        holiday = current_holiday()
+        if holiday:
             if self._active:
                 pose = self._image_name.removeprefix('evey-decoration-').removesuffix('.png')
-                self._holiday = QPixmap(f'./assets/app/images/christmas/{pose}.webp')
-            elif self.christmas_motif:
+                self._holiday = QPixmap(f'./assets/app/images/{holiday}/{pose}.webp')
+            elif motif := self._holiday_motif(holiday):
                 mode = 'dark' if isDarkTheme() else 'light'
-                self._holiday = self._load_motif(mode)
+                self._holiday = self._load_motif(mode, holiday, motif)
         self._position()
         self.setVisible(self._active or not self._holiday.isNull())
         self.update()
@@ -49,8 +57,9 @@ class EveyDecoration(QWidget):
     def _show_christmas_motif(self):
         return not self._active and not self._holiday.isNull()
 
-    def _load_motif(self, mode):
-        return QPixmap(f'./assets/app/images/christmas/{mode}-{self.christmas_motif}.webp')
+    def _load_motif(self, mode, holiday=HOLIDAY_CHRISTMAS, motif=None):
+        name = motif or self.christmas_motif
+        return QPixmap(f'./assets/app/images/{holiday}/{mode}-{name}.webp')
 
     def _artwork(self, size):
         if self._holiday.isNull():
@@ -108,6 +117,7 @@ class EveyControlDecoration(EveyDecoration):
 
 
 class EveyTitleDecoration(EveyDecoration):
+    holiday_slot = 'title'
     christmas_motif = 'crown'
 
     def __init__(self, title_bar):

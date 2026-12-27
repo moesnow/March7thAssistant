@@ -64,11 +64,9 @@ internal fun MascotImage(
     }
 }
 
-internal fun brandLogoResource(evernight: Boolean, christmas: Boolean): Int = when {
-    christmas && evernight -> R.drawable.christmas_evernight_logo
-    christmas -> R.drawable.christmas_brand_logo
-    evernight -> R.drawable.evernight_logo
-    else -> R.drawable.brand_logo
+internal fun brandLogoResource(evernight: Boolean, holiday: String?): Int = when (holiday) {
+    HOLIDAY_CHRISTMAS -> if (evernight) R.drawable.christmas_evernight_logo else R.drawable.christmas_brand_logo
+    else -> if (evernight) R.drawable.evernight_logo else R.drawable.brand_logo
 }
 
 @Composable
@@ -76,7 +74,7 @@ internal fun BrandLogo(artSize: Dp = 36.dp, cornerRadius: Dp = 10.dp) {
     val appearance = LocalAppearance.current
     val tilt = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    val logo = painterResource(brandLogoResource(LocalEvernight.current, LocalChristmas.current))
+    val logo = painterResource(brandLogoResource(LocalEvernight.current, LocalHoliday.current))
     Image(
         logo, assistantName(),
         Modifier.size(artSize).clickable(interactionSource = null, indication = null, role = Role.Button) {

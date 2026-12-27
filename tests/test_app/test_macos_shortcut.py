@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from app.common import desktop_shortcut, macos_shortcut as finder, window_icon
-from app.common.theme_assets import application_icon_path
+from app.common.theme_assets import application_icon_path, desktop_name
 from tests.test_app.test_language_switch import window
 
 
@@ -59,8 +59,10 @@ def mac(tmp_path, monkeypatch):
         assert current_thread() == main_thread()
         return SimpleNamespace(copy=lambda: Path(path).relative_to(ROOT).as_posix().encode())
 
-    def sync(evernight):
-        desktop_shortcut.sync_desktop_shortcuts(evernight, window_icon.runtime_icon_path(evernight))
+    def sync(evernight, *, sync_icon=True, sync_name=True):
+        desktop_shortcut.sync_desktop_shortcuts(
+            evernight, window_icon.runtime_icon_path(evernight), sync_icon=sync_icon, sync_name=sync_name,
+        )
         assert desktop_shortcut._wait_for_sync(10)
 
     mac = SimpleNamespace(desktop=desktop, bundle=bundle, target=bundle, attrs=attrs, writes=writes, sync=sync)
@@ -118,6 +120,30 @@ def test_theme_and_christmas_restore_the_right_character(mac, original, extensio
     ]
     assert (mac.desktop / march).read_text(encoding='utf8') == 'alias'
     assert not mac.attrs[finder._MARKER]
+
+
+def test_icon_alone_keeps_original_alias_name_and_ignores_destination_collisions(mac):
+    original = 'March7th Assistant.app alias'
+    (mac.desktop / original).write_text('alias', encoding='utf8')
+    taken = mac.desktop / '长夜月小助手'
+    taken.write_text('keep', encoding='utf8')
+    mac.sync(True, sync_name=False)
+    assert mac.writes == [(original, b'assets/logo/evernight/icon.ico')]
+    assert (mac.desktop / original).is_file() and taken.read_text(encoding='utf8') == 'keep'
+
+
+def test_name_alone_neither_builds_nor_clears_an_existing_managed_icon(mac, monkeypatch):
+    (mac.desktop / 'March7th Assistant.alias').write_text('alias', encoding='utf8')
+    mac.sync(True, sync_name=False)
+    before = mac.attrs.copy()
+    build = Mock()
+    monkeypatch.setattr(window_icon, '_build_macos_dock_nsimage', build)
+    mac.sync(False, sync_icon=False)
+    assert (mac.desktop / '三月七小助手.alias').exists()
+    mac.sync(True, sync_icon=False)
+    assert (mac.desktop / '长夜月小助手.alias').exists()
+    assert mac.attrs == before and len(mac.writes) == 1
+    build.assert_not_called()
 
 
 def test_already_selected_night_converts_english_alias_and_skips_user_names(mac):
@@ -191,6 +217,7 @@ def test_marker_failure_restores_inherited_icon_before_retry(mac, monkeypatch):
 
 
 @pytest.mark.macos
+@pytest.mark.parametrize('window', [{'desktop_shortcut_icon': True, 'desktop_shortcut_name': True}], indirect=True)
 def test_tray_start_waits_for_first_display_then_follows_hidden_calendar(window, monkeypatch, christmas_day):
     from app import main_window
     sync = Mock()
@@ -200,10 +227,10 @@ def test_tray_start_waits_for_first_display_then_follows_hidden_calendar(window,
     christmas_day(24)
     sync.assert_not_called()
     window.show()
-    sync.assert_called_once_with(False, 'assets/logo/christmas.ico')
+    sync.assert_called_once_with(False, 'assets/logo/christmas.ico', sync_icon=True, sync_name=True)
     window.hide()
     christmas_day(28)
-    sync.assert_called_with(False, application_icon_path(False))
+    sync.assert_called_with(False, application_icon_path(False), sync_icon=True, sync_name=True)
 
 
 @pytest.mark.skipif(sys.platform != 'darwin', reason='需要 macOS Finder 和原生扩展属性')
@@ -224,7 +251,8 @@ def test_real_alias_round_trip_leaves_bundle_intact(tmp_path, qapp):
     for night in (True, False):
         path = ROOT / application_icon_path(night)
         image = window_icon._build_macos_dock_nsimage(str(path)).copy() if night else None
-        desktop_shortcut._schedule(finder.sync_finder_aliases, tmp_path, bundle, night, path, image)
+        update = desktop_shortcut.ShortcutUpdate(desktop_name(night), path)
+        desktop_shortcut._schedule(finder.sync_finder_aliases, tmp_path, bundle, update, image)
         assert desktop_shortcut._wait_for_sync(15)
         current = tmp_path / '长夜月小助手.alias' if night else alias
         assert finder._matches_bundle(current, bundle)

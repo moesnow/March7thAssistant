@@ -7,7 +7,8 @@ import os
 from pathlib import Path
 import stat
 
-from app.common.theme_assets import STANDARD_DESKTOP_NAMES, desktop_name
+from app.common.desktop_shortcut import ShortcutUpdate
+from app.common.theme_assets import STANDARD_DESKTOP_NAMES
 from module.logger import log
 
 
@@ -73,8 +74,7 @@ def _matches_bundle(path, bundle):
             and bundle.samefile(str(target.path())))
 
 
-def _sync_alias(path, dest, bundle, icon_id, image):
-    from AppKit import NSWorkspace
+def _sync_alias(path, dest, bundle, update, image):
     from Foundation import NSFileManager
 
     info = path.lstat()
@@ -98,9 +98,15 @@ def _sync_alias(path, dest, bundle, icon_id, image):
     if (not os.path.samestat(info, current) or current.st_nlink != 1
             or info.st_ctime_ns != current.st_ctime_ns or info.st_mtime_ns != current.st_mtime_ns):
         return
-    if previous != icon_id:
+    icon = update.icon
+    icon_id = f'{icon.parent.name}/{icon.name}'.encode() if image is not None else None
+    if icon is not None and previous != icon_id:
+        from AppKit import NSWorkspace
+
         # 传 nil 清除本应用写入的自定义头像，恢复跟随应用包的日常三月七图标。
         workspace = NSWorkspace.sharedWorkspace()
+        if update.cancelled.is_set():
+            return
         if not workspace.setIcon_forFile_options_(image, str(path), 0):
             raise OSError('Finder 未能设置替身图标')
         updated = path.lstat()
@@ -118,7 +124,7 @@ def _sync_alias(path, dest, bundle, icon_id, image):
             raise
     if dest != path:
         current = path.lstat()
-        if not os.path.samestat(info, current) or current.st_nlink != 1:
+        if not os.path.samestat(info, current) or current.st_nlink != 1 or update.cancelled.is_set():
             return
         # NSFileManager 遇到同名文件会失败，避免 POSIX rename 覆盖并发创建的文件。
         ok, error = NSFileManager.defaultManager().moveItemAtPath_toPath_error_(str(path), str(dest), None)
@@ -126,29 +132,33 @@ def _sync_alias(path, dest, bundle, icon_id, image):
             raise OSError(f'Finder 替身无法改名：{error}')
 
 
-def _candidates(desktop, evernight):
+def _candidates(desktop, name):
     # 保留替身文件自身的 .alias 扩展名，去掉旧名称中的 .app 和 Finder 添加的文字。
-    name = desktop_name(evernight)
     # 先检查目标本身，避免同一轮再处理刚改名的替身。
-    for dest in (desktop / name, desktop / (name + '.alias')):
-        yield dest, dest
+    if name:
+        for dest in (desktop / name, desktop / (name + '.alias')):
+            yield dest, dest
     for extension, suffix, old_name in product(
             ('', '.app'), ('', '.alias', ' alias', ' 替身', '替身', '的替身'), STANDARD_DESKTOP_NAMES):
         source = desktop / (old_name + extension + suffix)
+        if not name:
+            yield source, source
+            continue
         dest = desktop / (name + ('.alias' if suffix == '.alias' else ''))
         if source != dest:
             yield source, dest
 
 
-def sync_finder_aliases(desktop: Path, bundle: Path, evernight: bool, icon: Path, image):
+def sync_finder_aliases(desktop: Path, bundle: Path, update: ShortcutUpdate, image):
     try:
         import objc
 
         with objc.autorelease_pool():
-            icon_id = f'{icon.parent.name}/{icon.name}'.encode() if image is not None else None
-            for path, dest in _candidates(desktop, evernight):
+            for path, dest in _candidates(desktop, update.name):
+                if update.cancelled.is_set():
+                    return
                 try:
-                    _sync_alias(path, dest, bundle, icon_id, image)
+                    _sync_alias(path, dest, bundle, update, image)
                 except FileNotFoundError:
                     continue
                 except PermissionError:

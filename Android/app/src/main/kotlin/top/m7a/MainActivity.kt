@@ -42,6 +42,7 @@ import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -76,18 +77,20 @@ import top.m7a.ui.FeedbackFrameSelection
 import top.m7a.ui.FeedbackNotice
 import top.m7a.ui.GitHubUpdateReleases
 import top.m7a.ui.HOME_TASKS
-import top.m7a.ui.LocalChristmas
 import top.m7a.ui.M7ATheme
+import top.m7a.ui.normalizeHolidayPreference
 import top.m7a.ui.Notice
 import top.m7a.ui.NoticeEvent
 import top.m7a.ui.NoticeLevel
 import top.m7a.ui.ThemeMode
 import top.m7a.ui.UpdateCheckController
 import top.m7a.ui.UpdateApkStore
+import top.m7a.ui.activeHoliday
 import top.m7a.ui.apkInstallIntent
 import top.m7a.ui.brandLogoResource
 import top.m7a.ui.demoFrom
 import top.m7a.ui.rememberDemoUpdater
+import top.m7a.ui.rememberHolidayDay
 import top.m7a.ui.rememberedWebLogin
 import top.m7a.ui.reportServerFrom
 import top.m7a.ui.unknownApkSourcesIntent
@@ -96,11 +99,11 @@ import top.m7a.ui.unknownApkSourcesIntent
 internal fun shouldKeepScreenOn(state: TaskState, demoMode: Boolean): Boolean =
     !demoMode && state.busy && !state.panelOff
 
-/** 退到后台时首次动画可能提前结束。直接观察角色，避免最近任务等到界面下一帧才更新。 */
-internal fun Appearance.recentTaskBrand(christmas: Boolean) = snapshotFlow {
+/** 直接观察生效的角色和节日，退到后台结束首次动画时也能更新系统入口。 */
+internal fun Appearance.systemBrand(holiday: State<String?>) = snapshotFlow {
     val night = evernightActive
     val label = if (night) R.string.evernight_app_name else R.string.app_name
-    label to brandLogoResource(night, christmas)
+    label to brandLogoResource(night, holiday.value)
 }
 
 /** 需要跨应用或对话框显示的系统提示，使用文字标明级别。 */
@@ -200,7 +203,7 @@ class MainActivity : ComponentActivity() {
         demoDisplayScalePrompt = demo?.state?.displayScalePrompt == true
         reportServerFrom(intent)?.let { reporter.server = it }
         val appearanceModel = ViewModelProvider(this)[AppearanceViewModel::class.java]
-        appearance = appearanceModel.load(demo != null, demo?.theme)
+        appearance = appearanceModel.load(demo != null, demo?.theme, demo?.holiday)
         val actions = actions()
         // 先注册兜底，之后 Compose 的页面、全屏、任务确认和解锁动画优先处理返回。
         onBackPressedDispatcher.registerLauncherBack(
@@ -257,18 +260,25 @@ class MainActivity : ComponentActivity() {
                     homeTask = homeTask,
                 )
             }
-            M7ATheme(dark, appearance) {
-                val christmas = LocalChristmas.current
-                LaunchedEffect(christmas) {
-                    appearance.recentTaskBrand(christmas).collect { (label, icon) ->
+            val today = rememberHolidayDay()
+            val holiday = remember(appearance, today) { appearance.activeHoliday(today) }
+            M7ATheme(dark, appearance, holiday.value) {
+                LaunchedEffect(appearance, holiday) {
+                    var previousLogo: Int? = null
+                    appearance.systemBrand(holiday).collect { (label, icon) ->
                         val name = tr(label)
                         title = name
+                        val bitmap = BitmapFactory.decodeResource(resources, icon)
                         @Suppress("DEPRECATION")
-                        setTaskDescription(ActivityManager.TaskDescription(name, BitmapFactory.decodeResource(resources, icon)))
+                        fun updateRecents() = setTaskDescription(ActivityManager.TaskDescription(name, bitmap))
+
+                        updateRecents()
+                        if (demo == null) appearanceModel.refreshLauncher(icon)
+                        // Android 异步覆盖同一任务的图标文件，最近任务可能短暂读到旧图。
+                        // 换图时用同一张位图再提交一次，便于系统从待写队列读取新图。
+                        if (demo == null && previousLogo != null && previousLogo != icon) updateRecents()
+                        previousLogo = icon
                     }
-                }
-                LaunchedEffect(christmas) {
-                    if (demo == null) appearanceModel.refreshLauncher()
                 }
                 Box(Modifier.fillMaxSize()) {
                     if (demo != null) {
@@ -712,7 +722,7 @@ internal class AppearanceViewModel(private val app: Application) : AndroidViewMo
     private val writes = Mutex()
     private var appearance: Appearance? = null
 
-    fun load(preview: Boolean, previewTheme: ThemeMode?): Appearance = appearance ?: Appearance(
+    fun load(preview: Boolean, previewTheme: ThemeMode?, previewHoliday: String? = null): Appearance = appearance ?: Appearance(
         savedTheme = previewTheme ?: ThemeMode.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: ThemeMode.SYSTEM,
         unlocked = prefs.getBoolean("evernight_unlocked", false) || previewTheme == ThemeMode.EVERNIGHT,
         shortcutUsed = prefs.getBoolean("evernight_shortcut_used", false),
@@ -723,9 +733,7 @@ internal class AppearanceViewModel(private val app: Application) : AndroidViewMo
                         val previous = prefs.getString("theme", null)
                         val wasUnlocked = prefs.getBoolean("evernight_unlocked", false)
                         val ok = prefs.edit().putString("theme", theme.name).putBoolean("evernight_unlocked", unlocked).commit()
-                        if (ok) {
-                            syncLauncherIcon(app, theme)
-                        } else {
+                        if (!ok) {
                             // commit 失败时 SharedPreferences 也会改内存值，须一起还原。
                             prefs.edit().putString("theme", previous).putBoolean("evernight_unlocked", wasUnlocked).apply()
                         }
@@ -736,12 +744,29 @@ internal class AppearanceViewModel(private val app: Application) : AndroidViewMo
             }
         },
         saveShortcutUsed = { if (!preview) prefs.edit().putBoolean("evernight_shortcut_used", true).apply() },
+        savedHoliday = normalizeHolidayPreference(previewHoliday ?: prefs.getString("holiday_theme", null)),
+        saveHoliday = { holiday, done ->
+            if (preview) done(true) else viewModelScope.launch {
+                writes.withLock {
+                    val saved = withContext(Dispatchers.IO) {
+                        val previous = prefs.getString("holiday_theme", null)
+                        val ok = prefs.edit().putString("holiday_theme", holiday).commit()
+                        if (!ok) {
+                            prefs.edit().apply {
+                                if (previous == null) remove("holiday_theme") else putString("holiday_theme", previous)
+                            }.apply()
+                        }
+                        ok
+                    }
+                    done(saved)
+                }
+            }
+        },
     ).also { appearance = it }
 
-    // 启动或跨越节日边界时，等待主题保存完成，按最终选择同步，避免受解锁动画影响。
-    suspend fun refreshLauncher() = writes.withLock {
-        val theme = checkNotNull(appearance).mode
-        withContext(Dispatchers.IO) { syncLauncherIcon(app, theme) }
+    // 与主题和节日的保存串行，避免快速切换或重建界面时旧的图标最后写入。
+    fun refreshLauncher(logo: Int) = viewModelScope.launch {
+        writes.withLock { withContext(Dispatchers.IO) { syncLauncherIcon(app, logo) } }
     }
 }
 

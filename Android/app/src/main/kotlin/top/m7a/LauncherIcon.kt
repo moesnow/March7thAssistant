@@ -9,12 +9,10 @@ import android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
 import android.content.pm.PackageManager.DONT_KILL_APP
 import android.os.Build
 import android.util.Log
-import java.time.LocalDate
-import top.m7a.ui.ThemeMode
-import top.m7a.ui.brandLogoResource
-import top.m7a.ui.isChristmas
+import androidx.annotation.DrawableRes
 
 private const val MARCH = ".MarchLauncher"
+// 新增节日头像时，将其对应的清单别名登记在这里。入口本身不再判断日期或用户偏好。
 private val launcherByLogo = mapOf(
     R.drawable.brand_logo to MARCH,
     R.drawable.evernight_logo to ".EvernightLauncher",
@@ -23,8 +21,8 @@ private val launcherByLogo = mapOf(
 )
 
 /** 清单只默认启用日常三月七。旧版 Android 逐项生效，始终先打开新入口再关闭旧入口。 */
-internal fun launcherChanges(theme: ThemeMode, christmas: Boolean, current: (String) -> Int): List<Pair<String, Int>> {
-    val target = launcherByLogo.getValue(brandLogoResource(theme == ThemeMode.EVERNIGHT, christmas))
+internal fun launcherChanges(@DrawableRes logo: Int, current: (String) -> Int): List<Pair<String, Int>> {
+    val target = launcherByLogo.getValue(logo)
     val states = buildList {
         if (target != MARCH) add(target to COMPONENT_ENABLED_STATE_ENABLED)
         add(MARCH to if (target == MARCH) COMPONENT_ENABLED_STATE_DEFAULT else COMPONENT_ENABLED_STATE_DISABLED)
@@ -35,11 +33,11 @@ internal fun launcherChanges(theme: ThemeMode, christmas: Boolean, current: (Str
     return states.filter { (alias, state) -> current(alias) != state }
 }
 
-internal fun syncLauncherIcon(context: Context, theme: ThemeMode) {
+internal fun syncLauncherIcon(context: Context, @DrawableRes logo: Int) {
     fun component(alias: String) = ComponentName.createRelative(context, alias)
     try {
         val pm = context.packageManager
-        val changes = launcherChanges(theme, isChristmas(LocalDate.now())) { pm.getComponentEnabledSetting(component(it)) }
+        val changes = launcherChanges(logo) { pm.getComponentEnabledSetting(component(it)) }
         if (changes.isEmpty()) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.setComponentEnabledSettings(changes.map { (alias, state) ->
@@ -52,6 +50,6 @@ internal fun syncLauncherIcon(context: Context, theme: ThemeMode) {
         }
     } catch (error: RuntimeException) {
         // 桌面入口更新失败不影响已保存的主题，下次启动再同步。
-        Log.w("M7ALauncher", "Cannot update launcher icon for $theme", error)
+        Log.w("M7ALauncher", "Cannot update launcher icon for $logo", error)
     }
 }

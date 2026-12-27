@@ -67,6 +67,13 @@ internal val CurrencyWarsStrategy.title: Int
         CurrencyWarsStrategy.S2_ANAXA_A820 -> R.string.cw_strategy_anaxa_a820
     }
 
+internal val CurrencyWarsStrategy.detail: Int
+    get() = when (this) {
+        CurrencyWarsStrategy.DEFAULT -> R.string.cw_strategy_default_detail
+        CurrencyWarsStrategy.S2_ANAXA_HIGH -> R.string.cw_strategy_anaxa_high_detail
+        CurrencyWarsStrategy.S2_ANAXA_A820 -> R.string.cw_strategy_anaxa_a820_detail
+    }
+
 internal val CurrencyWarsUnfinished.title: Int
     get() = when (this) {
         CurrencyWarsUnfinished.RESTART -> R.string.cw_unfinished_restart

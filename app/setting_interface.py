@@ -216,6 +216,7 @@ class SettingInterface(QWidget):
         layout.addWidget(self.stack, 1)
         appearance = self.pages["appearance"] if "appearance" in self.pages else None
         self.themeCard = getattr(appearance.host, "themeCard", None) if appearance else None
+        self.holidayThemeCard = getattr(appearance.host, "holidayThemeCard", None) if appearance else None
         self.languageCard = getattr(appearance.host, "languageCard", None) if appearance else None
         self._searchTimer = QTimer(self)
         self._searchTimer.setSingleShot(True)

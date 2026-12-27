@@ -10,6 +10,49 @@ from unittest.mock import Mock
 import pytest
 
 from app.common import desktop_shortcut as shortcuts
+from app.common.theme_assets import desktop_icon_paths
+
+
+@pytest.mark.parametrize('platform', ['win32', 'darwin', 'linux'])
+def test_defaults_never_look_up_desktop_or_schedule_sync(monkeypatch, platform):
+    monkeypatch.setattr(shortcuts, 'sys', SimpleNamespace(platform=platform))
+    lookup, schedule, resources = Mock(), Mock(), Mock()
+    monkeypatch.setattr(shortcuts, '_desktop_directory', lookup)
+    monkeypatch.setattr(shortcuts, '_schedule', schedule)
+    monkeypatch.setattr(shortcuts.paths, 'resource_dir', resources)
+    shortcuts.sync_desktop_shortcuts(True, 'assets/logo/evernight/icon.ico')
+    lookup.assert_not_called()
+    schedule.assert_not_called()
+    resources.assert_not_called()
+
+
+def test_disabling_both_options_cancels_pending_desktop_lookup(monkeypatch):
+    lookup = Mock(return_value='')
+    monkeypatch.setattr(shortcuts, '_desktop_directory', lookup)
+    monkeypatch.setattr(shortcuts, 'sys', SimpleNamespace(platform='linux'))
+    entered, release = Event(), Event()
+
+    def slow():
+        entered.set()
+        release.wait(5)
+
+    try:
+        shortcuts._schedule(slow)
+        assert entered.wait(3)
+        shortcuts.sync_desktop_shortcuts(False, 'assets/logo/March7th.ico', sync_name=True)
+        shortcuts.sync_desktop_shortcuts(False, 'assets/logo/March7th.ico', sync_name=False)
+    finally:
+        release.set()
+        assert shortcuts._wait_for_sync(5)
+    lookup.assert_not_called()
+
+
+def test_recognizes_previous_holiday_icons_from_registered_themes(monkeypatch, tmp_path):
+    monkeypatch.setattr('utils.holiday.HOLIDAY_THEMES', (SimpleNamespace(id='festival'),))
+    icons = desktop_icon_paths(tmp_path)
+    assert tmp_path / 'assets/logo/festival.ico' in icons
+    assert tmp_path / 'assets/logo/evernight/festival.ico' in icons
+    assert tmp_path / 'assets/logo/other.ico' not in icons
 
 
 def test_blocked_desktop_lookup_does_not_prevent_process_exit():
@@ -26,7 +69,7 @@ def test_blocked_desktop_lookup_does_not_prevent_process_exit():
 
         shortcuts.sys = SimpleNamespace(platform='linux')
         shortcuts._desktop_directory = unavailable
-        shortcuts.sync_desktop_shortcuts(False, 'assets/logo/March7th.ico')
+        shortcuts.sync_desktop_shortcuts(False, 'assets/logo/March7th.ico', sync_icon=True)
         assert entered.wait(3)
     """)
     subprocess.run([sys.executable, '-c', script], cwd=Path(__file__).resolve().parents[2], timeout=15, check=True)
@@ -60,7 +103,7 @@ def test_remote_desktop_skipped_before_directory_access(monkeypatch, tmp_path, f
     monkeypatch.setattr(shortcuts, 'sys', SimpleNamespace(platform='linux'))
     probe = Mock(return_value=False)
     monkeypatch.setattr(Path, 'is_dir', probe)
-    shortcuts._sync(lambda: str(tmp_path / 'Desktop'), False, Path(__file__), None, None)
+    shortcuts._sync(lambda: str(tmp_path / 'Desktop'), shortcuts.ShortcutUpdate(None, Path(__file__)), None, None)
     probe.assert_not_called()
 
 
@@ -73,5 +116,6 @@ def test_unrelated_network_mount_does_not_block_local_desktop(monkeypatch, tmp_p
     monkeypatch.setattr(shortcuts, 'sys', SimpleNamespace(platform='linux'))
     sync = Mock()
     monkeypatch.setattr('app.common.linux_shortcut.sync_linux_shortcuts', sync)
-    shortcuts._sync(lambda: str(desktop), True, Path(__file__), None, None)
-    sync.assert_called_once_with(desktop, True, Path(__file__))
+    update = shortcuts.ShortcutUpdate(None, Path(__file__))
+    shortcuts._sync(lambda: str(desktop), update, None, None)
+    sync.assert_called_once_with(desktop, update)

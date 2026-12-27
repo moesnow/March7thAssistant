@@ -7,7 +7,8 @@ import stat
 import subprocess
 import sys
 
-from app.common.theme_assets import STANDARD_DESKTOP_NAMES, desktop_icon_paths, desktop_name
+from app.common.desktop_shortcut import ShortcutUpdate
+from app.common.theme_assets import STANDARD_DESKTOP_NAMES, desktop_icon_paths
 from module.logger import log
 from utils.paths import gui_executable_path, resource_dir
 
@@ -32,7 +33,7 @@ def _may_edit_launcher(path: Path) -> bool:
     return _XFCE_CHECKSUM.encode() not in attributes
 
 
-def _updated_entry(text, command, name, icons, icon):
+def _updated_entry(text, command, icons, update):
     # 只改主组中的名称和图标，保留注释、原始命令、换行和其他动作组。
     lines = text.splitlines(keepends=True)
     fields = {}
@@ -63,26 +64,27 @@ def _updated_entry(text, command, name, icons, icon):
         if key == 'Name' or key.startswith('Name['):
             if value not in STANDARD_DESKTOP_NAMES:
                 return text
-            replacement = name
+            replacement = update.name
         elif key == 'Icon':
-            replacement = str(icon)
+            replacement = str(update.icon) if update.icon is not None else None
         else:
             continue
-        if replacement != value:
+        if replacement is not None and replacement != value:
             prefix, _, raw = lines[index].partition('=')
             lines[index] = prefix + '=' + raw.replace(value, replacement, 1)
     return ''.join(lines)
 
 
-def sync_linux_shortcuts(desktop: Path, evernight: bool, icon: Path):
-    if getattr(sys, 'frozen', False) or not icon.is_file():
+def sync_linux_shortcuts(desktop: Path, update: ShortcutUpdate):
+    if getattr(sys, 'frozen', False) or (update.icon is not None and not update.icon.is_file()):
         return
     root = resource_dir()
     command = [gui_executable_path(), str(root / 'app.py')]
     icons = {str(path) for path in desktop_icon_paths(root)}
-    name = desktop_name(evernight)
     # 在不区分大小写的卷上，两个候选名可能打开同一文件。始终按真实文件名查询信任标记。
     for path in desktop.glob('*.desktop'):
+        if update.cancelled.is_set():
+            return
         if path.stem not in _STEMS:
             continue
         try:
@@ -94,13 +96,15 @@ def sync_linux_shortcuts(desktop: Path, evernight: bool, icon: Path):
                 if not os.path.samestat(info, os.fstat(stream.fileno())):
                     continue
                 text = stream.read().decode('utf-8')
-                updated = _updated_entry(text, command, name, icons, icon)
+                updated = _updated_entry(text, command, icons, update)
                 if updated == text or not _may_edit_launcher(path):
                     continue
                 # 查询元数据期间用户可能已修改或替换此文件。
                 current = path.lstat()
                 if not os.path.samestat(info, current) or current.st_mtime_ns != info.st_mtime_ns or current.st_nlink != 1:
                     continue
+                if update.cancelled.is_set():
+                    return
                 stream.seek(0)
                 stream.write(updated.encode('utf-8'))
                 stream.truncate()

@@ -1,6 +1,7 @@
 package top.m7a.ui
 
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
@@ -10,7 +11,7 @@ import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 import top.m7a.R
-import top.m7a.recentTaskBrand
+import top.m7a.systemBrand
 
 class EvernightTest {
     private var now = 0L
@@ -31,7 +32,8 @@ class EvernightTest {
             val night = R.string.evernight_app_name to if (christmas) R.drawable.christmas_evernight_logo else R.drawable.evernight_logo
             val seen = mutableListOf<Pair<Int, Int>>()
             val observer = launch(start = CoroutineStart.UNDISPATCHED) {
-                appearance.recentTaskBrand(christmas).collect { seen.add(it) }
+                val holiday = mutableStateOf(if (christmas) HOLIDAY_CHRISTMAS else null)
+                appearance.systemBrand(holiday).collect { seen.add(it) }
             }
             if (!unlocked) {
                 taps(TapSource.LOGO, 10)
@@ -55,7 +57,7 @@ class EvernightTest {
 
     @Test fun christmasArtworkFollowsTheVisibleThemeAtTheIntroMidpoint() {
         fun decoration() = brandColors(dark = true, evernight = appearance.evernightActive)
-        fun logo() = brandLogoResource(appearance.evernightActive, christmas = true)
+        fun logo() = brandLogoResource(appearance.evernightActive, HOLIDAY_CHRISTMAS)
         assertEquals(R.drawable.christmas_light, brandColors(dark = false, evernight = false).christmasHero)
         taps(TapSource.LOGO, 10)
         assertEquals(ThemeMode.EVERNIGHT, saved)

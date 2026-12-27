@@ -25,8 +25,10 @@ STANDARD_DESKTOP_NAMES = (
 
 def desktop_icon_paths(root):
     """仅接管已使用本次安装内置头像的快捷方式。"""
+    from utils.holiday import HOLIDAY_THEMES
+
     regular = {root / application_icon_path(night) for night in (False, True)}
-    return regular | {path.with_name('christmas.ico') for path in regular}
+    return regular | {path.with_name(f'{theme.id}.ico') for path in regular for theme in HOLIDAY_THEMES}
 
 
 def sponsor_image_path(evernight, dark):

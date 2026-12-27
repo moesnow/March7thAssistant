@@ -5,17 +5,32 @@ import android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
 import android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.addCallback
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import java.io.File
+import java.time.LocalDate
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 import org.w3c.dom.Element
+import top.m7a.ui.Appearance
+import top.m7a.ui.HOLIDAY_AUTO
+import top.m7a.ui.HOLIDAY_CHRISTMAS
+import top.m7a.ui.HOLIDAY_OFF
 import top.m7a.ui.ThemeMode
+import top.m7a.ui.activeHoliday
+import top.m7a.ui.brandLogoResource
 
 class LauncherIconTest {
     private val overrides = mutableMapOf<String, Int>()
-    private fun changes(theme: ThemeMode, christmas: Boolean = false) = launcherChanges(theme, christmas) {
-        overrides[it] ?: COMPONENT_ENABLED_STATE_DEFAULT
+    private fun changes(theme: ThemeMode, holiday: String? = null): List<Pair<String, Int>> {
+        val logo = brandLogoResource(theme == ThemeMode.EVERNIGHT, holiday)
+        return launcherChanges(logo) { overrides[it] ?: COMPONENT_ENABLED_STATE_DEFAULT }
     }
 
     private val manifest by lazy {
@@ -141,12 +156,56 @@ class LauncherIconTest {
         }
     }
 
+    @Test fun launcherAndRecentsObserveSavedHolidayAndRoleEvenWithoutAnotherFrame() = runBlocking {
+        val day = mutableStateOf(LocalDate.of(2026, 6, 1))
+        var canSave = true
+        val appearance = Appearance(
+            savedTheme = ThemeMode.EVERNIGHT, unlocked = true, shortcutUsed = false,
+            savedHoliday = HOLIDAY_CHRISTMAS, saveHoliday = { _, done -> done(canSave) },
+            saveTheme = { _, _, done -> done(canSave) }, saveShortcutUsed = {}, now = { 0L },
+        )
+        val holiday = appearance.activeHoliday(day)
+        val seen = mutableListOf<Pair<Int, Int>>()
+        val observer = launch(start = CoroutineStart.UNDISPATCHED) {
+            appearance.systemBrand(holiday).collect { brand ->
+                seen.add(brand)
+                overrides.putAll(launcherChanges(brand.second) { overrides[it] ?: COMPONENT_ENABLED_STATE_DEFAULT })
+            }
+        }
+        suspend fun checkBrand(label: Int, logo: Int, alias: String) {
+            Snapshot.sendApplyNotifications()
+            yield()
+            assertEquals(label to logo, seen.last())
+            assertTrue(launcherChanges(logo) { overrides[it] ?: COMPONENT_ENABLED_STATE_DEFAULT }.isEmpty())
+            val enabled = overrides.filterValues { it == COMPONENT_ENABLED_STATE_ENABLED }.keys.singleOrNull()
+            assertEquals(alias, enabled ?: ".MarchLauncher")
+        }
+        checkBrand(R.string.evernight_app_name, R.drawable.christmas_evernight_logo, ".ChristmasEvernightLauncher")
+        appearance.select(ThemeMode.DARK)
+        checkBrand(R.string.app_name, R.drawable.christmas_brand_logo, ".ChristmasMarchLauncher")
+        day.value = LocalDate.of(2026, 12, 25)
+        canSave = false
+        appearance.selectHoliday(HOLIDAY_OFF)
+        checkBrand(R.string.app_name, R.drawable.christmas_brand_logo, ".ChristmasMarchLauncher")
+        canSave = true
+        appearance.selectHoliday(HOLIDAY_OFF)
+        checkBrand(R.string.app_name, R.drawable.brand_logo, ".MarchLauncher")
+        appearance.select(ThemeMode.EVERNIGHT)
+        checkBrand(R.string.evernight_app_name, R.drawable.evernight_logo, ".EvernightLauncher")
+        appearance.selectHoliday(HOLIDAY_AUTO)
+        checkBrand(R.string.evernight_app_name, R.drawable.christmas_evernight_logo, ".ChristmasEvernightLauncher")
+        day.value = LocalDate.of(2026, 12, 28)
+        checkBrand(R.string.evernight_app_name, R.drawable.evernight_logo, ".EvernightLauncher")
+        observer.cancelAndJoin()
+        assertEquals(6, seen.size)
+    }
+
     @Test fun changingRoleOrCrossingChristmasAlwaysEnablesTheNewEntryFirstAndResumesAfterInterruption() {
         val cases = mapOf(
-            (ThemeMode.SYSTEM to false) to ".MarchLauncher",
-            (ThemeMode.EVERNIGHT to false) to ".EvernightLauncher",
-            (ThemeMode.DARK to true) to ".ChristmasMarchLauncher",
-            (ThemeMode.EVERNIGHT to true) to ".ChristmasEvernightLauncher",
+            (ThemeMode.SYSTEM to null) to ".MarchLauncher",
+            (ThemeMode.EVERNIGHT to null) to ".EvernightLauncher",
+            (ThemeMode.DARK to HOLIDAY_CHRISTMAS) to ".ChristmasMarchLauncher",
+            (ThemeMode.EVERNIGHT to HOLIDAY_CHRISTMAS) to ".ChristmasEvernightLauncher",
         )
         fun active() = cases.values.filter { alias ->
             when (overrides[alias]) {

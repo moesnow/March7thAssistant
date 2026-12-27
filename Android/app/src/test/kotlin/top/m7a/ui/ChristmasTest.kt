@@ -142,9 +142,9 @@ class ChristmasTest {
 
     @Test fun seasonalLogosAreCompleteImagesAndRestoreTheOriginalsAtMidnight() {
         for (day in 23..28) {
-            val christmas = isChristmas(LocalDate.of(2026, 12, day))
-            val ordinary = brandLogoResource(evernight = false, christmas = christmas)
-            val evernight = brandLogoResource(evernight = true, christmas = christmas)
+            val holiday = resolveHoliday(HOLIDAY_AUTO, LocalDate.of(2026, 12, day))
+            val ordinary = brandLogoResource(evernight = false, holiday = holiday)
+            val evernight = brandLogoResource(evernight = true, holiday = holiday)
             assertEquals(if (day in 24..27) R.drawable.christmas_brand_logo else R.drawable.brand_logo, ordinary)
             assertEquals(if (day in 24..27) R.drawable.christmas_evernight_logo else R.drawable.evernight_logo, evernight)
             assertNull(hatPlacement(ordinary))

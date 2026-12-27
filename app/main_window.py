@@ -10,8 +10,9 @@ from .components.evey_decoration import EveyControlDecoration, EveyTitleDecorati
 from .components.window_frame import publish_brand_with_theme
 from .components.window_sidebar import COMPACT_WIDTH, EXPANDED_WIDTH, WindowSidebar
 from .common.accent import default_accent_color, set_accent_color
-from .common.christmas import christmas_clock
 from .common.desktop_shortcut import sync_desktop_shortcuts
+from .common.holiday import HOLIDAY_CHRISTMAS, holiday_clock, normalize_holiday_preference
+from .content.settings_state import config_events
 
 from qfluentwidgets import NavigationItemPosition, FluentWindow, SplashScreen, Theme, isDarkTheme, setThemeColor, themeColor, qconfig
 from qfluentwidgets import FluentIcon as FIF
@@ -244,13 +245,14 @@ DEFAULT_WINDOW_HEIGHT = 758
 class NavIconDecoration(EveyControlDecoration):
     """侧栏展开后按钮变宽，装饰只贴着图标那一格。"""
 
+    holiday_slot = 'gear'
     christmas_motif = 'pom'
     # 给左下的圆角留边，画布内的锚点与齿轮中心重合。
     _size = 42
     _gear_x, _gear_y = 24.5, 17
 
-    def _load_motif(self, mode):
-        image = super()._load_motif(mode)
+    def _load_motif(self, mode, holiday=HOLIDAY_CHRISTMAS, motif=None):
+        image = super()._load_motif(mode, holiday, motif)
         if image.isNull():
             return image
         # 仅在帕姆图层淡化齿轮交叠处。按素材的实际分辨率处理，保留耳尖和帽徽的细节。
@@ -637,7 +639,9 @@ class MainWindow(FluentWindow):
         self._window_icon_path = None
         # macOS 首次访问桌面可能需要系统授权。静默启动、启动任务期间先只更新 Dock。
         self._defer_finder_alias = sys.platform == 'darwin'
-        christmas_clock().changed.connect(self._publish_window_brand)
+        self._shortcut_brand = (None, None)
+        config_events().changed.connect(self._on_shortcut_settings_changed)
+        holiday_clock().changed.connect(self._publish_window_brand)
         self._publish_window_brand()
         # 分离系统窗口标题与应用内标题栏文本
         self._refreshWindowTitleBar()
@@ -698,9 +702,26 @@ class MainWindow(FluentWindow):
         if self._window_icon_path != path:
             set_application_icon(self, path, name)
             self._window_icon_path = path
-            if not self._defer_finder_alias:
-                sync_desktop_shortcuts(self._evernight_active, path)
+            self._sync_shortcut_brand()
         self._refresh_title_logo()
+
+    def _on_shortcut_settings_changed(self, keys):
+        if keys.intersection({'desktop_shortcut_icon', 'desktop_shortcut_name'}):
+            if self.isVisible():
+                self._defer_finder_alias = False
+            self._sync_shortcut_brand()
+
+    def _sync_shortcut_brand(self):
+        if self._defer_finder_alias:
+            return
+        sync_icon = cfg.get_value('desktop_shortcut_icon', False) is True
+        sync_name = cfg.get_value('desktop_shortcut_name', False) is True
+        # 仅改名时，节日头像变化无需访问桌面。最后一项关闭时仍要撤销排队的请求。
+        brand = (self._window_icon_path if sync_icon else None, self._evernight_active if sync_name else None)
+        if brand != self._shortcut_brand:
+            self._shortcut_brand = brand
+            sync_desktop_shortcuts(self._evernight_active, self._window_icon_path,
+                                   sync_icon=sync_icon, sync_name=sync_name)
 
     def _refreshDesktopTwinBadge(self):
         """分身内的小助手在标题栏标出身份，透过分身画面也能和主桌面的小助手区分开。"""
@@ -823,6 +844,32 @@ class MainWindow(FluentWindow):
             return False
 
         self._apply_ui_theme(selected)
+        return True
+
+    def _show_holiday_error(self, text):
+        bar = show_notice(NoticeEvent.FAILED.level, text, title=tr("节日限定外观"), duration=5000, parent=self)
+        bar.setObjectName("holidayThemeChangeError")
+
+    def set_ui_holiday_theme(self, preference):
+        if notice := self.findChild(QWidget, "holidayThemeChangeError", Qt.FindChildOption.FindDirectChildrenOnly):
+            notice.close()
+        if cfg._readonly or cfg.writes_suspended:
+            self._show_holiday_error(tr("配置写入已暂停，请恢复后再保存。"))
+            return False
+        preference = normalize_holiday_preference(preference)
+        had_previous = 'ui_holiday_theme' in cfg.config
+        previous = cfg.config.get('ui_holiday_theme')
+        try:
+            cfg.set_value('ui_holiday_theme', preference)
+        except OSError as error:
+            if had_previous:
+                cfg.config['ui_holiday_theme'] = previous
+            else:
+                cfg.config.pop('ui_holiday_theme', None)
+            log.warning(f'无法保存节日限定外观：{error}')
+            self._show_holiday_error(tr("无法保存设置：{error}").format(error=error))
+            return False
+        holiday_clock().refresh()
         return True
 
     def _on_theme_changed(self, palette_theme=None):
@@ -1206,7 +1253,7 @@ class MainWindow(FluentWindow):
                             win32con.PBT_APMRESUMEAUTOMATIC, win32con.PBT_APMRESUMESUSPEND,
                             win32con.PBT_APMRESUMECRITICAL)):
                     # 包括隐藏到托盘的窗口。离开原生消息回调后再刷新任务栏和托盘图标。
-                    QTimer.singleShot(0, self, christmas_clock().refresh)
+                    QTimer.singleShot(0, self, holiday_clock().refresh)
                 if msg.message == win32con.WM_NCACTIVATE and not msg.wParam and not self.isMinimized():
                     # 保留 DWM 的活动窗口 Mica 和阴影。返回 TRUE 让焦点正常转移。
                     return True, 1
@@ -1283,11 +1330,11 @@ class MainWindow(FluentWindow):
     def showEvent(self, event):
         """主窗口显示时补做静默启动推迟的启动检查（检查更新/公告）与页面预热"""
         super().showEvent(event)
-        christmas_clock().refresh()
+        holiday_clock().refresh()
         # 带任务启动也可能在 initWindow 中显示窗口。此时托盘尚未创建，等用户重新打开。
         if self._defer_finder_alias and (not self.startup_task or hasattr(self, 'tray_icon')):
             self._defer_finder_alias = False
-            sync_desktop_shortcuts(self._evernight_active, self._window_icon_path)
+            self._sync_shortcut_brand()
         if self._defer_startup_checks:
             self._defer_startup_checks = False
             self._scheduleStartupChecks()
@@ -1964,6 +2011,7 @@ class MainWindow(FluentWindow):
             self.homeInterface.model.request_refresh()
             evernight = self._load_evernight_selection()
             self._apply_ui_theme(evernight)
+            holiday_clock().refresh()
 
             # 重新初始化通知器
             try:
