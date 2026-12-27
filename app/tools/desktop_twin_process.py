@@ -247,6 +247,14 @@ class DesktopTwinProcess(QObject):
                         return
                 if record is None:
                     return
+            elif self._pid > 0:
+                if _pid_alive_with_create_time(self._pid, self._pid_create_time):
+                    return
+                record = runs.load_run(self.run_id)
+                if record is None:
+                    self._drain_log_file()
+                    self._finish(-1, QProcess.CrashExit)
+                    return
             else:
                 return
 

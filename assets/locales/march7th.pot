@@ -14791,6 +14791,7 @@ msgstr ""
 
 #: utils/holiday.py:32
 msgid "圣诞节"
+msgstr ""
 
 #: app/main_window.py:1643
 msgid "任务和「启动游戏」将自动控制分身中的游戏窗口，主界面其他功能不受影响。"

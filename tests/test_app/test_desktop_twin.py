@@ -3204,3 +3204,51 @@ def test_desktop_twin_process_kill_with_cached_pid_and_missing_record_waits_for_
     proc._poll()
     assert len(finished) == 1
     assert proc.state() == QProcess.NotRunning
+
+
+def test_desktop_twin_process_exits_when_record_missing_and_cached_pid_gone(qtbot, monkeypatch):
+    from PySide6.QtCore import QProcess
+    from app.tools import desktop_twin_process as dtp
+    from utils import runs
+    from utils.windows_session import SessionIdentity
+
+    state = {"alive": True}
+
+    def forbid_terminate(_pid, _ct):
+        raise AssertionError("非主动停止路径不应终止 worker")
+
+    monkeypatch.setattr(dtp, "_pid_alive_with_create_time", lambda pid, ct: state["alive"])
+    monkeypatch.setattr(dtp, "_terminate_worker_tree", forbid_terminate)
+    monkeypatch.setattr(runs, "load_run", lambda rid: None)
+
+    proc = dtp.DesktopTwinProcess(SessionIdentity(2, 200), "20261227-120000-abcd")
+    proc._state = QProcess.Running
+    proc._pid = 4321
+    proc._pid_create_time = 100.0
+    proc._launcher = None
+    finished = []
+    proc.finished.connect(lambda code, status: finished.append((code, status)))
+
+    proc._poll()
+    assert finished == []
+    assert proc.state() == QProcess.Running
+
+    state["alive"] = False
+    proc._poll()
+    assert finished == [(-1, QProcess.CrashExit)]
+    assert proc.state() == QProcess.NotRunning
+
+    # 进程退出后若补读到终态运行记录，应按记录结果正常收尾。
+    reads = [None, {"pid": 4322, "status": runs.STATUS_SUCCESS, "exit_code": 0}]
+    monkeypatch.setattr(runs, "load_run", lambda rid: reads.pop(0))
+    proc2 = dtp.DesktopTwinProcess(SessionIdentity(2, 200), "20261227-120001-abcd")
+    proc2._state = QProcess.Running
+    proc2._pid = 4322
+    proc2._pid_create_time = 100.0
+    proc2._launcher = None
+    finished2 = []
+    proc2.finished.connect(lambda code, status: finished2.append((code, status)))
+
+    proc2._poll()
+    assert finished2 == [(0, QProcess.NormalExit)]
+    assert proc2.state() == QProcess.NotRunning
