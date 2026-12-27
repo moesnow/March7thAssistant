@@ -8,6 +8,7 @@ from qfluentwidgets import (BodyLabel, CheckBox, ComboBox, FluentIcon as FIF, Se
                             TableView, TransparentPushButton)
 
 from app.common.design_tokens import PAGE_MARGIN
+from app.common.scroll_area import enable_touch_scroll
 from app.content.gacha_model import Column, GachaFilterProxy, GachaTableModel, Role
 from app.overview.widgets import ElidedLabel
 from app.pages.common import secondary
@@ -73,6 +74,8 @@ class DetailView(QWidget):
         self.table.verticalHeader().hide()
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        enable_touch_scroll(self.table)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(Column.NAME, QHeaderView.ResizeMode.Stretch)

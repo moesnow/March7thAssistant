@@ -40,6 +40,7 @@ from qfluentwidgets import (
 
 from app.common.mascot import Mascot
 from app.common.notice import NoticeEvent, NoticeLevel
+from app.common.scroll_area import enable_touch_scroll
 from app.components.ascii_spin_box import AsciiSpinBox, AsciiDoubleSpinBox
 from app.components.mascot_dialog import add_mascot
 from app.components.notice_bar import show_notice
@@ -576,6 +577,7 @@ class WorkflowInterface(ScrollArea):
         self._build_cards()
         self._build_layout()
         self._connect_signals()
+        enable_touch_scroll(self)
 
     def _build_cards(self):
         self.summaryCard = CardWidget(self.view)

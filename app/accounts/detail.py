@@ -8,6 +8,7 @@ from qfluentwidgets import (Action, BodyLabel, CaptionLabel, ComboBox, FluentIco
                             ScrollArea, SegmentedWidget, SimpleCardWidget, StrongBodyLabel, TransparentToolButton)
 
 from app.common.run_result import RUN_BADGES, RUN_TONES
+from app.common.scroll_area import enable_touch_scroll
 from app.overview.style import format_when
 from app.overview.widgets import ElidedLabel, LinkButton, Pill
 from app.pages import style
@@ -513,6 +514,7 @@ class AccountDetail(ScrollArea):
         for widget in (self.header, self.problem, self.login, self.plan, self.week):
             layout.addWidget(widget)
         layout.addStretch(1)
+        enable_touch_scroll(self)
 
     def setAccount(self, info, *, active, current, busy, diffs, default_hour):
         self.header.setAccount(info, active=active, current=current, busy=busy)

@@ -1,7 +1,8 @@
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
-from PySide6.QtWidgets import QApplication, QStyle, QWidget
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QScroller, QScrollerProperties, QStyle, QWidget
 
 from app.common.scroll_area import PageScrollArea
 
@@ -69,3 +70,26 @@ def test_fine_wheel_input_keeps_native_response(scroll_area, qtbot):
     assert immediate > 0
     qtbot.wait(120)
     assert bar.value() == immediate
+
+
+def test_page_scroll_area_grabs_touch_scroll_gesture(scroll_area):
+    viewport = scroll_area.viewport()
+    assert QScroller.grabbedGesture(viewport) != Qt.GestureType(0)
+    properties = QScroller.scroller(viewport).scrollerProperties()
+    assert properties.scrollMetric(
+        QScrollerProperties.ScrollMetric.OvershootDragDistanceFactor) == pytest.approx(0.05)
+    assert properties.scrollMetric(
+        QScrollerProperties.ScrollMetric.OvershootScrollDistanceFactor) == pytest.approx(0.05)
+    assert properties.scrollMetric(QScrollerProperties.ScrollMetric.DecelerationFactor) == pytest.approx(0.5)
+    assert properties.scrollMetric(QScrollerProperties.ScrollMetric.MousePressEventDelay) == pytest.approx(0.0)
+
+
+def test_left_button_drag_scrolls_page(scroll_area, qtbot):
+    bar = scroll_area.verticalScrollBar()
+    viewport = scroll_area.viewport()
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(80, 320))
+    for step in range(1, 9):
+        QTest.mouseMove(viewport, QPoint(80, 320 - 20 * step))
+        qtbot.wait(15)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(80, 160))
+    qtbot.waitUntil(lambda: bar.value() > 0, timeout=2000)

@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
 from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QAbstractItemView, QScroller
 from qfluentwidgets import InfoBar, InfoBarIcon, Theme, qconfig, setTheme, setThemeColor
 
 from app import warp_interface
@@ -162,6 +163,15 @@ def test_switch_pool_uid_details_and_back(make_page):
     assert page.dashboard.fiveCard.footLabel.fullText() == "这个卡池还没有记录"
     page.poolBar.chips["11"].click()
     assert page.dashboard.fiveCard.footLabel.fullText() == "还没有五星，表格中可按星级、名称筛选"
+
+
+def test_stats_and_detail_table_support_touch_scroll(make_page):
+    page = make_page()
+    assert QScroller.grabbedGesture(page.dashboard.viewport()) != Qt.GestureType(0)
+    page.dashboard.fiveCard.detailsButton.click()
+    table = page.detail.table
+    assert table.verticalScrollMode() == QAbstractItemView.ScrollMode.ScrollPerPixel
+    assert QScroller.grabbedGesture(table.viewport()) != Qt.GestureType(0)
 
 
 def test_menu_rows_and_action_ownership_stay_bounded(make_page):
