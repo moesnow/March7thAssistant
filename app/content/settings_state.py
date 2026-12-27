@@ -128,7 +128,8 @@ def reset_reason(item, config=cfg):
 
 def _sync_combo(combo, value):
     with QSignalBlocker(combo):
-        combo.setCurrentIndex(combo.findData(value))
+        index = combo.findData(value)
+        combo.setCurrentIndex(index if index >= 0 else (0 if combo.count() else -1))
 
 
 def refresh_card(item, host):

@@ -41,7 +41,7 @@ def options(platform=None):
                               experimental=True)
     else:
         first = BackendOption("local", tr("本地客户端"), tr("在这台电脑上运行 PC 版游戏。"), "FIF.APPLICATION",
-                              platform == "win32", tr("当前系统不支持这种运行方式"))
+                              platform in ("win32", "linux"), tr("当前系统不支持这种运行方式"))
     return (
         first,
         BackendOption("cloud", tr("云·星穹铁道"), tr("通过浏览器运行云游戏。"), "FIF.CLOUD", True),

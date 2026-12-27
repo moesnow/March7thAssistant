@@ -146,6 +146,8 @@ def test_task_recognition_error_allows_a_confirmed_generic_page(startup, monkeyp
 
 @pytest.mark.parametrize("outcome", ("recovers", "repeated_exit", "window_missing"))
 def test_task_screen_ready_startup_checks_the_process_after_its_first_frame_fails(startup, monkeypatch, outcome):
+    # 本例用 WindowsInputApi 替身模拟进程探测；Linux 本地后端改走 psutil，固定平台以测试原语义。
+    monkeypatch.setattr(sys, "platform", "win32")
     from module.automation import automation, screenshot as screenshot_module
     from module.automation.screenshot import Screenshot
     from tasks.base.task_steps import GameRecoveryError
@@ -461,6 +463,8 @@ def test_local_startup_preserves_a_window_that_appears_at_launch(startup, monkey
 ])
 def test_direct_start_waits_for_the_reused_process_window(startup, monkeypatch, tmp_path, outcome,
                                                          startup_seconds, elapsed):
+    # 本例用 WindowsInputApi 替身模拟进程探测；Linux 本地后端改走 psutil，固定平台以测试原语义。
+    monkeypatch.setattr(sys, "platform", "win32")
     from module.automation import windows_input
     from module.game import local
     from utils import wait, windows_session
@@ -663,6 +667,8 @@ def test_desktop_twin_applies_game_optimizations(startup, tmp_path, monkeypatch)
 
 
 def test_desktop_twin_cross_session_check_runs_before_registry_writes(startup, tmp_path, monkeypatch):
+    # 本例用替身模拟 Windows 进程会话；Linux 本地后端的进程检查走 psutil，固定平台以测试原语义。
+    monkeypatch.setattr(sys, "platform", "win32")
     import utils.desktop_twin as twin
 
     game, controller, cfg = startup

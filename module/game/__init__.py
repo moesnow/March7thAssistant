@@ -12,6 +12,15 @@ if sys.platform == "android":
     from module.game.android_cloud import AndroidWebCloudController
 
     cloud_game = AndroidWebCloudController(cfg=cfg, logger=log)
+elif sys.platform == "linux":
+    from module.game.linux import LinuxGameController
+
+    from module.game.cloud import CloudGameController
+    from module.game.playcover import PlayCoverGameController
+
+    cloud_game = CloudGameController(cfg=cfg, logger=log)
+    local_game = LinuxGameController(cfg=cfg, logger=log)
+    playcover_game = PlayCoverGameController(cfg=cfg, logger=log)
 else:
     from module.game.cloud import CloudGameController
     from module.game.local import LocalGameController

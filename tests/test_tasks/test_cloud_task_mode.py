@@ -2865,6 +2865,8 @@ def test_currency_wars_enters_from_an_existing_game_title(
 @pytest.mark.parametrize("outcome", ("recovers", "unavailable", "stopped"))
 def test_currency_wars_background_waits_for_the_existing_game_window(
         runner, currency_wars_game, monkeypatch, action, outcome):
+    # 本例模拟 Windows 进程探测；Linux 本地后端改走 psutil/X11，固定平台以测试原语义。
+    monkeypatch.setattr(sys, "platform", "win32")
     from module.automation import background_input
     from tasks import game
     from utils import wait
@@ -3054,6 +3056,8 @@ def test_currency_wars_startup_rechecks_resolution_without_closing_the_window(
 ))
 def test_currency_wars_startup_uses_local_restart_to_apply_resolution(
         runner, currency_wars_game, monkeypatch, tmp_path, action, outcome):
+    # 本例通过注册表接口模拟分辨率修改；Linux 下注册表操作跳过，固定平台以测试原语义。
+    monkeypatch.setattr(sys, "platform", "win32")
     from tasks.game import starrailcontroller as local
 
     state = currency_wars_game

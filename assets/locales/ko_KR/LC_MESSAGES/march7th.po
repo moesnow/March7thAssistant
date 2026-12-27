@@ -15096,3 +15096,18 @@ msgstr "스토리 스킵"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "켜면 이벤트 컷신·대화·기지 일화를 자동으로 건너뜁니다. 기본값은 꺼짐이며 스토리를 다 본 뒤 자동으로 이어서 진행합니다. 이번 스토리가 꽤 재미있어 스킵은 권장하지 않습니다"
+
+#: app/card/game_path_setting_card.py:31
+msgid "通过启动器启动"
+msgstr "런처를 통해 실행"
+
+#: app/card/game_path_setting_card.py:46
+msgid ""
+"游戏需由 Honkers Railway Launcher（Flatpak）管理，助手会通过 flatpak 启动游戏；Wine、DXVK "
+"等运行环境由启动器负责。"
+msgstr ""
+"게임은 Honkers Railway Launcher(Flatpak)에서 관리해야 하며, 어시스턴트는 flatpak을 통해 게임을 "
+"실행합니다. Wine, DXVK 등 실행 환경은 런처가 관리합니다."
+#: app/content/setup_model.py:55
+msgid "Honkers 启动器"
+msgstr "Honkers 런처"

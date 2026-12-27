@@ -228,7 +228,7 @@ CHOICES = {
     'fight_main_map': {'0': '不配置', '1': '空间站', '2': '雅利洛', '3': '仙舟', '4': '匹诺康尼', 5: '翁法罗斯', 6: '二相乐园'},
     'fight_map_version': {'不配置': '不配置', 'default': '默认（疾跑）', 'HuangQuan': '黄泉专用', 'reward': '获得特殊物品'},
     'fight_operation_mode': {'exe': '集成', 'source': '源码'},
-    'game_launch_method': {'direct': '直接启动', 'epic': '通过 Epic 启动'},
+    'game_launch_method': {'direct': '直接启动', 'epic': '通过 Epic 启动', 'flatpak': '通过启动器启动'},
     'launcher_title_name': {'米哈游启动器': '米哈游启动器', 'HoYoPlay': 'HoYoPlay'},
     'local_control_mode': {'foreground': '前台', 'background': '后台'},
     'log_level': {'INFO': '简洁', 'DEBUG': '详细'},

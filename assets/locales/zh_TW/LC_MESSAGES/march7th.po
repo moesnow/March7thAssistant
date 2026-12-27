@@ -14912,3 +14912,18 @@ msgstr "跳過劇情"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "開啟後自動跳過活動過場、劇情對話與趣聞；預設關閉，遇到劇情時等待看完後自動繼續。本期劇情挺有意思的，不建議跳過"
+
+#: app/card/game_path_setting_card.py:31
+msgid "通过启动器启动"
+msgstr "透過啟動器啟動"
+
+#: app/card/game_path_setting_card.py:46
+msgid ""
+"游戏需由 Honkers Railway Launcher（Flatpak）管理，助手会通过 flatpak 启动游戏；Wine、DXVK "
+"等运行环境由启动器负责。"
+msgstr ""
+"遊戲需由 Honkers Railway Launcher（Flatpak）管理，助手會透過 flatpak 啟動遊戲；Wine、DXVK 等執"
+"行環境由啟動器負責。"
+#: app/content/setup_model.py:55
+msgid "Honkers 启动器"
+msgstr "Honkers 啟動器"

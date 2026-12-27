@@ -124,14 +124,16 @@ def _battle_method():
     cls = next(x for x in tree.body if isinstance(x, ast.ClassDef) and x.name == 'StarRailController')
     node = next(x for x in cls.body if isinstance(x, ast.FunctionDef) and x.name == 'change_auto_battle')
     code = compile(ast.fix_missing_locations(ast.Module(body=[node], type_ignores=[])), '<controller>', 'exec')
-    ns = {'get_auto_battle_open_setting': MagicMock(side_effect=OSError('missing'))}
+    ns = {'sys': sys, 'get_auto_battle_open_setting': MagicMock(side_effect=OSError('missing'))}
     exec(code, ns)
     return ns['change_auto_battle']
 
 
 def test_missing_registry_battle_check_does_not_abort_start():
     controller = MagicMock()
-    _battle_method()(controller, True)
+    # 注册表逻辑仅在 Windows 平台执行，这里固定平台以覆盖注册表缺失路径。
+    with patch.object(sys, "platform", "win32"):
+        _battle_method()(controller, True)
     controller.log_error.assert_called_once()
 
 

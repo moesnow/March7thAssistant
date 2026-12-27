@@ -117,8 +117,8 @@ def _control_backend():
     backend = get_control_backend(cfg)
     if backend not in {"local", "cloud"} or get_ui_profile(cfg).name != "pc_1080":
         raise ValueError("欢闹厨房目前支持本地和云游戏的电脑界面")
-    if backend == "local" and sys.platform != "win32":
-        raise ValueError("本地游戏仅支持 Windows，其他平台请使用云游戏")
+    if backend == "local" and sys.platform not in ("win32", "linux"):
+        raise ValueError("本地游戏仅支持 Windows 和 Linux，其他平台请使用云游戏")
     return backend
 
 
@@ -508,7 +508,7 @@ def capture_game():
         window = Screenshot.get_window(cfg.game_title_name)
         if not window:
             raise GameUnavailable("没有找到星穹铁道窗口，请打开游戏")
-        identity = window._hWnd
+        identity = window.xid if sys.platform == "linux" else window._hWnd
         result = Screenshot.take_screenshot(cfg.game_title_name, require_background=background_enabled(cfg))
     if not result:
         raise GameUnavailable("无法截取游戏画面，请确认游戏窗口或云游戏会话可用")
