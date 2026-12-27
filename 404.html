@@ -51,6 +51,26 @@ a:hover{border-color:var(--pink)}
     <a href="/docs/#/assets/docs/FAQ">常见问题</a>
   </nav>
 </main>
-<script async src="/website/holiday.js?v=3"></script>
+<script type="module" fetchpriority="low">
+// 三个静态入口用同一段日历判断，平日不请求节日资源。
+const isChristmas = date => date.getMonth() === 11 && date.getDate() >= 24 && date.getDate() < 28;
+let timer, theme;
+function checkHoliday() {
+  const now = new Date();
+  const midnight = new Date(now).setHours(24, 0, 0, 0);
+  clearTimeout(timer);
+  timer = setTimeout(checkHoliday, Math.min(60000, midnight - now));
+  if (!theme && isChristmas(now)) {
+    theme = import('/website/holiday.js?v=9')
+      .then(module => module.start(isChristmas))
+      .catch(() => null); // 加载失败时沿用日常页面。
+  }
+  if (theme) theme.then(refresh => refresh?.());
+}
+window.addEventListener('pageshow', checkHoliday);
+window.addEventListener('focus', checkHoliday);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkHoliday(); });
+checkHoliday();
+</script>
 </body>
 </html>
