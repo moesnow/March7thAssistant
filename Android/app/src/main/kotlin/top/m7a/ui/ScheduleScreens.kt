@@ -126,7 +126,7 @@ private fun scheduleDayLabel(day: DayOfWeek, short: Boolean = false): String = s
 )
 
 @Composable
-private fun scheduleExecutionResultLabel(result: ExecutionResult): String = stringResource(
+internal fun scheduleExecutionResultLabel(result: ExecutionResult): String = stringResource(
     when (result) {
         ExecutionResult.STARTED -> R.string.schedule_result_started
         ExecutionResult.FAILED_VALIDATION -> R.string.schedule_result_failed_validation
@@ -317,13 +317,8 @@ internal fun ScheduleListScreen(
             tr(R.string.schedule_title),
             navigator.back,
             action = {
-                Row {
-                    IconButton(onClick = { navigator.open(SubPage.SCHEDULE_LOGS) }) {
-                        Icon(M7Icons.History, tr(R.string.schedule_trigger_log_title))
-                    }
-                    IconButton(onClick = { navigator.openRoute(Route(SubPage.SCHEDULE_EDIT, "new")) }) {
-                        Icon(M7Icons.Add, tr(R.string.schedule_create_strategy))
-                    }
+                IconButton(onClick = { navigator.openRoute(Route(SubPage.SCHEDULE_EDIT, "new")) }) {
+                    Icon(M7Icons.Add, tr(R.string.schedule_create_strategy))
                 }
             },
         )
@@ -1244,7 +1239,7 @@ internal fun ScheduleUnlockScreen(state: TaskState, navigator: Navigator) {
 }
 
 @Composable
-internal fun ScheduleLogScreen(navigator: Navigator) {
+internal fun ScheduleLogContent() {
     val context = LocalContext.current
     val manager = remember { ScheduleManager.get(context) }
     val scope = rememberCoroutineScope()
@@ -1327,17 +1322,13 @@ internal fun ScheduleLogScreen(navigator: Navigator) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SubPageBar(
-            tr(R.string.schedule_trigger_log_title),
-            navigator.back,
-            action = {
-                if (!list.isNullOrEmpty()) {
-                    IconButton(onClick = { showClearConfirm = true }) {
-                        Icon(M7Icons.Delete, tr(R.string.schedule_log_clear_title))
-                    }
+        if (!list.isNullOrEmpty()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                IconButton(onClick = { showClearConfirm = true }) {
+                    Icon(M7Icons.Delete, tr(R.string.schedule_log_clear_title))
                 }
-            },
-        )
+            }
+        }
         when {
             list == null -> Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()

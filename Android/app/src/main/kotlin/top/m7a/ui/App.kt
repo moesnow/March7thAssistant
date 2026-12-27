@@ -175,7 +175,7 @@ internal enum class Tab(val label: Int, val icon: ImageVector) {
     SETTINGS(R.string.tab_settings, M7Icons.Settings),
 }
 
-internal enum class SubPage { GUIDE, STATUS, POWER_PLAN, TEAM_RULES, UPDATE, FEEDBACK, RUN_MODE, WEB_LOGIN, TASK, TEAM, STATIONS, SCHEDULE, SCHEDULE_EDIT, SCHEDULE_LOGS, SCHEDULE_UNLOCK }
+internal enum class SubPage { GUIDE, STATUS, POWER_PLAN, TEAM_RULES, UPDATE, FEEDBACK, RUN_MODE, WEB_LOGIN, TASK, TEAM, STATIONS, SCHEDULE, SCHEDULE_EDIT, SCHEDULE_UNLOCK }
 
 /** 打开的二级页。TASK 的参数是任务页（见 taskPageArg），TEAM 的参数是队伍（见 TeamSlot.key）。 */
 internal data class Route(val page: SubPage, val arg: String? = null) {
@@ -384,7 +384,6 @@ internal fun App(
                             SubPage.STATIONS -> StationsScreen(state, actions, navigator)
                             SubPage.SCHEDULE -> ScheduleListScreen(state, device, actions, navigator)
                             SubPage.SCHEDULE_EDIT -> ScheduleEditScreen(currentPage?.arg, state, actions, navigator)
-                            SubPage.SCHEDULE_LOGS -> ScheduleLogScreen(navigator)
                             SubPage.SCHEDULE_UNLOCK -> ScheduleUnlockScreen(state, navigator)
                             null -> when (currentTab) {
                                 Tab.HOME -> HomeScreen(

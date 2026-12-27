@@ -897,6 +897,7 @@
     <!-- 日志与错误 -->
     <string name="logs_title">日志</string>
     <string name="logs_tab_log">运行日志</string>
+    <string name="logs_tab_schedule">定时任务</string>
     <string name="logs_tab_help">常见问题</string>
     <string name="logs_filter_all">全部</string>
     <string name="logs_filter_info">信息</string>
@@ -1495,6 +1496,7 @@
     <string name="schedule_error_save_failed">保存失败: %1$s</string>
     <string name="schedule_log_clear_title">清空日志</string>
     <string name="schedule_log_empty_state">暂无触发记录</string>
+    <string name="schedule_log_recent_limited">仅显示最近 %1$d 条定时任务日志</string>
     <string name="schedule_log_clear_message">确定要清空所有触发日志吗？</string>
     <string name="schedule_log_delete_title">删除日志</string>
     <string name="schedule_log_delete_message">确定要删除该触发日志吗？</string>

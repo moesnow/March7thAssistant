@@ -137,15 +137,19 @@ class ScheduleUnlocker(private val context: Context) {
 
         // 等 bouncer 输入界面稳定，再逐位输入 PIN 并补 ENTER。
         Thread.sleep(BOUNCER_SETTLE_MS)
+        if (!keyguard.isKeyguardLocked) return UnlockResult.UNLOCKED
         val keyCodes = pin.map { KeyEvent.KEYCODE_0 + it.digitToInt() } + KeyEvent.KEYCODE_ENTER
-        if (replayKeysWithService(privilege, keyCodes) != true) {
+        if (replayKeysWithService(privilege, keyCodes, keyguard) != true) {
             for (digit in pin) {
+                if (!keyguard.isKeyguardLocked) return UnlockResult.UNLOCKED
                 ScheduleShell.run(
                     privilege, permission, listOf("/system/bin/input", "keyevent", "KEYCODE_$digit"),
                 )
                 Thread.sleep(KEY_GAP_MS)
             }
-            ScheduleShell.run(privilege, permission, listOf("/system/bin/input", "keyevent", "KEYCODE_ENTER"))
+            if (keyguard.isKeyguardLocked) {
+                ScheduleShell.run(privilege, permission, listOf("/system/bin/input", "keyevent", "KEYCODE_ENTER"))
+            }
         }
         return if (waitUntil(UNLOCK_TIMEOUT_MS) { !keyguard.isKeyguardLocked }) {
             UnlockResult.UNLOCKED
@@ -154,11 +158,17 @@ class ScheduleUnlocker(private val context: Context) {
         }
     }
 
-    private fun replayKeysWithService(privilege: Privilege, keyCodes: List<Int>): Boolean? {
+    private fun replayKeysWithService(
+        privilege: Privilege,
+        keyCodes: List<Int>,
+        keyguard: KeyguardManager,
+    ): Boolean? {
         val client = DeviceServiceClient.open(context, privilege) ?: return null
         return runCatching {
             var allDelivered = true
             for (code in keyCodes) {
+                // 已提前解锁时停止注入，避免数字键和回车落到桌面或其他界面。
+                if (!keyguard.isKeyguardLocked) return@runCatching true
                 val response = client.request("unlock_key", JSONObject().put("keycode", code))
                 allDelivered = allDelivered && response.optBoolean("delivered", false)
                 Thread.sleep(KEY_GAP_MS)
@@ -177,6 +187,8 @@ class ScheduleUnlocker(private val context: Context) {
         val screen = GestureInputProbe.screenGeometry(context) ?: return UnlockResult.FAILED
         if (screen.rotation != gesture.rotation) return UnlockResult.GESTURE_MISMATCH
         Thread.sleep(GESTURE_SETTLE_MS)
+        // 等待期间可能已被系统或人脸等方式解锁，此时不能再回放手势，否则会落到桌面。
+        if (!keyguard.isKeyguardLocked) return UnlockResult.ALREADY_UNLOCKED
         val client = DeviceServiceClient.open(context, privilege) ?: return UnlockResult.FAILED
         try {
             val scaleX = screen.width.toDouble() / gesture.screenWidth
@@ -193,9 +205,12 @@ class ScheduleUnlocker(private val context: Context) {
             }
 
             for (step in gesture.steps) {
+                // 多步手势一旦解锁成功就停止后续步骤，避免把剩余点击/滑动注入到桌面误开游戏。
+                if (!keyguard.isKeyguardLocked) return UnlockResult.UNLOCKED
                 if (step.delayBeforeMs > 0) {
                     Thread.sleep(step.delayBeforeMs.coerceAtMost(MAX_STEP_DELAY_MS).toLong())
                 }
+                if (!keyguard.isKeyguardLocked) return UnlockResult.UNLOCKED
                 when (step) {
                     is UnlockStep.Tap -> {
                         touch("down", step.x, step.y)
