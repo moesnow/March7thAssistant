@@ -80,7 +80,8 @@ def _method_matches(source, text):
 def _read_amount(ui, source):
     frame, _, _ = ui.take_screenshot()
     title = _text(frame, _rect(frame, AMOUNT_TITLE))
-    if source not in title or any(key in title for key in ("星琼", "支付", "购买", "兑换次数", "充值")):
+    titles = {"燃料": ("燃料", "使用燃料"), "后备开拓力": ("后备开拓力", "取出后备开拓力")}
+    if title not in titles.get(source, ()):
         raise PowerError("数量页补充来源不匹配")
     field = _amount_field(frame, source)
     digits = ocr.recognize_multi_lines(frame.crop(field)) or []
@@ -170,6 +171,10 @@ def _neighbors(ui, frame, guard, *, consumed):
     return pair
 
 
+class InventoryMismatch(PowerError):
+    """已读到库存，但与上次的预期余量不符。"""
+
+
 class _Order:
     def __init__(self, guard, source, balance):
         self.guard, self.source, self.balance = guard, source, balance
@@ -179,24 +184,37 @@ class _Order:
 
     def click(self, ui, point, *, confirm=False):
         def check_point():
+            # checkpoint 可能一直等到恢复，窗口和帧时效必须在其返回后再核对。
+            _check_input()
             self.guard.check()
             x, y = ui.calculate_click_position(point)
             if (self.guard.api.gui.WindowFromPoint((x, y)) != self.guard.window.hwnd
                     or ui.screenshot_age is None or ui.screenshot_age >= 2):
                 raise PowerError("补充窗口被遮挡或画面已失效")
-            _check_input()
+
+        def recheck_amount():
+            # 落账可能跨过弹窗变化。重新读取同一来源、准确数量和原确认点。
+            check_point()
+            seq = ui._screenshot_seq
+            actual, _, button = _read_amount(ui, self.source)
+            if (type(seq) is not int or type(ui._screenshot_seq) is not int or ui._screenshot_seq <= seq
+                    or actual != self.count or ui.calculate_click_position(button) != target):
+                raise PowerError("补充数量或确认位置已变化，取消本次操作")
+            check_point()
 
         def check(_):
             check_point()
             if confirm:
                 if self.sent:
                     raise PowerError("本次补充已经发出")
-                self.guard.before_confirm(self.source, self.balance, self.count, self.stock, check_point,
+                self.guard.before_confirm(self.source, self.balance, self.count, self.stock, recheck_amount,
                                           neighbors=self.neighbors)
                 self.sent = True
 
         if getattr(ui.input_handler, "reports_dispatch", False) is not True:
             raise PowerError("无法确认补充操作是否已发送")
+        if confirm:
+            target = ui.calculate_click_position(point)
         with observe_input_dispatch(check):
             if not ui.click_element_with_pos(point) or (confirm and not self.sent):
                 raise PowerError("无法确认补充操作")
@@ -240,7 +258,7 @@ class _Order:
     def _stock(self, stock):
         if self.sent:
             if self.remaining != stock:
-                raise PowerError("补充后的库存与使用量不一致")
+                raise InventoryMismatch("补充后的库存与使用量不一致")
             self.verified = True
             return False
         # 不够下一场的零头无法省下一份燃料，留在后备中。

@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call
@@ -245,7 +246,13 @@ def test_preflight_rejection_leaves_no_spending_receipt(active, case):
     assert not order.sent and RECEIPT not in active.session.record
 
 
-def test_dispatch_without_result_stays_pending(active):
+def fresh_amount(ui, source):
+    ui._screenshot_seq += 1
+    return 1, 11, 12
+
+
+def test_dispatch_without_result_stays_pending(active, monkeypatch):
+    monkeypatch.setattr(refill_amount, "_read_amount", fresh_amount)
     active.meter = 90
     order = refill_amount._Order(active, "燃料", 7)
     order._stock(1)
@@ -253,6 +260,8 @@ def test_dispatch_without_result_stays_pending(active):
     ui.input_handler.reports_dispatch = True
     ui.calculate_click_position.return_value = (40, 20)
     active.api.gui.WindowFromPoint.return_value = 5
+
+    ui._screenshot_seq = 3
 
     def ambiguous(_):
         assert begin_input_dispatch(0)
@@ -456,7 +465,8 @@ def test_exchange_dispatched_once_then_only_read_back(active, monkeypatch, failu
     active.api.gui.WindowFromPoint.return_value = 5
     monkeypatch.setattr(refill_amount, "auto", ui)
     monkeypatch.setattr(refill_amount, "screen", Mock())
-    monkeypatch.setattr(refill_amount, "_read_amount", lambda *_: (1, 11, 12))
+    ui._screenshot_seq = 3
+    monkeypatch.setattr(refill_amount, "_read_amount", fresh_amount)
     monkeypatch.setattr(refill_amount, "_confirm", lambda *_: 9)
     monkeypatch.setattr(supplement, "_find_text", lambda *_a, **_k: True)
     method = "消耗50星琼可兑换60开拓力" if failure == "payment" else "消耗1燃料可兑换60开拓力"
@@ -531,11 +541,12 @@ def test_previous_unconfirmed_refill_only_reconciles_with_credit_and_inventory(a
     active.record("pending", source=source, balance=7, count=count, stock=stock, used=90)
     original = active.session.record.pop(RECEIPT)
     if case == "next_day":
-        original["day"] = "previous"
+        original["at"] -= 24 * 60 * 60
+        original["day"] = daily_refill._day(active.config, original["at"])
     monkeypatch.setattr(daily_refill.runs, "recent_runs", lambda _: [{RECEIPT: original}])
     active.pending = active.previous_order()
     if case == "next_day":
-        assert active.pending is None
+        assert active.pending == original
         return
     if case == "no_credit":
         balance = 7
@@ -633,3 +644,345 @@ def test_other_entries_keep_the_balance_without_using_max(active, monkeypatch, c
     ui.find_element.assert_not_called()
     legacy.assert_not_called()
     exchange.assert_not_called()
+
+
+@pytest.mark.parametrize("source", ["后备开拓力", "燃料"])
+@pytest.mark.parametrize("case", [
+    "stale", "sufficient", "full", "arrived", "wrong_stock", "uncertain", "other_role",
+    "switch_role", "settled_yesterday", "unknown_time", "old_challenge", "interrupted",
+])
+def test_rollover_keeps_unsettled_refill_but_resets_training(active, monkeypatch, source, case):
+    from utils.registry import gameaccount
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls):
+            return now
+
+    now = datetime(2026, 1, 3, 3, 59, 58)
+    monkeypatch.setattr(daily_refill, "datetime", Clock)
+    monkeypatch.setattr(daily_refill, "time", lambda: now.timestamp())
+    active.day = daily_refill._day(active.config)
+    count = 23 if source == "后备开拓力" else 1
+    active.record("pending", source=source, balance=7, stock=count, count=count, used=90)
+    original = active.session.record.pop(RECEIPT)
+    assert original["day"] == "2026-01-02"
+
+    now = datetime(2026, 1, 3, 4, 0, 3)
+    active.day = daily_refill._day(active.config)
+    assert active.day == "2026-01-03"
+    if case == "old_challenge":
+        original.pop("source")
+    if case == "settled_yesterday":
+        original["state"] = "settled"
+    if case == "other_role":
+        original["role"] = "other"
+    if case == "unknown_time":
+        original["at"] = None
+    history = [{RECEIPT: original}]
+    monkeypatch.setattr(daily_refill.runs, "recent_runs", lambda _: history)
+    if case == "old_challenge":
+        with pytest.raises(PowerError, match="尚未核实"):
+            active.previous_order()
+        assert active.session.record[RECEIPT]["unresolved_challenge"] == original
+        return
+    active.pending = active.previous_order()
+    if case in ("settled_yesterday", "other_role"):
+        assert active.pending is None
+        return
+    assert active.pending == original
+    if case == "switch_role":
+        monkeypatch.setattr(gameaccount, "gamereg_uid", lambda _: 987654321)
+    credited = 30 if source == "后备开拓力" else 67
+    balance = 37 if case == "sufficient" else 7 if case in ("stale", "unknown_time") else credited
+    used = None if case == "full" else 0
+    verify, withdraw = Mock(), Mock(return_value=0)
+    if case == "wrong_stock":
+        verify.side_effect = refill_amount.InventoryMismatch("库存未扣")
+    elif case == "uncertain":
+        verify.side_effect = PowerError("库存识别不确定")
+    monkeypatch.setattr(refill_amount, "verify_stock", verify)
+    monkeypatch.setattr(refill_amount, "withdraw", withdraw)
+    monkeypatch.setattr(daily_refill, "_progress", lambda: used)
+    power = Mock()
+    power.get.side_effect = lambda: balance
+
+    def fight(*_args, planned_attempts, **_kwargs):
+        nonlocal balance, used
+        assert planned_attempts == balance // 30
+        balance -= planned_attempts * 30
+        used += planned_attempts * 30
+        if case == "interrupted":
+            raise PowerError("战斗未决")
+        return planned_attempts
+
+    power.process.side_effect = fight
+    if case in ("uncertain", "switch_role", "unknown_time", "interrupted"):
+        with pytest.raises(PowerError):
+            active.run(power, None)
+        withdraw.assert_not_called()
+        if case != "interrupted":
+            power.process.assert_not_called()
+        return
+    active.run(power, None)
+    if case in ("arrived", "full"):
+        verify.assert_called_once_with(active, source, 7, count, count)
+        assert active.previous_order() is None
+        recovered = active.session.record[RECEIPT]["recovered"]
+        assert (recovered["day"], recovered["id"]) == (original["day"], original["id"])
+        if case == "full":
+            power.process.assert_not_called()
+            withdraw.assert_not_called()
+        else:
+            assert power.process.call_count == 1
+    else:
+        assert power.process.call_count == (0 if case == "stale" else 1)
+        withdraw.assert_not_called()
+        history.clear()
+        assert active.previous_order() == original
+        history.append({RECEIPT: {**original, "balance": 6}})
+        with pytest.raises(PowerError):
+            active.previous_order()
+    assert original["state"] == "pending"
+
+
+@pytest.mark.parametrize("before,after,second", [
+    (90, 120, 7), (90, None, 7), (90, 90, 7), (90, None, 37),
+    (90, 120, 37), (60, None, 7), (60, 60, 7), (None, None, 7),
+])
+def test_lower_training_reading_cannot_trigger_another_refill(active, monkeypatch, before, after, second):
+    state = SimpleNamespace(balance=37, used=before)
+    power, withdraw = Mock(), Mock(return_value=0)
+    power.get.side_effect = lambda: state.balance
+    monkeypatch.setattr(daily_refill, "_progress", lambda: state.used)
+    monkeypatch.setattr(refill_amount, "withdraw", withdraw)
+
+    def fight(*_a, planned_attempts, **_kw):
+        assert planned_attempts == 1
+        state.balance -= 30
+        state.used = after
+        return 1
+
+    power.process.side_effect = fight
+    active.run(power, None)
+    order = active.session.record.pop(RECEIPT)
+    assert order["minimum_used"] == min(120, (before or 0) + 30)
+    if before is not None and after != order["minimum_used"]:
+        assert order["state"] == "progress_pending"
+    monkeypatch.setattr(daily_refill.runs, "recent_runs", lambda _: [{RECEIPT: order}])
+    second_run = DailyRefill(active.config, active.name, active.api, active.window, active.watch)
+    state.balance, state.used = second, before or 0
+    second_run.run(power, None)
+    assert power.process.call_count == (2 if second >= 30 else 1)
+    withdraw.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["lost", "stale_balance", "missing_result", "missing_power"])
+def test_unsettled_challenge_blocks_replay_even_if_training_is_low(active, monkeypatch, case):
+    power, withdraw = Mock(), Mock()
+    power.get.side_effect = [37, 37, 37, 37] if case != "missing_power" else [37, 37, None]
+    monkeypatch.setattr(daily_refill, "_progress", lambda: 90)
+    monkeypatch.setattr(refill_amount, "withdraw", withdraw)
+    power.process.return_value = None if case == "missing_result" else 1
+    if case == "lost":
+        power.process.side_effect = PowerError("结算窗口消失")
+    with pytest.raises(PowerError):
+        active.run(power, None)
+    old = active.session.record.pop(RECEIPT)
+    assert old["state"] == "pending" and old["waves"] == 1
+    monkeypatch.setattr(daily_refill.runs, "recent_runs", lambda _: [{RECEIPT: old}])
+    with pytest.raises(PowerError):
+        DailyRefill(active.config, active.name, active.api, active.window, active.watch)
+    assert power.process.call_count == 1
+    withdraw.assert_not_called()
+
+
+@pytest.mark.parametrize("step", [1, 2])
+@pytest.mark.parametrize("case", ["paused", "resumed", "stopped", "source_off", "power_off", "late", "lost"])
+def test_interrupted_confirmation_does_not_reuse_the_old_point(active, monkeypatch, step, case):
+    from utils.pause import RunStopRequested
+
+    sent, count = [], 0
+    ctl = SimpleNamespace(is_paused=lambda: False, paused_seconds=active.paused_seconds, check_stop=Mock())
+    ui = Mock(screenshot_age=.1)
+    ui.input_handler.reports_dispatch = True
+    ui.calculate_click_position.return_value = (40, 20)
+    active.api.gui.WindowFromPoint.return_value = active.window.hwnd
+    active.meter = 90
+
+    def dispatch(point):
+        if begin_input_dispatch(0):
+            sent.append(point)
+        return True
+
+    def checkpoint():
+        nonlocal count
+        count += 1
+        if count != step:
+            return
+        if case == "paused":
+            ctl.is_paused = lambda: True
+        elif case == "resumed":
+            ctl.paused_seconds += .1
+        elif case == "stopped":
+            ctl.check_stop.side_effect = RunStopRequested()
+        elif case == "source_off":
+            active.config.use_fuel = False
+        elif case == "power_off":
+            active.config.power_enable = False
+        elif case == "late":
+            ui.screenshot_age = 2.1
+        else:
+            active.watch.lost = True
+
+    ui.click_element_with_pos.side_effect = dispatch
+    ctl.checkpoint = checkpoint
+    monkeypatch.setattr(supplement, "pause_ctl", ctl)
+    monkeypatch.setattr(daily_refill, "pause_ctl", ctl)
+    order = refill_amount._Order(active, "燃料", 7)
+    order._stock(1)
+    with guard_input_dispatch(active.check), pytest.raises(RunStopRequested if case == "stopped" else PowerError):
+        order.click(ui, (40, 20), confirm=True)
+    assert not order.sent and not sent and count == step
+    assert active.session.record.get(RECEIPT) is None
+
+
+@pytest.mark.parametrize("balance", [7, 37, 226])
+@pytest.mark.parametrize("end", ["2026-01-03T03:59:59+08:00", "2026-01-03T04:00:03+08:00", None])
+def test_old_challenge_requires_a_result_before_another_use(active, monkeypatch, end, balance):
+    active.record("pending", used=90, balance=37, waves=1)
+    order = active.session.record.pop(RECEIPT)
+    order.update(day="2026-01-02", at=datetime(2026, 1, 3, 3, 59, 58).timestamp())
+    history = [{"ended_at": end, RECEIPT: order}]
+    monkeypatch.setattr(daily_refill, "_day", lambda *_: "2026-01-03")
+    monkeypatch.setattr(daily_refill.runs, "recent_runs", lambda _: history)
+    monkeypatch.setattr(daily_refill, "_progress", lambda: 0)
+    withdraw, power = Mock(), Mock()
+    power.get.return_value = balance
+    monkeypatch.setattr(refill_amount, "withdraw", withdraw)
+    for _ in range(2):
+        with pytest.raises(PowerError, match="尚未核实"):
+            DailyRefill(active.config, active.name, active.api, active.window, active.watch).run(power, None)
+        # 即使最早的历史轮转，也必须保留原始未决单。
+        history[:] = [{RECEIPT: active.session.record.pop(RECEIPT)}]
+        assert history[0][RECEIPT]["unresolved_challenge"] == order
+    withdraw.assert_not_called()
+    power.process.assert_not_called()
+
+
+@pytest.mark.parametrize("source", ["后备开拓力", "燃料"])
+@pytest.mark.parametrize("change", [
+    "paid", "source", "mixed", "count", "button", "buy", "frame", "old", "covered", "none",
+    "insufficient", "additional", "coins", "negative", "verb",
+])
+def test_recheck_after_persisting_the_order(active, monkeypatch, source, change):
+    ui = Mock(screenshot_age=.15, _screenshot_seq=31)
+    ui.input_handler.reports_dispatch = True
+    ui.calculate_click_position.side_effect = lambda point: point
+    active.api.gui.WindowFromPoint.return_value = 5
+    active.meter = 90
+    order = refill_amount._Order(active, source, 7)
+    assert order._stock(25)
+    sent = []
+    frame = Image.new("RGB", (1280, 720), "#eee")
+    ImageDraw.Draw(frame).rounded_rectangle((550, 368, 810, 402), radius=17, outline="#555")
+    ui.calculate_text_position.side_effect = lambda box, _: box[0]
+    left, top, _, _ = refill_amount._rect(frame, refill_amount.CONFIRM)
+    initial = (left + 10, top + 3)
+
+    def dispatch(point):
+        if begin_input_dispatch(0):
+            sent.append(point)
+        return True
+
+    def fresh():
+        assert active.session.record[RECEIPT]["state"] == "pending"
+        if change != "frame":
+            ui._screenshot_seq += 1
+        if change == "old":
+            ui.screenshot_age = 2.1
+        if change == "covered":
+            active.api.gui.WindowFromPoint.return_value = 6
+        return frame.copy(), None, None
+
+    def words(text, x=10):
+        return [([(x, 3), (x + 8, 3), (x + 8, 10), (x, 10)], (text, .99))]
+
+    ui.click_element_with_pos.side_effect = dispatch
+    ui.take_screenshot.side_effect = fresh
+    ocr = Mock()
+    monkeypatch.setattr(refill_amount, "ocr", ocr)
+    other = "后备开拓力" if source == "燃料" else "燃料"
+    title = {
+        "paid": "使用星琼兑换" + source, "source": other, "mixed": other + source,
+        "insufficient": f"使用{source}不足，是否消耗50兑换", "additional": f"{source}额外消耗50",
+        "coins": f"使用代币兑换{source}", "negative": f"取消使用{source}",
+        "verb": "取出后备开拓力" if source == "后备开拓力" else "使用燃料",
+    }.get(change, source)
+    ocr.recognize_multi_lines.side_effect = [
+        words(title), words(str(order.count + (change == "count"))),
+        words("购买" if change == "buy" else "确认", x=11 if change == "button" else 10),
+    ]
+    if change in ("none", "verb"):
+        order.click(ui, initial, confirm=True)
+        assert sent == [initial] and order.sent
+        return
+    with pytest.raises(PowerError):
+        order.click(ui, initial, confirm=True)
+    ui.take_screenshot.assert_called_once_with()
+    assert not sent and not order.sent and active.session.record.get(RECEIPT) is None
+
+
+@pytest.mark.parametrize("source", ["后备开拓力", "燃料"])
+@pytest.mark.parametrize("case", [
+    "low", "tick", "partial", "hidden", "unknown", "full", "spent", "recovered", "natural", "other", "new_day",
+])
+def test_credited_balance_must_agree_with_training(active, monkeypatch, source, case):
+    amount = 23 if source == "后备开拓力" else 60
+    used = 10 if case in ("spent", "partial") else 90
+    active.record("settled", source=source, used=used, amount=amount, before=7, after=7 + amount)
+    receipt = active.session.record.pop(RECEIPT)
+    balance = 8 if case == "tick" else 7
+    current = used
+    if case == "spent":
+        current += amount
+    if case == "partial":
+        current += amount - 1
+    if case == "full":
+        current = 120
+    if case == "hidden":
+        current = None
+    if case == "unknown":
+        receipt.pop("used")
+    if case == "other":
+        receipt["role"] = "other"
+    if case == "new_day":
+        receipt["day"] = "previous"
+    if case == "natural":
+        balance = 37
+    if case == "recovered":
+        balance += amount
+    monkeypatch.setattr(daily_refill.runs, "recent_runs", lambda _: [{RECEIPT: receipt}])
+    monkeypatch.setattr(daily_refill, "_progress", lambda: current)
+    withdraw, power = Mock(return_value=0), Mock()
+    monkeypatch.setattr(refill_amount, "withdraw", withdraw)
+    power.get.side_effect = lambda: balance
+
+    def fight(*args, planned_attempts, **kwargs):
+        nonlocal balance, current
+        balance -= 30 * planned_attempts
+        current = min(120, current + 30 * planned_attempts)
+        return planned_attempts
+
+    power.process.side_effect = fight
+    trial = DailyRefill(active.config, active.name, active.api, active.window, active.watch)
+    trial.run(power, None)
+    assert power.process.call_count == (1 if case in ("natural", "recovered") else 0)
+    if case in ("spent", "other", "new_day"):
+        assert withdraw.call_count == 2
+    else:
+        withdraw.assert_not_called()
+    if case == "low":
+        # 不用人工清账。稍后真实进度补齐或余额恢复，原任务仍能按实读推进。
+        balance = 7 + amount
+        assert trial.read(power) == (used, balance)
