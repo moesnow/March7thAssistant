@@ -137,7 +137,8 @@ internal val Birthday = HolidayDefinition(
 | --- | --- |
 | 无界面日期与通知 `utils/holiday.py` | 无需加载 Qt 即可判断日期。发送时由 `notification_logo()` 选择通知图片，保留用户指定的远程图标与系统注册信息 |
 | 桌面时钟 `app/common/holiday.py` | 多窗口共用同一时钟。计算下一个本地零点，唤醒、改时和恢复可见时重新判断。隐藏到托盘后仍可换装 |
-| [桌面运行图标](https://github.com/moesnow/March7thAssistant/blob/main/app/common/window_icon.py) | Windows 窗口、任务栏和托盘按既有范围切换。保留固定快捷方式和其他平台原生图标策略 |
+| [桌面运行图标](https://github.com/moesnow/March7thAssistant/blob/main/app/common/window_icon.py) | 运行时，窗口、托盘、Windows 任务栏按钮和 macOS Dock 的图标跟随当前角色和生效的节日外观。Windows 任务栏固定项、macOS 应用包和固定在 Dock 的应用名称保持不变 |
+| [桌面快捷方式](../assets/logo/README.md#运行图标与桌面入口) | 仅同步已有的标准快捷方式。图标和名称可分别开启，默认均关闭。两项都关闭时不扫描桌面。图标跟随当前外观，名称只随角色变化 |
 | Android 日期监听 `Holiday.kt` | 在可见期间处理本地零点、日期、时间及时区变化，恢复时重新判断，停止时注销监听并移除回调 |
 | [Android 外观入口](https://github.com/moesnow/March7thAssistant/blob/main/Android/app/src/main/kotlin/top/m7a/ui/Theme.kt) | 沿用基础配色和长夜入场时机，在同一层向下提供当前活动的绘制资源 |
 
