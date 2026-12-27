@@ -1,0 +1,79 @@
+name: Update README images
+
+# 相关改动合入时检查，首次发布遇到临时故障时由后续定时任务重试。
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/17.readme_avatar.yml'
+      - '.github/scripts/readme-avatar*.mjs'
+      - 'assets/screenshot/March7th.png'
+      - 'assets/screenshot/README.png'
+      - 'assets/screenshot/README_Android.png'
+      - 'website/img/readme-*.png'
+      - 'Android/app/src/main/res/drawable-nodpi/*_brand_logo.png'
+  workflow_dispatch:
+  schedule:
+    # 按 UTC 调度，对应北京时间 00:07、00:37、06:07、12:07、18:07。
+    - cron: "7 4,10,16,22 * * *"
+    - cron: "37 16 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: readme-avatar
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: >-
+      github.repository == 'moesnow/March7thAssistant' &&
+      github.event.repository.fork == false &&
+      github.event.repository.default_branch == 'main' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.avatar.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/readme-avatar*.mjs
+            /assets/screenshot/March7th.png
+            /assets/screenshot/README.png
+            /assets/screenshot/README_Android.png
+            /website/img/readme-*.png
+            /Android/app/src/main/res/drawable-nodpi/*_brand_logo.png
+      - run: node --test .github/scripts/readme-avatar.test.mjs
+      - id: avatar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/readme-avatar.mjs check >> "$GITHUB_OUTPUT"
+
+  update:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/readme-avatar*.mjs
+            /assets/screenshot/March7th.png
+            /assets/screenshot/README.png
+            /assets/screenshot/README_Android.png
+            /website/img/readme-*.png
+            /Android/app/src/main/res/drawable-nodpi/*_brand_logo.png
+      - name: Initialize or update the README images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/readme-avatar.mjs apply
