@@ -124,13 +124,8 @@ h1{margin:22px 0 18px;font-size:clamp(2.25rem,1.35rem + 3.3vw,3.85rem);line-heig
 
 .art{position:relative;width:100%;max-width:540px;margin:0 auto;aspect-ratio:1/1.04}
 .stage{position:absolute;inset:15% 0 0 11%;border-radius:40px;background:var(--stage);border:1px solid var(--line);box-shadow:var(--shadow-lg)}
-.hero .christmas .stage{background:radial-gradient(67% 65% at 77% 22%,#c1e4ff,transparent),radial-gradient(82% 67% at 22% 74%,#d8defd,transparent),#f4fbff;border-color:#cce2fa}
-@media (prefers-color-scheme:dark){
-  .hero .christmas .stage{background:radial-gradient(67% 65% at 77% 22%,#234066,transparent),radial-gradient(82% 67% at 22% 74%,#334577,transparent),#192437;border-color:#364d68}
-}
-.hero .ornament{position:absolute;left:23%;transform:translateX(-50%);height:auto;pointer-events:none;filter:drop-shadow(0 5px 5px #6332521a)}
-.hero .ornament[hidden],.hero .has-ornament .stage + .spark{display:none}
-.chibi{position:absolute;right:3%;bottom:2.5%;width:60%;height:auto;filter:drop-shadow(0 18px 22px rgba(30,37,71,.2));animation:float 6s ease-in-out infinite}
+.art picture{position:absolute;right:3%;bottom:2.5%;width:60%;animation:float 6s ease-in-out infinite}
+.chibi{width:100%;height:auto;filter:drop-shadow(0 18px 22px rgba(30,37,71,.2))}
 .js .chibi:not(.ok){opacity:0}
 .chibi.ok{transition:opacity .5s}
 @keyframes float{50%{transform:translateY(-8px)}}
@@ -160,7 +155,7 @@ h1{margin:22px 0 18px;font-size:clamp(2.25rem,1.35rem + 3.3vw,3.85rem);line-heig
 @media (max-width:599px){
   .art{aspect-ratio:1/1.15}
   .stage{inset:16% 0 0 5%;border-radius:30px}
-  .chibi{top:3%;bottom:auto;right:0;width:58%}
+  .art picture{top:3%;bottom:auto;right:0;width:58%}
   .toast{width:56%;padding:10px 12px;gap:9px;font-size:12px}
   .toast img{width:30px;height:30px}
   .toast time{display:none}
@@ -254,7 +249,8 @@ h2{font-size:clamp(1.75rem,1.2rem + 1.9vw,2.6rem)}
 .ph-pill::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;animation:pulse 1.6s ease-in-out infinite}
 .ph-hero b{display:block;margin:7px 0 3px;font-size:14.5px;line-height:1.35}
 .ph-hero p{color:var(--p-mut);font-size:10.5px}
-.ph-hero img{position:absolute;right:4px;bottom:34px;width:28%;height:auto}
+.ph-hero picture{position:absolute;right:4px;bottom:34px;width:28%}
+.ph-hero img{width:100%;height:auto}
 .ph-phase{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:11px;color:var(--p-mut);font-size:9.5px;white-space:nowrap}
 .ph-phase span::before{content:"";display:block;height:4px;margin-bottom:3px;border-radius:9px;background:var(--p-off)}
 .ph-phase .d,.ph-phase .a{color:var(--p-ink)}
@@ -361,7 +357,7 @@ html:not(.js) .tablist{display:none}
 /* 下载 */
 /* 抱着礼物盒的三月七：宽屏放在标题左侧（她面朝右，正好"递"向下面的卡片），其余尺寸放在标题上方 */
 .dl-hd{position:relative}
-.gift{display:block;width:120px;margin:0 auto 6px}
+.gift{position:relative;display:block;width:120px;margin:0 auto 6px}
 .gift img{width:100%;height:auto}
 @media (min-width:1200px){.gift{position:absolute;left:-200px;top:-16px;width:180px;margin:0}}
 .dl-meta{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;margin-top:16px;font-size:14px;color:var(--muted)}
@@ -470,6 +466,145 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 .legal{display:grid;gap:6px;margin-top:40px;padding-top:24px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
 @media (min-width:900px){.foot-grid{grid-template-columns:1.6fr repeat(4,1fr)}.foot-brand{grid-column:auto}}
 
+/* 圣诞外观。所有装饰都复用客户端资源，只有挂饰响应点击。 */
+.christmas .brand img,.christmas .toast img,.christmas .ph-app img,.christmas .ph-ntf img{content:var(--christmas-avatar,normal)}
+.christmas .nav .btn-sm{position:relative}
+.christmas .nav .btn-sm::after{content:"";position:absolute;top:-15px;right:-16px;width:34px;height:34px;background:var(--christmas-pom,none) center/contain no-repeat;pointer-events:none}
+@media (max-width:919px){.christmas .nav .btn-sm::after{right:-10px;width:28px;height:28px}}
+/* 官网和客户端使用相同的横向三色渐变，右侧叠加冬季底色。 */
+.christmas .hero{
+  --greeting:linear-gradient(90deg,#fdeef5,#f7eefa 55%,#eef4fd);
+  --winter:linear-gradient(90deg,#d4edf500,#d4edf5cd);
+  --glow:#c93a762a;--snow:#fff;
+  background:var(--winter) right/var(--banner-width) 100% no-repeat,var(--greeting);
+  --banner-width:clamp(320px,100% - 1060px,560px)
+}
+.christmas .stage{
+  background:radial-gradient(circle 124px at right 102px bottom 94px,var(--glow),transparent),var(--winter) right/clamp(310px,55%,404px) 100% no-repeat,var(--greeting);
+  border-color:#00000010
+}
+@media (prefers-color-scheme:dark){
+  .christmas .hero{--greeting:linear-gradient(90deg,#2d2232,#282339 55%,#202636);--winter:linear-gradient(90deg,#13395100,#133951cd);--glow:#f5a3c72c;--snow:#334966}
+  .christmas .stage{border-color:#ffffff16}
+}
+@media (max-width:959px){.christmas .hero{--banner-width:min(43%,330px)}}
+@media (max-width:599px){.christmas .hero{--banner-width:min(36%,160px)}}
+.christmas .garland{position:absolute;right:0;top:0;width:var(--banner-width);aspect-ratio:1212/708;mask-image:linear-gradient(#000 75%,transparent 87%);pointer-events:none}
+.christmas .garland::before,.christmas .garland::after{position:absolute;inset:0;background:var(--christmas-banner,none) top right/contain no-repeat}
+.christmas .garland::before{content:""}
+/* 两只灯球和松枝在同一张图上。只上移吊线末段，保持球形和枝条比例。 */
+@supports (mask-composite:exclude){
+  .christmas .garland{
+    --balls:linear-gradient(#000 0 0) 14.25% 11.5%/4.8% 12% no-repeat,
+            linear-gradient(#000 0 0) 49.5% 27.85%/7.4% 15% no-repeat
+  }
+  .christmas .garland::before{mask:linear-gradient(#000 0 0),var(--balls);mask-composite:exclude}
+  .christmas .garland::after{content:"";mask:var(--balls);transform:translateY(-6%)}
+}
+.christmas .hero::after{content:"";position:absolute;inset:auto 0 0;height:110px;pointer-events:none;background:radial-gradient(75% 94% at 12% 115%,var(--snow) 99%,transparent),radial-gradient(65% 112% at 92% 130%,var(--snow) 99%,transparent);opacity:.8}
+.christmas .hero .wrap{position:relative;z-index:1}
+/* 只叠加帽子，不改变日常版人偶和两张卡片的定位。 */
+.christmas .with-hat::after{content:"";position:absolute;left:1%;top:-7.13%;width:61%;aspect-ratio:280/184;background:url(/assets/app/images/christmas/hat.webp?v=1) center/contain no-repeat;pointer-events:none}
+.christmas .peek::after{left:9%;top:-10.15%;width:45%;transform:rotate(2deg)}
+.christmas .gift::after{left:4.2%;top:-4.47%;width:44.5%;transform:rotate(-3deg)}
+.christmas .dl-hd::before{content:"";position:absolute;right:0;top:-26px;width:min(25%,142px);height:40px;background:var(--christmas-crown,none) top right/contain no-repeat;pointer-events:none}
+.foot-wish{display:none}
+.christmas .foot-wish{display:block;color:var(--pink);font-weight:700}
+.ornament{position:absolute;left:23%;transform:translateX(-50%);padding:0;border:0;background:none;cursor:pointer;touch-action:manipulation}
+.ornament img{width:100%;transform-origin:50% 0;filter:drop-shadow(0 5px 5px #6332521a)}
+.ornament:hover img,.ornament:focus-visible img{filter:brightness(1.1) drop-shadow(0 4px 8px #ffb65380)}
+.has-ornament .stage + .spark{display:none}
+.christmas .toast [role=status],.souvenir-open .toast [role=status]{color:var(--pink);font-weight:700}
+.souvenir{display:none}
+.souvenir-open .run-hd,.souvenir-open .run>ul{visibility:hidden}
+.souvenir-open .stage::after{content:"";position:absolute;inset:-1px;border-radius:inherit;box-shadow:inset 0 0 0 6px var(--card),0 0 0 2px #e7b569;pointer-events:none}
+.souvenir-open .souvenir{
+  --stub:#8d3542;--foil:#ffdf9d;--engraving:#95703b;--rule:#fff7dd;--letter:#503320;--headline:var(--stub);
+  --paper:linear-gradient(125deg,#d4ad6d,#f6e3b8 37%,#fff5df 60%,#ddbb85);
+  position:absolute;inset:0;display:grid;grid-template-columns:22% 1fr;grid-template-rows:44% 11% 14% 11% 20%;
+  place-items:center;isolation:isolate;container-type:inline-size;overflow:hidden;border:3px solid var(--card);border-radius:inherit;
+  background:var(--paper);color:var(--letter);line-height:1.35;white-space:nowrap;pointer-events:none
+}
+@media (prefers-color-scheme:dark){
+  .souvenir-open .souvenir{
+    --stub:#24504f;--foil:#f5dca4;--engraving:#b3c4d4;--rule:#ffffffa6;--letter:#e4ebf6;--headline:var(--foil);
+    --paper:linear-gradient(125deg,#667984,#34475b 36%,#27394b 65%,#556b7b)
+  }
+  .souvenir .souvenir-camera{--metal-dark:#93a8bf;--metal:#d7e2ec;--metal-light:#fff;color:#d7e2ec}
+}
+.souvenir-orbit{position:absolute;right:0;width:78%;height:100%;color:var(--engraving);z-index:-1}
+.ticket-stub{
+  position:relative;grid-row:1/-1;width:100%;height:100%;display:grid;place-items:center;
+  color:var(--foil);background:linear-gradient(120deg,#fff2,transparent 40%,#12051b33),var(--stub)
+}
+.ticket-stub::before,.ticket-stub::after{
+  content:"";position:absolute;right:-7px;top:-8px;width:14px;height:16px;
+  background:var(--card);border-radius:50%;box-shadow:0 0 0 1px var(--engraving)
+}
+.ticket-stub::after{top:auto;bottom:-8px}
+.ticket-rail{position:absolute;width:100%;height:100%}
+.ticket-flower{position:absolute;top:10%;width:48%;height:15%;filter:drop-shadow(0 1px 2px #20253880)}
+.postmark{position:absolute;bottom:10%;font:700 11px/1 var(--mono);font-size:min(12px,4.6cqw)}
+.souvenir-camera{
+  --metal-dark:#8b5018;--metal:#b37b28;--metal-light:#f3cb77;
+  align-self:end;width:92%;height:91%;overflow:visible;color:var(--engraving)
+}
+.souvenir small{display:flex;align-items:center;gap:7px;font-size:11px;font-weight:650;letter-spacing:.2em}
+.souvenir small::before,.souvenir small::after{content:"";width:16px;height:1px;background:var(--engraving)}
+.souvenir strong{font-size:1.15em;font-size:min(1.35em,7cqw);padding-left:.35em;letter-spacing:.03em;color:var(--headline)}
+.souvenir>span:not(.ticket-name){font-size:min(1em,5.4cqw);padding-left:.35em}
+.ticket-name{
+  display:flex;align-items:center;gap:6px;background:var(--stub);color:var(--foil);
+  padding:2px 10px;border:1px solid var(--engraving);border-radius:4px;font-size:11px;letter-spacing:.1em
+}
+.ticket-name::before,.ticket-name::after{content:"";width:4px;height:4px;background:currentColor;transform:rotate(45deg)}
+.souvenir-open .ornament img{filter:drop-shadow(0 0 8px #ffc84f)}
+@media (prefers-reduced-motion:no-preference){
+  .art:not(.souvenir-open) .ornament:not(.ring){animation:beckon 2.6s ease-in-out infinite}
+  @keyframes beckon{0%,60%,100%{filter:brightness(1) drop-shadow(0 0 0 transparent)}78%{filter:brightness(1.17) drop-shadow(0 0 9px #ffbc3f)}}
+  .art:not(.souvenir-open) .ornament:not(.ring)::after{content:"✦";position:absolute;right:-4%;top:28%;font-size:18px;line-height:1;color:#fff6c7;text-shadow:0 0 3px #f89926,0 0 7px #ffbf45;animation:glint 2.6s ease-in-out infinite;pointer-events:none}
+  @keyframes glint{0%,60%,100%{opacity:0;transform:scale(.2)}78%{opacity:1;transform:scale(1.2)}}
+  .ornament.ring img{animation:swing .9s ease-in-out}
+  @keyframes swing{
+    from{transform:var(--swing-from);animation-timing-function:cubic-bezier(.18,.7,.4,1)}
+    12%{transform:rotate(calc(15deg * var(--swing-direction)))}
+    37%{transform:rotate(calc(-12deg * var(--swing-direction)))}
+    62%{transform:rotate(calc(7deg * var(--swing-direction)))}
+    84%{transform:rotate(calc(-3deg * var(--swing-direction)))}
+  }
+  .ornament.ring::before,.ornament.ring::after{content:"";position:absolute;top:63%;left:-9%;width:17px;height:17px;background:var(--christmas-flake,none) center/contain no-repeat;animation:flurry .75s ease-out both;pointer-events:none}
+  .ornament.ring::after{left:94%;animation-delay:.12s}
+  @keyframes flurry{from{transform:translateY(-15px) scale(.4);opacity:0}30%{opacity:1}to{transform:translateY(32px) rotate(80deg);opacity:0}}
+  /* 第二道白光在 64% 达到峰值。任务文字先退场，贺卡和金边再随白光淡出一起显现。 */
+  html.taking-photo{--photo-cycle:1.2s;--shutter-delay:calc(var(--photo-cycle) * .64)}
+  .taking-photo .run-hd,.taking-photo .run>ul{visibility:visible;animation:hide-tasks var(--photo-cycle) ease-in-out forwards}
+  .taking-photo .souvenir,.taking-photo .stage::after{animation:reveal-card var(--photo-cycle) ease-in-out}
+  @keyframes hide-tasks{0%,55%{opacity:1}64%,100%{opacity:0}}
+  @keyframes reveal-card{0%,64%{opacity:0}100%{opacity:1}}
+  .taking-photo .ticket-train{animation:ticket-arrive .95s ease-in-out var(--shutter-delay) backwards}
+  @keyframes ticket-arrive{from{transform:translateX(-64px)}}
+  .taking-photo .shutter{animation:press-shutter .55s ease-in-out var(--shutter-delay)}
+  .taking-photo .flash{transform-box:fill-box;transform-origin:center;animation:camera-flash .85s ease-out var(--shutter-delay) backwards}
+  @keyframes press-shutter{35%,55%{transform:translateY(5px)}}
+  @keyframes camera-flash{0%,24%{transform:scale(0)}38%{transform:scale(1.85);filter:drop-shadow(0 0 5px #ffbf45)}}
+  html.taking-photo::after{
+    content:"";position:fixed;inset:0;z-index:100;pointer-events:none;
+    background:#fff;opacity:0;animation:shutter-light var(--photo-cycle) ease-in-out
+  }
+  @media (prefers-color-scheme:dark){
+    html.taking-photo::after{background:rgba(255,255,255,.56)}
+  }
+  @keyframes shutter-light{
+    0%,18%,49%,55%,100%{opacity:0}
+    27%{opacity:.82}
+    64%{opacity:.54}
+  }
+  /* 雪花只在两侧留白里飘落，不盖住正文和控件。 */
+  .christmas body::before,.christmas body::after{content:"";position:fixed;z-index:2;pointer-events:none;inset:-24px auto auto 0;width:clamp(16px,50vw - 562px,120px);height:16px;opacity:.48;background:var(--christmas-flake,none) center/contain no-repeat;animation:snowfall 16s linear infinite}
+  .christmas body::after{left:auto;right:0;animation-delay:-8s;animation-duration:20s}
+  @keyframes snowfall{to{transform:translateY(calc(100vh + 48px))}}
+}
+
 @media (min-width:768px){.wrap{padding:0 32px}}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
@@ -554,6 +689,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 
 <main id="main">
 <section class="hero">
+  <div class="garland" aria-hidden="true"></div>
   <div class="wrap">
     <div>
       <a class="pill" href="#download" data-tab="t-mac"><b>新</b>macOS 版来了，Mac 也能清体力<svg class="i"><use href="#i-chev"/></svg></a>
@@ -570,11 +706,11 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       </ul>
     </div>
 
-    <div class="art" aria-hidden="true">
+    <div class="art">
       <div class="stage"></div>
-      <svg class="spark" style="top:24%;left:17%"><use href="#i-spark"/></svg>
-      <svg class="spark p" style="top:43%;left:5%;width:16px;height:16px;animation-delay:-1.2s"><use href="#i-spark"/></svg>
-      <svg class="spark p" style="top:7%;right:3%;width:18px;height:18px;animation-delay:-2s"><use href="#i-spark"/></svg>
+      <svg class="spark" aria-hidden="true" style="top:24%;left:17%"><use href="#i-spark"/></svg>
+      <svg class="spark p" aria-hidden="true" style="top:43%;left:5%;width:16px;height:16px;animation-delay:-1.2s"><use href="#i-spark"/></svg>
+      <svg class="spark p" aria-hidden="true" style="top:7%;right:3%;width:18px;height:18px;animation-delay:-2s"><use href="#i-spark"/></svg>
       <picture>
         <source type="image/avif" srcset="/website/img/m7a-chibi-440.avif 440w, /website/img/m7a-chibi-600.avif 600w" sizes="(min-width: 960px) 290px, 52vw">
         <source type="image/webp" srcset="/website/img/m7a-chibi-440.webp 440w, /website/img/m7a-chibi-600.webp 600w" sizes="(min-width: 960px) 290px, 52vw">
@@ -582,10 +718,11 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       </picture>
       <div class="toast">
         <img src="/website/img/m7a-mark-120.webp" width="36" height="36" alt="">
-        <div><b>三月七小助手|･ω･)</b>每日实训已完成</div>
-        <time>04:16</time>
+        <div><b aria-hidden="true">三月七小助手|･ω･)</b><span aria-hidden="true">每日实训已完成</span><span role="status"></span></div>
+        <time aria-hidden="true">04:16</time>
       </div>
-      <div class="run">
+      <button class="ornament" type="button" hidden aria-label="摇一摇圣诞挂饰，查看三月七的祝福" title="摇一摇圣诞挂饰"></button>
+      <div class="run" aria-hidden="true">
         <div class="run-hd">完整运行<span class="live">运行中</span></div>
         <ul>
           <li><span class="tk"><svg class="i"><use href="#i-check"/></svg></span>兑换码<em>已领取</em></li>
@@ -594,6 +731,94 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
           <li><span class="tk spin"></span>差分宇宙 · 积分奖励<em>进行中</em></li>
           <li><span class="tk wait"></span>领取奖励<em>等待中</em></li>
         </ul>
+        <div class="souvenir">
+          <svg class="souvenir-orbit" viewBox="0 0 212 224" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true">
+            <path d="M19 7H193Q194 17 205 18V206Q194 207 193 217H19Q18 207 7 206V18Q18 17 19 7Z"/>
+            <path stroke="var(--rule)" d="M20 9H192Q194 18 203 20V204Q194 206 192 215H20Q18 206 9 204V20Q18 18 20 9Z"/>
+            <path stroke="var(--rule)" d="M8 192Q83 229 204 177M8 195Q83 232 204 180"/>
+            <path d="M0 15V209" stroke-dasharray="3 3" stroke-width="2"/>
+          </svg>
+          <div class="ticket-stub">
+            <svg class="ticket-rail" viewBox="0 0 60 220" preserveAspectRatio="none" fill="none" stroke="currentColor" aria-hidden="true">
+              <path stroke-width="1.6" d="M16 7H44Q45 15 53 16V204Q45 205 44 213H16Q15 205 7 204V16Q15 15 16 7Z"/>
+              <path d="M15 175V93L46 54V120L15 157M45 175V93L14 54V120L45 157M10 173H50"/>
+              <path fill="currentColor" stroke="none" d="M26 49H28V124L10 144V137L26 119ZM34 49H32V124L50 144V137L34 119ZM10 151L30 129L50 151V156L34 139V169H26V139L10 156Z"/>
+            </svg>
+            <svg class="ticket-flower" viewBox="0 0 32 32" aria-hidden="true">
+              <defs>
+                <linearGradient id="petal-foil" x2="100%" y2="90%">
+                  <stop stop-color="#fff9d9"/><stop offset=".44" stop-color="#93deff"/><stop offset="1" stop-color="#f5a7dd"/>
+                </linearGradient>
+                <path id="ticket-petal" d="M16 16Q0 17 1 1Q17 0 16 16Z" fill="url(#petal-foil)"/>
+              </defs>
+              <use href="#ticket-petal"/><use href="#ticket-petal" transform="rotate(90 16 16)"/>
+              <use href="#ticket-petal" transform="rotate(180 16 16)"/><use href="#ticket-petal" transform="rotate(270 16 16)"/>
+            </svg>
+            <span class="postmark"></span>
+          </div>
+          <svg class="souvenir-camera" viewBox="-56 -10 212 110" aria-hidden="true">
+            <use href="#i-spark" x="-29" y="18" width="16" height="16"/>
+            <use href="#i-spark" x="-8" y="8" width="8" height="8"/>
+            <use href="#i-spark" x="113" y="61" width="13" height="13"/>
+            <use href="#i-spark" x="101" y="78" width="7" height="7"/>
+            <!-- 列车从相机背后穿过，车头和车厢共用一条斜向轨道。 -->
+            <defs>
+              <clipPath id="ticket-route"><rect x="-101" y="-26" width="213" height="45"/></clipPath>
+              <linearGradient id="ticket-foil" gradientUnits="userSpaceOnUse" x1="0" x2="34" y2="12" spreadMethod="reflect">
+                <stop stop-color="var(--metal-dark)"/><stop offset=".44" stop-color="var(--metal)"/>
+                <stop offset=".62" stop-color="var(--metal-light)"/><stop offset=".76" stop-color="var(--metal)"/>
+                <stop offset="1" stop-color="var(--metal-dark)"/>
+              </linearGradient>
+              <g id="ticket-coach">
+                <path d="M0 -10Q0 -14 6 -14H37Q43 -14 43 -10Z
+                  M0 -8H43V3H0Z M4 -5V1H9V-5Z M12 -5V1H17V-5Z M20 -5V1H25V-5Z M28 -5V1H33V-5Z M36 -5V1H40V-5Z
+                  M0 5H43V9H39L36 12H7L4 9H0Z"/>
+                <circle cx="10" cy="12" r="4"/><circle cx="33" cy="12" r="4"/>
+              </g>
+            </defs>
+            <g transform="translate(50 48) rotate(-18)" clip-path="url(#ticket-route)" fill="url(#ticket-foil)" fill-rule="evenodd">
+              <path d="M-101 18L104 17L91 19H-99Z"/>
+              <g class="ticket-train">
+                <path d="M-97 6H45V8H-97Z"/>
+                <use href="#ticket-coach" x="-98"/>
+                <use href="#ticket-coach" x="-52"/>
+                <use href="#ticket-coach" x="-6"/>
+                <path d="M39 -16Q40 -21 46 -21H59L65 -16Z M41 -14H61V3H41Z M45 -11V-3H50V-11Z M53 -11V-3H58V-11Z
+                  M63 -9H82V3H63Z M84 -9H86Q91 -9 91 -3V3H84Z M63 -11V-13Q66 -18 69 -13V-11Z
+                  M74 -11L72 -18H70V-22H83V-18H81L79 -11Z M39 5H93L99 14H88L84 8H39Z"/>
+                <g fill="none" stroke="url(#ticket-foil)" stroke-width="2.5">
+                  <circle cx="50" cy="10" r="6"/><circle cx="65" cy="10" r="6"/><circle cx="79" cy="11" r="5"/>
+                  <path d="M49 11H78" stroke-linecap="round"/>
+                </g>
+                <circle cx="92" cy="-3" r="3"/>
+                <path d="M97 -6L106 -11L107 -8ZM98 -4H109V-2H98ZM97 0L107 2L106 5Z"/>
+              </g>
+            </g>
+            <g transform="rotate(12 50 45)">
+              <rect class="shutter" x="20" y="17" width="15" height="10" rx="3" fill="#2468ba"/>
+              <rect x="11" y="23" width="76" height="48" rx="9" fill="#237ccb"/>
+              <rect x="14" y="25" width="73" height="44" rx="7" fill="#34b7f3"/>
+              <path d="M12 34h14q5 0 5 5v31H20a9 9 0 0 1-9-9Z" fill="#268ddc"/>
+              <path d="M36 27v-9q0-6 6-6h18q6 0 6 6v9" fill="#319fe6"/>
+              <rect x="45" y="15" width="10" height="14" rx="2" fill="#eefaff" stroke="#207ec1" stroke-width="2"/>
+              <circle cx="76" cy="34" r="5" fill="white"/>
+              <circle cx="54" cy="51" r="22" fill="#278ad7"/>
+              <circle cx="56" cy="50" r="20" fill="#eaf9ff"/>
+              <circle cx="56" cy="50" r="16" fill="#384b83" stroke="#b6cef6" stroke-width="2"/>
+              <circle cx="58" cy="52" r="10" fill="#28386a"/>
+              <path d="M47 49q0-7 8-8" fill="none" stroke="#90d5ff" stroke-width="3" stroke-linecap="round"/>
+              <circle cx="63" cy="56" r="2.5" fill="white"/>
+            </g>
+            <g class="flash">
+              <use href="#i-spark" x="62" y="6" width="28" height="28" color="#ffbd49"/>
+              <use href="#i-spark" x="66" y="10" width="20" height="20" color="#fffdf1"/>
+            </g>
+          </svg>
+          <small>圣诞限定留影</small>
+          <strong>开拓者，圣诞快乐！</strong>
+          <span>下一站，也一起去看雪吧。</span>
+          <span class="ticket-name">三月七 · 星穹列车</span>
+        </div>
       </div>
     </div>
   </div>
@@ -670,7 +895,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
 <section class="sec flow" aria-labelledby="flow-t">
   <div class="wrap">
     <figure class="shot">
-      <picture>
+      <picture class="desktop-shot">
         <source type="image/avif" media="(prefers-color-scheme: dark)" srcset="/website/img/app-home-dark-800.avif 800w, /website/img/app-home-dark-1200.avif 1200w" sizes="(min-width: 1160px) 560px, (min-width: 960px) 48vw, 88vw">
         <source type="image/webp" media="(prefers-color-scheme: dark)" srcset="/website/img/app-home-dark-800.webp 800w, /website/img/app-home-dark-1200.webp 1200w" sizes="(min-width: 1160px) 560px, (min-width: 960px) 48vw, 88vw">
         <source type="image/avif" srcset="/website/img/app-home-800.avif 800w, /website/img/app-home-1200.avif 1200w" sizes="(min-width: 1160px) 560px, (min-width: 960px) 48vw, 88vw">
@@ -725,7 +950,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
           <div class="ph-app"><img src="/website/img/m7a-mark-120.webp" width="26" height="26" alt="" loading="lazy" decoding="async">三月七小助手</div>
           <div class="ph-hero">
             <div><span class="ph-pill">运行中</span><b>正在清体力（第 2 步，共 4 步）</b><p>手机可以照常使用。请保持解锁，不要按电源键。</p></div>
-            <img src="/website/img/m7a-chibi-440.webp" width="954" height="1471" alt="" loading="lazy" decoding="async">
+            <picture><img src="/website/img/m7a-chibi-440.webp" width="954" height="1471" alt="" loading="lazy" decoding="async"></picture>
             <div class="ph-phase"><span class="d">准备</span><span class="d">启动游戏</span><span class="a">执行任务</span><span>收尾</span></div>
           </div>
           <div class="ph-tiles">
@@ -1116,6 +1341,7 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
       <div class="foot-brand">
         <a class="brand" href="/"><img src="/website/img/m7a-mark-120.webp" width="36" height="36" alt=""><span>三月七小助手<small>March7thAssistant</small></span></a>
         <p>日常交给三月七，开拓留给你。免费开源的《崩坏：星穹铁道》自动化助手。</p>
+        <p class="foot-wish">开拓者，圣诞快乐！</p>
       </div>
       <div><h4>产品</h4><ul><li><a href="#download">下载</a></li><li><a href="#download" data-tab="t-mac">macOS 版</a></li><li><a href="#android">安卓版</a></li><li><a href="/docs/#/assets/docs/Changelog">更新日志</a></li><li><a href="/docs/#/assets/docs/TasksTable">每日实训支持表</a></li><li><a href="https://github.com/moesnow/March7thAssistant/releases" target="_blank" rel="noopener">历史版本</a></li></ul></div>
       <div><h4>文档</h4><ul><li><a href="/docs/#/assets/docs/Tutorial">使用教程</a></li><li><a href="/docs/#/assets/docs/Reference">功能与设置详解</a></li><li><a href="/docs/#/assets/docs/Android">安卓版教程</a></li><li><a href="/docs/#/assets/docs/FAQ">常见问题</a></li><li><a href="/docs/#/assets/docs/Workflow">流程编排</a></li><li><a href="/docs/#/assets/docs/Background">后台运行</a></li></ul></div>
@@ -1258,6 +1484,6 @@ html:not(.js) .dl-panel+.dl-panel{margin-top:64px}
   });
 })();
 </script>
-<script async src="/website/holiday.js?v=1"></script>
+<script async src="/website/holiday.js?v=7"></script>
 </body>
 </html>

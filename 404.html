@@ -31,6 +31,9 @@ nav{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:28px}
 a{display:inline-flex;align-items:center;height:44px;padding:0 20px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-weight:700;text-decoration:none}
 a:first-child{background:#c93a76;border-color:#c93a76;color:#fff}
 a:hover{border-color:var(--pink)}
+.christmas picture{position:relative}
+.christmas .with-hat::after{content:"";position:absolute;top:-6%;left:3.5%;width:54%;aspect-ratio:280/184;background:url(/assets/app/images/christmas/hat.webp?v=1) center/contain no-repeat;pointer-events:none}
+.christmas main{background:var(--christmas-flake,none) calc(50% - 106px) 46px/22px auto no-repeat,var(--christmas-flake,none) calc(50% + 110px) 128px/16px auto no-repeat}
 </style>
 </head>
 <body>
@@ -48,5 +51,6 @@ a:hover{border-color:var(--pink)}
     <a href="/docs/#/assets/docs/FAQ">常见问题</a>
   </nav>
 </main>
+<script async src="/website/holiday.js?v=3"></script>
 </body>
 </html>

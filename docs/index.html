@@ -82,7 +82,7 @@
 
     body { margin: 0; background: var(--base-background-color, #fff); }
     .app-name-link { display: inline-flex !important; align-items: center; gap: 10px; line-height: 1.2; }
-    .app-name-link img { width: 36px; height: 36px; flex: none; content: var(--christmas-avatar, normal); }
+    .app-name-link img { width: 36px; height: 36px; flex: none; }
     .app-name-link small { display: block; font-size: 12px; font-weight: 600; opacity: .65; letter-spacing: .02em; }
     /* docsify 挂载前导航还是原始列表，先隐藏，避免主题样式到达前闪一下默认样式 */
     nav:not(.app-nav) { display: none; }
@@ -135,6 +135,30 @@
     @keyframes boot { to { transform: translateY(-6px); } }
     @media (prefers-color-scheme: dark) { html { background: #1d1f20; } .boot { color: #9ea3a7; } }
     @media (prefers-reduced-motion: reduce) { .boot img { animation: none; } }
+
+    /* 圣诞头像沿用原图尺寸，目录和正文保持日常布局。 */
+    html.christmas .boot img, html.christmas .app-name-link img { content: var(--christmas-avatar, normal); }
+    /* 窄屏在菜单上方留白处放小冰枝，宽屏给 GitHub 右侧留出独立空间。 */
+    html.christmas nav.app-nav::after {
+      content: ""; position: absolute; bottom: calc(100% + 4px); right: -8px; width: 60px; height: 17px;
+      background: var(--christmas-crown, none) right top / contain no-repeat; pointer-events: none;
+    }
+    @media (min-width: 54em) {
+      html.christmas nav.app-nav { right: 152px; }
+      html.christmas nav.app-nav::after { bottom: auto; top: -16px; right: -144px; width: 128px; height: 36px; }
+    }
+    html.christmas .not-found picture { position: relative; display: block; width: 170px; margin: 0 auto; }
+    html.christmas .not-found .with-hat::after {
+      content: ""; position: absolute; top: -6%; left: 3.5%; width: 54%; aspect-ratio: 280/184;
+      background: url(/assets/app/images/christmas/hat.webp?v=1) center / contain no-repeat; pointer-events: none;
+    }
+    html.christmas .markdown-section .not-found {
+      background: var(--christmas-flake, none) calc(50% - 106px) 46px / 22px auto no-repeat,
+                  var(--christmas-flake, none) calc(50% + 110px) 128px / 16px auto no-repeat;
+    }
+    html.christmas .markdown-section .page-foot {
+      background: var(--christmas-flake, none) right .5rem top .125rem / 1rem 1rem no-repeat;
+    }
   </style>
 </head>
 
@@ -219,8 +243,8 @@
       ]
     }
   </script>
+  <script async src="/website/holiday.js?v=3"></script>
   <script src="/assets/docsify/docsify.min.js"></script>
-  <script async src="/website/holiday.js?v=1"></script>
 </body>
 
 </html>
