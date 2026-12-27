@@ -141,6 +141,15 @@ internal val Birthday = HolidayDefinition(
 | [桌面快捷方式](../assets/logo/README.md#运行图标与桌面入口) | 仅同步已有的标准快捷方式。图标和名称可分别开启，默认均关闭。两项都关闭时不扫描桌面。图标跟随当前外观，名称只随角色变化 |
 | Android 日期监听 `Holiday.kt` | 在可见期间处理本地零点、日期、时间及时区变化，恢复时重新判断，停止时注销监听并移除回调 |
 | [Android 外观入口](https://github.com/moesnow/March7thAssistant/blob/main/Android/app/src/main/kotlin/top/m7a/ui/Theme.kt) | 沿用基础配色和长夜入场时机，在同一层向下提供当前活动的绘制资源 |
+| Android 系统入口 | 启动器和最近任务使用应用内当前角色和生效的节日外观，名称只随角色变化。手选、关闭和跟随节日共用同一套判断 |
+
+**桌面快捷方式识别。** Windows 和 Linux 的 `desktop_icon_paths()` 按已登记的节日 ID 为两位角色列出内置 ICO 路径。macOS 通过写入标记和图标摘要识别小助手改过的 Finder 替身。跨日或重启后仍需识别旧节日头像，才能在跟随节日时恢复日常图标。跳过用户自定义的入口。
+
+**Android 启动器接入。** 新增节日头像时，以圣诞节为例核对三处。
+
+1. 在 `EvernightArtwork.kt` 的 `brandLogoResource()` 中接入两位角色的节日头像，在 `res/mipmap-anydpi-v26/` 为三月七和长夜月分别提供自适应图标。
+2. 在 `AndroidManifest.xml` 中为每个新图标声明指向 `.LauncherActivity` 的 `activity-alias`，沿用对应角色的名称，新别名默认关闭。
+3. 在 `LauncherIcon.kt` 的 `launcherByLogo` 中，将每个可选头像的 `R.drawable` 资源 ID 映射到对应别名。
 
 页面按用途取图，避免在每个页面重复判断活动名称。缓存键包含会影响该图的活动、变体、显示模式、实际姿势和缩放信息。换装时保留窗口、输入、滚动位置和任务进度。节期内切换基础主题时，装饰随之变化。节期结束后保留用户最后的主题选择。
 
@@ -175,11 +184,16 @@ uv run pytest tests/test_module/test_settings_document_paths.py
 在已配置构建环境的 `Android/` 目录运行以下命令。macOS 和 Linux 使用 `./gradlew`。
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest --tests 'top.m7a.ui.*'
+.\gradlew.bat :app:testDebugUnitTest --tests 'top.m7a.ui.*' --tests 'top.m7a.LauncherIconTest'
 .\gradlew.bat :app:assembleDebug
 ```
 
 实测日常与节期的浅色、深色和长夜。切换自定义背景、窗口缩放及人偶姿势，检查长按、连点、移出取消、关闭动画、读屏名称和隐藏后的点击区。另查打包资源、托盘及无界面通知，确认换装前后输入和运行中的任务都保留。
+
+**系统入口验收。** 手选节日后确认节后仍保留装扮，节期内关闭时应恢复日常头像。选择「跟随节日」后检查跨日和重启时的换装与恢复。每种模式下都切换一次普通主题和长夜。
+
+- 桌面端用临时快捷方式分别测试两项都关、仅图标、仅名称和两项都开。核对未开启的字段及自定义入口保持原样。
+- Android 分别核对桌面入口和最近任务的图标与名称。若刚切换时仍显示旧图，记录应用内生效外观和已启用的别名，保持设置不变再次打开，区分选图错误与系统缓存延迟。
 
 ## 官网外观
 
