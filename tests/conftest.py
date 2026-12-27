@@ -33,6 +33,15 @@ def isolated_layout(tmp_path, monkeypatch):
     return layout
 
 
+@pytest.fixture
+def legacy_epic_only(tmp_path, monkeypatch):
+    """只读取 tmp_path 下的旧版 Epic 清单，不受本机 Epic 安装影响。"""
+    from utils import epic_install
+    monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setattr(epic_install, "_registry_records", lambda: ())
+
+
 @pytest.fixture(scope="session")
 def compiled_locales():
     """供运行时测试读取的五种语言，从当前 .po 编译一次。"""
