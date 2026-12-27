@@ -9,7 +9,7 @@ from module.content_visibility import Visibility
 from module.connection_values import configured_backend
 from module.content_pages import GROUP_BY_ID, PAGES, PAGE_BY_ID
 from module.docs.catalog import SEARCHABLE
-from module.localization import get_current_language, tr
+from module.localization import get_current_language, tr, trc
 from module.localization.languages import available_languages
 from module.navigation import TOP_PAGES
 from module.settings_registry import SETTINGS, Scope, part_value
@@ -154,6 +154,13 @@ def current_value(item, config):
         return tr("共 {count} 项").format(count=len(value))
     if key == "ui_language":
         return {v: k for k, v in available_languages().items()}.get(value, tr("自动"))
+    if key == "ui_holiday_theme":
+        from utils.holiday import HOLIDAY_OFF, holiday_options, normalize_holiday_preference
+
+        pref = normalize_holiday_preference(value)
+        if pref == HOLIDAY_OFF:
+            return trc("holiday_theme", "关闭")
+        return tr(dict(holiday_options())[pref])
     if key == "browser_scale_factor" and isinstance(value, (int, float)) and value != 1:
         return f"{value:.0%}"
     if key == "weekly_divergent_level" and type(value) is int and 1 <= value <= 6:

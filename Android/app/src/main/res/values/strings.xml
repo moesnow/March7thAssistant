@@ -1159,6 +1159,11 @@
     <string name="theme_system">跟随系统</string>
     <string name="theme_light">浅色</string>
     <string name="theme_dark">深色</string>
+    <string name="settings_holiday_theme">节日限定外观</string>
+    <string name="settings_holiday_theme_summary">按日期自动切换节日外观，也可手动指定或关闭</string>
+    <string name="holiday_auto">跟随节日</string>
+    <string name="holiday_off">关闭</string>
+    <string name="holiday_christmas">圣诞节</string>
     <string name="settings_system">系统</string>
     <string name="settings_notification">通知</string>
     <string name="settings_notification_on">已允许，可以在通知栏查看进度和停止</string>

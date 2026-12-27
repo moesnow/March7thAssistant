@@ -14959,3 +14959,24 @@ msgstr "查看快捷配置"
 #: app/content/task_model.py:194
 msgid "当前职级难度下仍在使用通用策略，可能会导致通关失败。建议改用高难度快捷配置或更换阵容策略。"
 msgstr "当前职级难度下仍在使用通用策略，可能会导致通关失败。建议改用高难度快捷配置或更换阵容策略。"
+
+#: app/card/comboboxsettingcard2.py:136
+msgid "节日限定外观"
+msgstr "节日限定外观"
+
+#: app/card/comboboxsettingcard2.py:137
+msgid "按日期自动切换节日外观，也可手动指定或关闭"
+msgstr "按日期自动切换节日外观，也可手动指定或关闭"
+
+#: utils/holiday.py:46
+msgid "跟随节日"
+msgstr "跟随节日"
+
+#: app/card/comboboxsettingcard2.py:128
+msgctxt "holiday_theme"
+msgid "关闭"
+msgstr "关闭"
+
+#: utils/holiday.py:32
+msgid "圣诞节"
+msgstr "圣诞节"

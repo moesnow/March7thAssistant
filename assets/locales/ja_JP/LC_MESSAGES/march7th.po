@@ -15117,3 +15117,24 @@ msgstr "クイック設定を見る"
 msgid "当前职级难度下仍在使用通用策略，可能会导致通关失败。建议改用高难度快捷配置或更换阵容策略。"
 msgstr ""
 "現在のランク難易度で汎用戦略が選択されているため、クリアに失敗する可能性があります。高難易度向けのクイック設定または別の編成戦略への変更をおすすめします。"
+
+#: app/card/comboboxsettingcard2.py:136
+msgid "节日限定外观"
+msgstr "イベント限定外観"
+
+#: app/card/comboboxsettingcard2.py:137
+msgid "按日期自动切换节日外观，也可手动指定或关闭"
+msgstr "日付に合わせて自動で切り替えるか、手動で選択またはオフにできます"
+
+#: utils/holiday.py:46
+msgid "跟随节日"
+msgstr "イベントに合わせる"
+
+#: app/card/comboboxsettingcard2.py:128
+msgctxt "holiday_theme"
+msgid "关闭"
+msgstr "オフ"
+
+#: utils/holiday.py:32
+msgid "圣诞节"
+msgstr "クリスマス"

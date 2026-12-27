@@ -268,6 +268,7 @@ internal fun demoFrom(intent: Intent): Demo? {
         pageArg = intent.getStringExtra("page_arg"),
         homeTask = TaskId.entries.firstOrNull { it.name == intent.getStringExtra("home") },
         unofficialSignaturePrompt = name == "unofficial-signature" || intent.getBooleanExtra("unofficial_signature", false),
+        holiday = intent.getStringExtra("holiday"),
     )
 }
 

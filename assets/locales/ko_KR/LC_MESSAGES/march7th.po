@@ -15146,3 +15146,24 @@ msgid "当前职级难度下仍在使用通用策略，可能会导致通关失�
 msgstr ""
 "현재 직급 난이도에서 범용 전략을 사용 중이어서 클리어에 실패할 수 있습니다. 고난이도 빠른 설정을 적용하거나 다른 조합 전략으로 "
 "변경하는 것을 권장합니다."
+
+#: app/card/comboboxsettingcard2.py:136
+msgid "节日限定外观"
+msgstr "기념일 한정 모양"
+
+#: app/card/comboboxsettingcard2.py:137
+msgid "按日期自动切换节日外观，也可手动指定或关闭"
+msgstr "날짜에 따라 자동으로 전환하거나 직접 선택 또는 끌 수 있습니다"
+
+#: utils/holiday.py:46
+msgid "跟随节日"
+msgstr "기념일 따르기"
+
+#: app/card/comboboxsettingcard2.py:128
+msgctxt "holiday_theme"
+msgid "关闭"
+msgstr "끄기"
+
+#: utils/holiday.py:32
+msgid "圣诞节"
+msgstr "크리스마스"

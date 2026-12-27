@@ -265,6 +265,7 @@ TABLE_SOURCES = [
     ("module/update/version_check.py", (("_CDK_ERROR_MESSAGES", None),)),
     # 任务名常量存中文原文（msgid），显示时才 tr()
     ("utils/tasks.py", (("AVAILABLE_TASKS", None), ("CLI_ONLY_TASKS", None), ("UNSUPPORTED_TASK", None))),
+    ("utils/holiday.py", (("HOLIDAY_MODE_LABELS", None),)),
     ("tasks/weekly/currency_wars_strategy.py", (("STRATEGY_NAMES", None),)),
 ]
 
@@ -342,6 +343,7 @@ def collect_table_literals() -> tuple[set[str], dict[str, str]]:
         "module/special_catalog.py": {"SpecialTask": (1, 3, 4)},
         "module/settings_registry.py": {"_plan": (1,), "_global": (1,)},
         "module/game_clients.py": {"AdbGameClient": (1, 2)},
+        "utils/holiday.py": {"HolidayTheme": (1,)},
     }
     for rel, specs in constructors.items():
         for node in ast.walk(ast.parse((ROOT / rel).read_text(encoding="utf-8"))):

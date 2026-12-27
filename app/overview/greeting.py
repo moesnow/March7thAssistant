@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QVBoxLayout, QW
 from qfluentwidgets import BodyLabel, DropDownPushButton, FluentIcon as FIF, PrimaryPushButton, PushButton, \
     isDarkTheme, setCustomStyleSheet
 
-from app.common.christmas import christmas_clock, is_christmas
+from app.common.holiday import current_holiday, holiday_clock
 from app.common.design_tokens import DARK, EVERNIGHT_RED, LIGHT
 from app.common.fonts import ui_font_css
 from app.common.mascot import Mascot, load_mascot, mascot_path, with_mascot_hat
@@ -109,7 +109,7 @@ class MascotWidget(QWidget):
         self.animation.setEndValue(float(BOUNCE_MS))
         self.animation.setDuration(BOUNCE_MS)
         self.animation.valueChanged.connect(self._advance)
-        christmas_clock().changed.connect(self._reload)
+        holiday_clock().changed.connect(self._reload)
 
     def setPose(self, pose, *, evernight=False):
         if (pose, evernight) != (self._pose, self._evernight) or self._pixmap.isNull():
@@ -151,7 +151,7 @@ class MascotWidget(QWidget):
         night = "/evernight/" in path
         landmarks = EVERNIGHT_LANDMARKS if night else MARCH_LANDMARKS
         crown, self._footX = landmarks.get(pose, (0, 0.5))
-        holiday = is_christmas()
+        holiday = current_holiday()
         key = f"overview-mascot:{Path(path).absolute()}:{ratio}:{holiday}"
         cached = QPixmapCache.find(key)
         if cached is not None:
@@ -169,7 +169,7 @@ class MascotWidget(QWidget):
         pixmap = _trim_overview_art(pixmap, pose, umbrella=False)
         if holiday:
             # 先量原画再戴帽，鞋底和人物比例不动。点击轮廓随最终图一起重算。
-            pixmap = with_mascot_hat(pixmap, path, expand=True)
+            pixmap = with_mascot_hat(pixmap, path, expand=True, holiday=holiday)
         pixmap.setDevicePixelRatio(ratio)
         QPixmapCache.insert(key, pixmap)
         return pixmap
@@ -605,7 +605,7 @@ class GreetingCard(QWidget):
         self.setMinimumHeight(GREETING_MIN_HEIGHT)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(lambda pos: self.menuRequested.emit(self.mapToGlobal(pos)))
-        christmas_clock().changed.connect(self._refreshHoliday)
+        holiday_clock().changed.connect(self._refreshHoliday)
 
     def _refreshHoliday(self):
         self.crossfade.finish()
@@ -772,8 +772,9 @@ class GreetingCard(QWidget):
         return min(self.width() * .46, 520)
 
     def _placeOrnament(self):
-        mode = self._mode() if is_christmas() and self._background.isNull() else None
-        self.ornament.place(mode, self._fadeFrom())
+        holiday = current_holiday() if self._background.isNull() else None
+        mode = self._mode() if holiday else None
+        self.ornament.place(mode, self._fadeFrom(), holiday=holiday)
 
     def _mode(self):
         if self._evernight:
@@ -795,7 +796,7 @@ class GreetingCard(QWidget):
             self._cover = (QSize(size), image.copy(x, y, size.width(), size.height()))
         return self._cover[1]
 
-    def _paintSurface(self, painter, mode, christmas):
+    def _paintSurface(self, painter, mode, holiday):
         rect = QRectF(self.rect())
         if not self._background.isNull():
             painter.drawImage(rect.topLeft(), self._coverImage())
@@ -809,14 +810,14 @@ class GreetingCard(QWidget):
         paint_background(painter, rect, mode)
         paint_star_track(painter, rect, mode, rect.right() - OVERVIEW_ANCHOR_RIGHT,
                          fade_from=self._fadeFrom(), track_height=GREETING_MIN_HEIGHT,
-                         christmas=christmas)
+                         holiday=holiday)
 
     def _surfaceImage(self):
         size = self.size()
         ratio = self.devicePixelRatioF() or 1.0
         mode = self._mode()
-        christmas = is_christmas() and self._background.isNull()
-        key = (size, ratio, mode, self._background.cacheKey(), christmas)
+        holiday = current_holiday() if self._background.isNull() else None
+        key = (size, ratio, mode, self._background.cacheKey(), holiday)
         if self._surface_cache is not None and self._surface_cache[0] == key:
             return self._surface_cache[1]
 
@@ -827,7 +828,7 @@ class GreetingCard(QWidget):
         painter = QPainter(image)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         painter.setClipPath(self._clipPath())
-        self._paintSurface(painter, mode, christmas)
+        self._paintSurface(painter, mode, holiday)
         painter.end()
         self._surface_cache = (key, image)
         return image

@@ -15892,3 +15892,26 @@ msgstr ""
 "General Strategy is still selected at this Rank Difficulty, which may cause "
 "runs to fail. Consider switching to a high-difficulty Quick Preset or "
 "another lineup strategy."
+
+#: app/card/comboboxsettingcard2.py:136
+msgid "节日限定外观"
+msgstr "Holiday appearance"
+
+#: app/card/comboboxsettingcard2.py:137
+msgid "按日期自动切换节日外观，也可手动指定或关闭"
+msgstr ""
+"Switch holiday appearance automatically by date, choose one manually, or "
+"turn it off"
+
+#: utils/holiday.py:46
+msgid "跟随节日"
+msgstr "Follow holidays"
+
+#: app/card/comboboxsettingcard2.py:128
+msgctxt "holiday_theme"
+msgid "关闭"
+msgstr "Off"
+
+#: utils/holiday.py:32
+msgid "圣诞节"
+msgstr "Christmas"
