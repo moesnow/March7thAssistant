@@ -312,7 +312,7 @@ class Apocalyptic(BaseChallenge):
             return self.check_stellar_settlement(timeout)
         time.sleep(5)
         start_time = time.monotonic()
-        auto_battle = PCAutoBattleMonitor()
+        auto_battle = PCAutoBattleMonitor(legacy_threshold=0.8)
         while time.monotonic() - start_time < timeout:
             # 一节点完成
             if auto.find_element("./assets/images/apocalyptic/next_node.png", "image", 0.9):
@@ -350,7 +350,7 @@ class Apocalyptic(BaseChallenge):
         time.sleep(5)
         title_crop = (0.3, 0.15, 0.4, 0.3)
         start_time = time.monotonic()
-        auto_battle = PCAutoBattleMonitor()
+        auto_battle = PCAutoBattleMonitor(legacy_threshold=0.8)
         while time.monotonic() - start_time < timeout:
             if auto.find_element("失败", "text", crop=title_crop, include=True):
                 return False

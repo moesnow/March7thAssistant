@@ -18,6 +18,18 @@ PC_PAUSE_SEARCH_LEFT = 210
 # 相对 battle_pause.png 左上角偏移，在 1920x1080 下对应 (1728..1801, 26..70)，
 # 使外圈半透明胶囊上下边恰好落在 classify_combat_button 排除的首尾行。
 PC_AUTO_BOX_OFFSET = (-129, -56, -10, 34)
+_TEMPLATE_CACHE: dict[tuple[str, int], np.ndarray] = {}
+
+
+def _read_cached_template(path: str, flags: int = cv2.IMREAD_COLOR):
+    key = (path, flags)
+    cached = _TEMPLATE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    image = ImageUtils.read_image(path, flags)
+    if image is not None:
+        _TEMPLATE_CACHE[key] = image
+    return image
 
 
 def classify_combat_button(pixels):
@@ -144,8 +156,8 @@ def pc_auto_battle_status(auto):
         interpolation = cv2.INTER_AREA if pixels.shape[1] > 320 or pixels.shape[0] > 81 else cv2.INTER_CUBIC
         pixels = cv2.resize(pixels, (320, 81), interpolation=interpolation)
 
-    pause = ImageUtils.read_image(PC_PAUSE_TEMPLATE)
-    auto_icon = ImageUtils.read_image(PC_AUTO_ICON_TEMPLATE, cv2.IMREAD_GRAYSCALE)
+    pause = _read_cached_template(PC_PAUSE_TEMPLATE)
+    auto_icon = _read_cached_template(PC_AUTO_ICON_TEMPLATE, cv2.IMREAD_GRAYSCALE)
     if pause is None or auto_icon is None:
         return None
 
@@ -175,7 +187,7 @@ def pc_auto_battle_status(auto):
     return classify_combat_button(resized)
 
 
-def pc_auto_battle_disabled_hint(auto, config=None) -> bool:
+def pc_auto_battle_disabled_hint(auto, config=None, *, legacy_threshold: float = 0.9) -> bool:
     """检查 PC 战斗左下角角色详情键帽提示（仅手动战斗显示）。"""
     key = (
         config.get_game_hotkey("hotkey_character_details", "c")
@@ -184,7 +196,7 @@ def pc_auto_battle_disabled_hint(auto, config=None) -> bool:
     )
     if key == "c":
         if auto.find_element(
-            LEGACY_AUTO_DISABLED_TEMPLATE, "image", 0.9,
+            LEGACY_AUTO_DISABLED_TEMPLATE, "image", legacy_threshold,
             crop=LEGACY_AUTO_DISABLED_CROP, scale_range=(0.95, 1.05),
         ):
             return True
@@ -194,8 +206,9 @@ def pc_auto_battle_disabled_hint(auto, config=None) -> bool:
 class PCAutoBattleMonitor:
     """结合右上角自动战斗按钮状态与左下角提示，避免误判与重复误关自动战斗。"""
 
-    def __init__(self, *, confirm_off_frames: int = 2):
+    def __init__(self, *, confirm_off_frames: int = 2, legacy_threshold: float = 0.9):
         self.confirm_off_frames = max(1, int(confirm_off_frames))
+        self.legacy_threshold = float(legacy_threshold)
         self._off_streak = 0
 
     def reset(self):
@@ -216,7 +229,7 @@ class PCAutoBattleMonitor:
         if status is True:
             self._off_streak = 0
             return False, False
-        if check_hint and pc_auto_battle_disabled_hint(auto, config):
+        if check_hint and pc_auto_battle_disabled_hint(auto, config, legacy_threshold=self.legacy_threshold):
             self._off_streak = 0
             return True, True
         if status is False:
