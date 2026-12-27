@@ -193,6 +193,40 @@ class TaskPagesTest {
     }
 
     @Test
+    fun currencyWarsStrategyGuidanceMatchesDifficultyAndStrategy() {
+        assertFalse(CurrencyWarsDifficulty.LOWEST.isHigherDifficulty)
+        assertTrue(CurrencyWarsDifficulty.CURRENT.isHigherDifficulty)
+        assertTrue(CurrencyWarsDifficulty.HIGHEST.isHigherDifficulty)
+        assertTrue(CurrencyWarsDifficulty.PROMOTION_CAP.isHigherDifficulty)
+
+        val base = TaskConfig()
+        assertFalse(base.needsCurrencyWarsStrategyGuidance())
+        for (difficulty in listOf(
+            CurrencyWarsDifficulty.CURRENT,
+            CurrencyWarsDifficulty.HIGHEST,
+            CurrencyWarsDifficulty.PROMOTION_CAP,
+        )) {
+            val highDefault = base.copy(currencyWarsDifficulty = difficulty)
+            assertTrue(highDefault.needsCurrencyWarsStrategyGuidance())
+            assertTrue(shouldPromptCurrencyWarsStrategy(base, difficulty))
+            assertFalse(shouldPromptCurrencyWarsStrategy(highDefault, difficulty))
+            assertFalse(shouldPromptCurrencyWarsStrategy(highDefault, CurrencyWarsDifficulty.LOWEST))
+            assertFalse(highDefault.copy(currencyWarsStrategy = CurrencyWarsStrategy.S2_ANAXA_HIGH).needsCurrencyWarsStrategyGuidance())
+            assertFalse(highDefault.copy(currencyWarsStrategy = CurrencyWarsStrategy.S2_ANAXA_A820).needsCurrencyWarsStrategyGuidance())
+            assertFalse(highDefault.copy(currencyWarsInmatchGuide = true).needsCurrencyWarsStrategyGuidance())
+            assertFalse(shouldPromptCurrencyWarsStrategy(base.copy(currencyWarsStrategy = CurrencyWarsStrategy.S2_ANAXA_HIGH), difficulty))
+            assertFalse(shouldPromptCurrencyWarsStrategy(base.copy(currencyWarsInmatchGuide = true), difficulty))
+        }
+        // 所有快捷配置套用后都不会处于「高难度 + 通用策略」组合。
+        for (preset in CurrencyWarsPreset.entries) {
+            assertFalse(preset.applyTo(base).needsCurrencyWarsStrategyGuidance())
+        }
+        for (strategy in CurrencyWarsStrategy.entries) {
+            assertTrue(strategy.detail != 0)
+        }
+    }
+
+    @Test
     fun startBlockFollowsTheHomeButtonOrder() {
         val ready = TaskState(permission = PermissionState.READY)
         assertNull(startBlock(ready, null, idle = false))

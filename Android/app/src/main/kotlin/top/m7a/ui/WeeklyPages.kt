@@ -103,6 +103,9 @@ internal fun CurrencyWarsPage(context: PageContext) {
     val update = context.update
     val enabled = context.enabled
     var picker by rememberSaveable { mutableStateOf<CwPicker?>(null) }
+    var showStrategyGuidance by rememberSaveable { mutableStateOf(false) }
+    var showPresetPicker by rememberSaveable { mutableStateOf(false) }
+    var dismissedGuidance by rememberSaveable { mutableStateOf(false) }
     var advanced by rememberSaveable { mutableStateOf(false) }
     PageScaffold(
         tr(R.string.task_currency_wars), context,
@@ -118,6 +121,14 @@ internal fun CurrencyWarsPage(context: PageContext) {
         },
     ) {
         WeeklyIntro(M7Icons.Coins, tr(R.string.cw_intro), context.state.stamp(Stamp.CURRENCY_WARS))
+        if (config.needsCurrencyWarsStrategyGuidance()) {
+            Notice(
+                NoticeLevel.WARNING,
+                tr(R.string.cw_high_difficulty_default_notice),
+                actionLabel = if (enabled) tr(R.string.cw_view_presets) else null,
+                onAction = if (enabled) ({ showPresetPicker = true }) else null,
+            )
+        }
         PanelCard(padding = PaddingValues(0.dp)) {
             SwitchRow(
                 tr(R.string.include_main), config.currencyWarsEnable, { update(config.copy(currencyWarsEnable = it)) },
@@ -129,7 +140,10 @@ internal fun CurrencyWarsPage(context: PageContext) {
             val matched = CurrencyWarsPreset.entries.firstOrNull { it.matches(config) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (preset in CurrencyWarsPreset.entries) {
-                    ChoiceChip(tr(preset.title), preset == matched, enabled, Modifier.weight(1f)) { update(preset.applyTo(config)) }
+                    ChoiceChip(tr(preset.title), preset == matched, enabled, Modifier.weight(1f)) {
+                        dismissedGuidance = false
+                        update(preset.applyTo(config))
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -152,11 +166,16 @@ internal fun CurrencyWarsPage(context: PageContext) {
             RowDivider()
             SettingRow(
                 tr(R.string.cw_strategy), value = tr(config.currencyWarsStrategy.title),
+                summary = tr(config.currencyWarsStrategy.detail),
                 enabled = enabled, onClick = { picker = CwPicker.STRATEGY },
             )
             RowDivider()
             SwitchRow(
-                tr(R.string.cw_inmatch_guide), config.currencyWarsInmatchGuide, { update(config.copy(currencyWarsInmatchGuide = it)) },
+                tr(R.string.cw_inmatch_guide), config.currencyWarsInmatchGuide,
+                {
+                    if (it) dismissedGuidance = false
+                    update(config.copy(currencyWarsInmatchGuide = it))
+                },
                 summary = tr(R.string.cw_inmatch_guide_summary), enabled = enabled,
             )
             RowDivider()
@@ -212,18 +231,26 @@ internal fun CurrencyWarsPage(context: PageContext) {
         CwPicker.DIFFICULTY -> EnumDialog(
             tr(R.string.cw_difficulty), CurrencyWarsDifficulty.entries, config.currencyWarsDifficulty, { tr(it.title) },
             onSelect = {
+                val changed = it != config.currencyWarsDifficulty
                 update(config.copy(currencyWarsDifficulty = it))
                 close()
+                if (!it.isHigherDifficulty) {
+                    dismissedGuidance = false
+                } else if (changed && !dismissedGuidance && shouldPromptCurrencyWarsStrategy(config, it)) {
+                    showStrategyGuidance = true
+                }
             },
             onDismiss = ::close,
         )
         CwPicker.STRATEGY -> EnumDialog(
             tr(R.string.cw_strategy), CurrencyWarsStrategy.entries, config.currencyWarsStrategy, { tr(it.title) },
             onSelect = {
+                if (it != CurrencyWarsStrategy.DEFAULT) dismissedGuidance = false
                 update(config.copy(currencyWarsStrategy = it))
                 close()
             },
             onDismiss = ::close,
+            detail = { tr(it.detail) },
         )
         CwPicker.INVESTMENT -> EnumDialog(
             tr(R.string.cw_investment), CurrencyWarsInvestment.entries, config.currencyWarsInvestment, { tr(it.title) },
@@ -242,6 +269,46 @@ internal fun CurrencyWarsPage(context: PageContext) {
             onDismiss = ::close,
         )
         null -> {}
+    }
+    if (showStrategyGuidance && enabled) {
+        AlertDialog(
+            onDismissRequest = {
+                dismissedGuidance = true
+                showStrategyGuidance = false
+            },
+            icon = { Icon(M7Icons.Warning, null, tint = LocalBrand.current.warning) },
+            title = { Text(tr(R.string.cw_strategy_guide_title)) },
+            text = { Text(tr(R.string.cw_strategy_guide_body)) },
+            confirmButton = {
+                TextButton({
+                    showStrategyGuidance = false
+                    showPresetPicker = true
+                }) { Text(tr(R.string.cw_view_presets)) }
+            },
+            dismissButton = {
+                TextButton({
+                    dismissedGuidance = true
+                    showStrategyGuidance = false
+                }) { Text(tr(R.string.cw_keep_strategy)) }
+            },
+        )
+    }
+    if (showPresetPicker && enabled) {
+        val matched = CurrencyWarsPreset.entries.firstOrNull { it.matches(config) }
+        ChoiceDialog(
+            tr(R.string.cw_presets),
+            CurrencyWarsPreset.entries.map { CatalogItem(it.name, tr(it.title), tr(it.detail)) },
+            matched?.name,
+            onSelect = { name ->
+                CurrencyWarsPreset.entries.firstOrNull { it.name == name }?.let { preset ->
+                    dismissedGuidance = false
+                    update(preset.applyTo(config))
+                }
+                showPresetPicker = false
+            },
+            onDismiss = { showPresetPicker = false },
+            searchable = false,
+        )
     }
 }
 

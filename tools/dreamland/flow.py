@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Callable
 
 from tools.dreamland.battle import (
@@ -117,11 +118,17 @@ def _remaining_from_status(status: str, target: int) -> int:
     return 0
 
 
-def _ensure_hub(*, timeout: float = 75.0, echo: Callable[[str], None] | None = None) -> Frame:
+def _ensure_hub(*, timeout: float = 120.0, echo: Callable[[str], None] | None = None) -> Frame:
     """回到「『嗯呢』乐园交响！」活动主界面，顺带处理中途弹出的教学/关键帖/剧情。"""
     started = work_clock()
-    while work_clock() - started < timeout:
-        kind = enter_dreamland(timeout=max(15.0, timeout - (work_clock() - started)), echo=echo)
+    for _round in range(25):
+        if _round > 0 and work_clock() - started >= timeout:
+            break
+        enter_t0 = work_clock()
+        kind = enter_dreamland(timeout=max(20.0, timeout - (work_clock() - started)), echo=echo)
+        if work_clock() - enter_t0 >= 15.0 and kind in ("hub", "forum", "deep_dive", "signal_trace", "battle", "briefing", "victory", "defeat"):
+            # 前置剧情/短信/传送耗时较长，正常落地到已知活动界面后重新给后续界面切换留足预算。
+            started = work_clock()
         frame = wait_for_frame(20.0)
         lines = ocr_frame(frame)
         text = joined_text(lines)
@@ -130,18 +137,25 @@ def _ensure_hub(*, timeout: float = 75.0, echo: Callable[[str], None] | None = N
             if has_tutorial_modal(frame.bgr):
                 if handle_modal_or_banner(frame, lines, echo=echo) == "dismissed":
                     continue
-            # 活动主界面若有耀嘉音/邦布引导气泡（如演示深潜探索、无尽模式已开启），先点开深潜探索走完引导。
-            if "危机告一段落" in text or "演示一下如何进行深潜探索" in text:
+            # 活动主界面若有耀嘉音/邦布引导气泡（如演示深潜探索、无尽模式已开启），兼容跨行断词先点开深潜探索走完引导。
+            compact_text = re.sub(r"[\s|｜]+", "", text)
+            if (
+                "危机告一段落" in text
+                or "如何进行深潜探索" in text
+                or "演示一下如何进行深潜探索" in compact_text
+            ):
                 click_xy(frame, 1404, 598)
                 sleep_work(1.2)
                 continue
-            # 初次回到主界面时的强制「基地趣闻」气泡引导（「点击听听她们在聊什么。」）。
+            # 初次回到主界面时的强制「基地趣闻」气泡引导（「点击听听她们在聊什么。」及前置提示条）。
             if "听听" in text or "在聊什么" in text:
                 bubble = detect_hub_orange_bubble(frame.bgr)
                 if bubble is not None:
                     click_xy(frame, bubble[0], bubble[1])
                     if echo:
                         echo(f"点击主界面强制引导气泡 ({bubble[0]},{bubble[1]})")
+                    sleep_work(1.2)
+                    skip_story(max_seconds=45.0, echo=echo)
                 else:
                     boxes = detect_cyan_guide_boxes(frame.bgr)
                     if boxes:
@@ -149,13 +163,19 @@ def _ensure_hub(*, timeout: float = 75.0, echo: Callable[[str], None] | None = N
                         click_xy(frame, bx + bw / 2, by + bh / 2)
                         if echo:
                             echo(f"点击主界面青色引导框 ({bx + bw / 2:.0f},{by + bh / 2:.0f})")
-                sleep_work(1.2)
-                skip_story(max_seconds=45.0, echo=echo)
+                        sleep_work(1.2)
+                        skip_story(max_seconds=45.0, echo=echo)
+                    else:
+                        click_xy(frame, 960, 540)
+                        if echo:
+                            echo("点击屏幕中央推进主界面趣闻前置对话")
+                        sleep_work(1.0)
                 continue
             return frame
 
         if kind == "forum":
             if _handle_forum_key_post(frame, lines, echo=echo):
+                started = work_clock()
                 continue
             click_xy(frame, 1858, 65)
             sleep_work(1.0)
@@ -196,6 +216,7 @@ def _ensure_hub(*, timeout: float = 75.0, echo: Callable[[str], None] | None = N
             click_xy(frame, btn.cx if btn else 960, btn.cy if btn else 842)
             sleep_work(1.6)
             skip_story(max_seconds=45.0, echo=echo)
+            started = work_clock()
             continue
 
         if kind == "defeat":
@@ -208,19 +229,27 @@ def _ensure_hub(*, timeout: float = 75.0, echo: Callable[[str], None] | None = N
     raise RuntimeError("未能回到活动主界面")
 
 
-def read_limited_rewards(*, echo: Callable[[str], None] | None = None) -> RewardProgress:
-    """打开「限时奖励」读取 3 个分页的任务进度，读取完毕后退回活动主界面。"""
-    log = echo or (lambda _m: None)
+def _open_limited_rewards(*, echo: Callable[[str], None] | None = None) -> Frame:
+    """点击主界面「限时奖励」并轮询等待最多 4.5s（每 0.6s 校验一次），避免动画未完就调用 _ensure_hub 误关闭弹窗。"""
     for _ in range(3):
         hub = _ensure_hub(echo=echo)
         click_xy(hub, 111, 962)  # 限时奖励
-        sleep_work(1.0)
-        check = wait_for_frame(20.0)
-        check_text = joined_text(ocr_frame(check))
-        if "深潜专家" in check_text or "名誉传奇绳匠" in check_text:
-            break
-    else:
-        raise RuntimeError("未能打开「限时奖励」界面")
+        deadline = work_clock() + 4.5
+        while True:
+            sleep_work(0.6)
+            check = wait_for_frame(20.0)
+            check_text = joined_text(ocr_frame(check))
+            if "深潜专家" in check_text or "名誉传奇绳匠" in check_text:
+                return check
+            if work_clock() >= deadline:
+                break
+    raise RuntimeError("未能打开「限时奖励」界面")
+
+
+def read_limited_rewards(*, echo: Callable[[str], None] | None = None) -> RewardProgress:
+    """打开「限时奖励」读取 3 个分页的任务进度，读取完毕后退回活动主界面。"""
+    log = echo or (lambda _m: None)
+    _open_limited_rewards(echo=echo)
 
     progress = RewardProgress()
 
@@ -376,15 +405,42 @@ def collect_hub_bubbles(*, needed: int, echo: Callable[[str], None] | None = Non
     return collected
 
 
+def _is_deep_dive_list(frame: Frame, lines: list[OcrLine]) -> bool:
+    """判断当前是否仍停留在「深潜探索」区域列表页（尚未进入具体区域的「信号追踪」详情页）。"""
+    if inspect_screen(frame, lines) == "deep_dive":
+        return True
+    text = joined_text(lines)
+    return (
+        "剧情模式" in text
+        and "无尽模式" in text
+        and "开始深潜" not in text
+        and "信号追踪" not in text
+        and "狸狸情报网" not in text
+    )
+
+
+def _is_endless_tab_shown(frame: Frame, lines: list[OcrLine]) -> bool:
+    """判断「深潜探索」当前是否停留在「无尽模式」分页（视觉黄标 + OCR 兜底）。"""
+    if detect_endless_tab_active(frame.bgr):
+        return True
+    text = joined_text(lines)
+    return any(k in text for k in ("暂无记录", "最佳波次", "最高波次", "历史最高"))
+
+
 def _pick_next_story_chapter(
     lines: list[OcrLine],
     bgr=None,
+    *,
+    skip_chapters: set[str] | None = None,
 ) -> tuple[str, int, int] | None:
-    """从「深潜探索 -> 剧情模式」界面找出下一个尚未打满（无绿勾且已解锁）的区域。"""
+    """从「深潜探索 -> 剧情模式」界面找出下一个尚未打满（无绿勾、已解锁且未被跳过）的区域。"""
     unlocked: list[tuple[str, int, int]] = []
+    skipped = skip_chapters or set()
     all_cleared = True
 
     for name, aliases, rx, ry, total in CHAPTER_REGIONS:
+        if name in skipped:
+            continue
         if bgr is not None and chapter_cleared_checkmark(bgr, rx, ry):
             continue
         is_locked = any(
@@ -429,51 +485,103 @@ def run_story_chapters(*, max_stages: int = 14, echo: Callable[[str], None] | No
     """按顺序推进剧情模式全部未通关关卡，直到 10 关打完（遇到尾声回旋跑图则抛出 EpilogueWalkRequired）。"""
     log = echo or (lambda _m: None)
     retries = 0
+    skip_chapters: set[str] = set()
+    chapter_fails: dict[str, int] = {}
+    stay_in_deep_dive = False
+    last_ch_name = ""
 
     for _ in range(max_stages * 2):
-        hub = _ensure_hub(echo=echo)
-        click_xy(hub, 1404, 598)  # 深潜探索
-        sleep_work(2.2)  # 等待新区域解锁动画（绘世学院 / 千星沙滩）播完
+        dd: Frame | None = None
+        dd_lines: list[OcrLine] = []
+        sig: Frame | None = None
+        sig_lines: list[OcrLine] = []
+        ch_name = ""
 
-        dd = wait_for_frame(20.0)
-        dd_lines = ocr_frame(dd)
-        if handle_modal_or_banner(dd, dd_lines, echo=echo) == "dismissed":
-            dd = wait_for_frame(20.0)
-            dd_lines = ocr_frame(dd)
-        if "我们会在旅途中继续清除" in joined_text(dd_lines):
-            click_xy(dd, 960, 220)
-            sleep_work(0.8)
-            dd = wait_for_frame(20.0)
-            dd_lines = ocr_frame(dd)
+        if stay_in_deep_dive:
+            stay_in_deep_dive = False
+            fresh = wait_for_frame(20.0)
+            fresh_lines = ocr_frame(fresh)
+            if _is_deep_dive_list(fresh, fresh_lines):
+                dd, dd_lines = fresh, fresh_lines
+            elif find_line(fresh_lines, "开始深潜") is not None or "信号追踪" in joined_text(fresh_lines):
+                # 慢端/云游戏转场延迟：上一拍截到的是列表页旧帧，但 OCR 期间游戏已切进「信号追踪」，直接衔接不盲点旧坐标。
+                sig, sig_lines = fresh, fresh_lines
+                ch_name = last_ch_name
 
-        # 切换到「剧情模式」分页。
-        if detect_endless_tab_active(dd.bgr):
-            click_xy(dd, 796, 131)
-            sleep_work(0.9)
-            dd = wait_for_frame(20.0)
-            dd_lines = ocr_frame(dd)
+        if sig is None:
+            if dd is None:
+                hub = _ensure_hub(echo=echo)
+                click_xy(hub, 1404, 598)  # 深潜探索
+                sleep_work(2.2)  # 等待新区域解锁动画（绘世学院 / 千星沙滩）播完
+                dd = wait_for_frame(20.0)
+                dd_lines = ocr_frame(dd)
 
-        target = _pick_next_story_chapter(dd_lines, dd.bgr)
-        if target is None:
-            # 再等 1.5s 二次确认，防止章节解锁动画尚未播完。
-            sleep_work(1.5)
-            dd = wait_for_frame(20.0)
-            dd_lines = ocr_frame(dd)
-            target = _pick_next_story_chapter(dd_lines, dd.bgr)
-        if target is None:
-            log("剧情模式三大区域已全部通关")
-            click_xy(dd, 1858, 65)
-            sleep_work(0.9)
-            return True
+            if handle_modal_or_banner(dd, dd_lines, echo=echo) == "dismissed":
+                dd = wait_for_frame(20.0)
+                dd_lines = ocr_frame(dd)
+            if "我们会在旅途中继续清除" in joined_text(dd_lines):
+                click_xy(dd, 960, 220)
+                sleep_work(0.8)
+                dd = wait_for_frame(20.0)
+                dd_lines = ocr_frame(dd)
 
-        ch_name, rx, ry = target
-        log(f"进入剧情区域「{ch_name}」")
-        click_xy(dd, rx, ry)
-        sleep_work(1.6)
+            # 切换到「剧情模式」分页（视觉黄标 + OCR 兜底，避免停留在无尽模式分页误选区域）。
+            for _ in range(2):
+                if not _is_endless_tab_shown(dd, dd_lines):
+                    break
+                story_tab = find_line(dd_lines, "剧情模式", y_range=(60, 220))
+                tx, ty = (story_tab.cx, story_tab.cy) if story_tab is not None else (796, 131)
+                click_xy(dd, tx, ty)
+                sleep_work(0.9)
+                dd = wait_for_frame(20.0)
+                dd_lines = ocr_frame(dd)
+
+            target = _pick_next_story_chapter(dd_lines, dd.bgr, skip_chapters=skip_chapters)
+            if target is None and not skip_chapters:
+                # 再等 1.5s 二次确认，防止章节解锁动画尚未播完。
+                sleep_work(1.5)
+                dd = wait_for_frame(20.0)
+                dd_lines = ocr_frame(dd)
+                target = _pick_next_story_chapter(dd_lines, dd.bgr, skip_chapters=skip_chapters)
+            if target is None:
+                if skip_chapters:
+                    log(
+                        f"剧情模式剩余区域（{'、'.join(sorted(skip_chapters))}）未能进入详情或未找到「开始深潜」，"
+                        "退出深潜探索继续后续步骤"
+                    )
+                else:
+                    log("剧情模式三大区域已全部通关")
+                click_xy(dd, 1858, 65)
+                sleep_work(0.9)
+                return not skip_chapters
+
+            ch_name, rx, ry = target
+            last_ch_name = ch_name
+            click_x, click_y = float(rx), float(ry)
+            if chapter_fails.get(ch_name, 0) > 0:
+                aliases = next((al for n, al, _x, _y, _t in CHAPTER_REGIONS if n == ch_name), (ch_name,))
+                label = find_line(dd_lines, ch_name, *aliases, y_range=(220, 960))
+                if label is not None:
+                    click_x, click_y = label.cx, label.cy
+            log(f"进入剧情区域「{ch_name}」")
+            click_xy(dd, click_x, click_y)
+            sleep_work(1.6)
+
+            # 校验是否已真正离开「深潜探索」列表页；若仍停留在列表页则不点返回键（避免误退活动主页），按区域限次重试并跳过。
+            sig = wait_for_frame(20.0)
+            sig_lines = ocr_frame(sig)
+            if _is_deep_dive_list(sig, sig_lines):
+                fails = chapter_fails.get(ch_name, 0) + 1
+                chapter_fails[ch_name] = fails
+                if fails >= 2:
+                    skip_chapters.add(ch_name)
+                    log(f"点击「{ch_name}」后仍停留在深潜探索列表页（第 {fails} 次），跳过该区域")
+                else:
+                    log(f"点击「{ch_name}」后仍停留在深潜探索列表页（第 {fails} 次），留在列表页重试")
+                stay_in_deep_dive = True
+                continue
 
         # 在「信号追踪」界面点击未通关关卡的「开始深潜」。
-        sig = wait_for_frame(20.0)
-        sig_lines = ocr_frame(sig)
         start_btn = find_line(sig_lines, "开始深潜")
         if start_btn is None:
             new_badge = find_line(sig_lines, "新", exact=True, x_range=(50, 1250))
@@ -484,17 +592,50 @@ def run_story_chapters(*, max_stages: int = 14, echo: Callable[[str], None] | No
                 sig_lines = ocr_frame(sig)
                 start_btn = find_line(sig_lines, "开始深潜")
         if start_btn is None:
-            log(f"「{ch_name}」内未找到「开始深潜」（可能已全通），返回深潜探索重新检查")
+            if ch_name:
+                fails = chapter_fails.get(ch_name, 0) + 1
+                chapter_fails[ch_name] = fails
+                if fails >= 2:
+                    skip_chapters.add(ch_name)
+                    log(f"「{ch_name}」详情页仍未找到「开始深潜」（第 {fails} 次），返回深潜探索并跳过该区域")
+                else:
+                    log(f"「{ch_name}」内未找到「开始深潜」（第 {fails} 次），返回深潜探索重新检查")
             click_xy(sig, 1858, 65)
             sleep_work(1.0)
+            stay_in_deep_dive = True
             continue
+
+        skip_chapters.clear()
+        chapter_fails.clear()
+        last_ch_name = ""
         click_xy(sig, start_btn.cx, start_btn.cy)
         sleep_work(2.2)
 
-        # 连续推进当前关卡（含 3-3 -> 剧情 -> 3-4 -> 剧情 -> 巨大化鲨牙布二阶段直连）。
+        # 连续推进当前关卡（含 3-3 -> 剧情 -> 3-4 -> 剧情 -> 巨大化鲨牙布二阶段直连，以及 420s 超时重入透传卡槽）。
+        carry_combat: list[str] | None = None
+        carry_tactical: list[str] | None = None
+        carry_pool: bool | None = None
         while True:
-            outcome = run_battle(max_seconds=420.0, endless=False, echo=echo)
+            outcome = run_battle(
+                max_seconds=420.0,
+                endless=False,
+                known_combat=carry_combat,
+                known_tactical=carry_tactical,
+                known_pool=carry_pool,
+                allow_4star=(ch_name == "千星沙滩"),
+                echo=echo,
+            )
             log(f"剧情战斗结束：{outcome.status}（耗时 {outcome.elapsed}s，4星召唤 {outcome.summons_4star} 次）")
+            if outcome.status == "timeout":
+                after_to = wait_for_frame(20.0)
+                if inspect_screen(after_to, ocr_frame(after_to)) == "battle":
+                    carry_combat = outcome.picked_combat
+                    carry_tactical = outcome.picked_tactical
+                    carry_pool = outcome.is_pool
+                    continue
+            carry_combat = None
+            carry_tactical = None
+            carry_pool = None
             if outcome.status == "epilogue_walk":
                 raise EpilogueWalkRequired(
                     "主线 10 关已完成，尾声任务「『嗯呢』乐园交响·回旋」（应邀找到艾莲）需要在「二相乐园-二维市」手动跑图。"
@@ -571,9 +712,12 @@ def run_endless_for_targets(
             click_xy(dd, 960, 220)
             sleep_work(0.8)
             dd = wait_for_frame(20.0)
+            dd_lines = ocr_frame(dd)
 
-        if not detect_endless_tab_active(dd.bgr):
-            click_xy(dd, 1137, 131)  # 无尽模式
+        if not _is_endless_tab_shown(dd, dd_lines):
+            endless_tab = find_line(dd_lines, "无尽模式", y_range=(60, 220))
+            ex, ey = (endless_tab.cx, endless_tab.cy) if endless_tab is not None else (1137, 131)
+            click_xy(dd, ex, ey)  # 无尽模式
             sleep_work(0.9)
             dd = wait_for_frame(20.0)
 
@@ -583,6 +727,9 @@ def run_endless_for_targets(
 
         current_wave = 1
         carried_board: dict[tuple[int, int], tuple[int, int]] | None = None
+        carry_combat: list[str] | None = None
+        carry_tactical: list[str] | None = None
+        carry_pool: bool | None = None
         while current_wave <= 6:
             frame = wait_for_frame(25.0)
             lines = ocr_frame(frame)
@@ -604,10 +751,17 @@ def run_endless_for_targets(
                 endless=True,
                 prioritize_4star=(total_4star < need_4star),
                 carried_board=carried_board,
+                known_combat=carry_combat,
+                known_tactical=carry_tactical,
+                known_pool=carry_pool,
+                allow_4star=True,
                 echo=echo,
             )
             total_4star += outcome.summons_4star
             carried_board = outcome.board
+            carry_combat = outcome.picked_combat
+            carry_tactical = outcome.picked_tactical
+            carry_pool = outcome.is_pool
             log(
                 f"无尽第 {current_wave} 波结束：{outcome.status}，"
                 f"本波召唤 4 星 {outcome.summons_4star} 次（累计 {total_4star}）"
@@ -656,9 +810,7 @@ def claim_all_rewards(*, echo: Callable[[str], None] | None = None) -> int:
             break
 
     # 1. 限时奖励
-    hub = _ensure_hub(echo=echo)
-    click_xy(hub, 111, 962)
-    sleep_work(1.0)
+    _open_limited_rewards(echo=echo)
 
     for tab_name, tx, ty in REWARD_TABS:
         click_xy(wait_for_frame(15.0), tx, ty)

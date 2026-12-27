@@ -380,12 +380,29 @@ class CloudGameController(GameControllerBase):
             atexit.register(self._clean_at_exit)
             self._exit_cleanup_registered = True
 
+    def session_identity(self):
+        """返回当前活跃云游戏会话的稳定标识（Selenium 或 macOS WebKit），未连接时返回 None。"""
+        session = getattr(self, "_webkit_session", None)
+        if session is not None and session.is_connected():
+            client = getattr(session, "client", None)
+            if client is not None:
+                return (
+                    "cloud",
+                    "webkit",
+                    id(client),
+                    getattr(client, "pid", None),
+                    getattr(client, "port", None),
+                    getattr(client, "token", None),
+                )
+            return ("cloud", "webkit", id(session))
+        driver = getattr(self, "driver", None)
+        if driver is not None:
+            return ("cloud", id(driver))
+        return None
+
     def is_session_active(self) -> bool:
         """返回当前是否持有活跃的云游戏浏览器会话（Selenium 或 macOS WebKit）。"""
-        if getattr(self, "driver", None) is not None:
-            return True
-        session = getattr(self, "_webkit_session", None)
-        return bool(session is not None and session.is_connected())
+        return self.session_identity() is not None
 
     def dismiss_web_overlays(self) -> bool:
         """清理覆盖在云游戏视频层上的网页 DOM 弹窗（WebKit 生效，其他模式为安全空操作）。"""

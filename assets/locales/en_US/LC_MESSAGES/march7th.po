@@ -15758,7 +15758,7 @@ msgstr "Astra Yao"
 msgid "爻光·时若浮光"
 msgstr "Yao Guang • Fleeting Glow"
 
-#: app/overview/ornament.py:42
+#: utils/christmas.py:9
 msgid "摇一摇圣诞挂饰"
 msgstr "Shake the Christmas ornament"
 
@@ -15834,3 +15834,84 @@ msgstr "Skip Story"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "Automatically skips event cutscenes, dialogue, and anecdotes when enabled. Off by default (pauses passively until you finish watching). The story is genuinely fun, so skipping is not recommended"
+
+#: module/search/setting_text.py:209
+msgid "通用策略（仅推荐最低难度）"
+msgstr "General Strategy (Lowest Difficulty Only)"
+
+#: app/content/tasks/currencywars.py:26
+msgid "仅推荐最低难度使用；挑战较高难度请使用「快捷配置」或改选阵容策略"
+msgstr ""
+"Recommended for lowest difficulty only; use Quick Preset or another lineup "
+"strategy for higher difficulties"
+
+#: app/content/tasks/currencywars.py:28
+msgid "连击那刻夏阵容，适合刷晋升点、冲职级等较高难度"
+msgstr ""
+"Anaxa Combo lineup for higher difficulties such as Promotion Points and Rank"
+" Climb"
+
+#: app/content/tasks/currencywars.py:30
+msgid "A820 高难专用阵容；超频博弈时自动切换为连击那刻夏"
+msgstr ""
+"Dedicated lineup for A820; automatically switches to Anaxa Combo in "
+"Overclocked Game"
+
+#: app/content/tasks/currencywars.py:31
+msgid "实验性策略；如需常规高难阵容可使用「快捷配置」"
+msgstr ""
+"Experimental strategy; use Quick Preset for standard high-difficulty lineups"
+
+#: app/content/tasks/currencywars.py:37
+msgid "要一起调整阵容策略吗？"
+msgstr "Adjust Lineup Strategy Together?"
+
+#: app/content/tasks/currencywars.py:38
+msgid ""
+"当前使用的是通用策略，主要适用于最低难度。\n"
+"在较高难度下使用该策略，可能会导致通关失败。\n"
+"\n"
+"小三月已经为你准备好了更适合高难度的快捷配置，要试试看吗？"
+msgstr ""
+"You are currently using General Strategy, which is intended for the lowest difficulty.\n"
+"Using it on higher difficulties may cause runs to fail.\n"
+"\n"
+"March 7th has prepared Quick Presets better suited for higher difficulties. Would you like to check them out?"
+
+#: app/content/tasks/currencywars.py:44
+msgid "保持当前策略"
+msgstr "Keep Current Strategy"
+
+#: app/content/tasks/currencywars.py:43
+msgid "查看快捷配置"
+msgstr "View Quick Presets"
+
+#: app/content/task_model.py:194
+msgid "当前职级难度下仍在使用通用策略，可能会导致通关失败。建议改用高难度快捷配置或更换阵容策略。"
+msgstr ""
+"General Strategy is still selected at this Rank Difficulty, which may cause "
+"runs to fail. Consider switching to a high-difficulty Quick Preset or "
+"another lineup strategy."
+
+#: app/card/comboboxsettingcard2.py:136
+msgid "节日限定外观"
+msgstr "Holiday appearance"
+
+#: app/card/comboboxsettingcard2.py:137
+msgid "按日期自动切换节日外观，也可手动指定或关闭"
+msgstr ""
+"Switch holiday appearance automatically by date, choose one manually, or "
+"turn it off"
+
+#: utils/holiday.py:19
+msgid "跟随节日"
+msgstr "Follow holidays"
+
+#: app/card/comboboxsettingcard2.py:128
+msgctxt "holiday_theme"
+msgid "关闭"
+msgstr "Off"
+
+#: utils/christmas.py:8
+msgid "圣诞节"
+msgstr "Christmas"

@@ -23,27 +23,29 @@ class ChristmasTest {
             Triple(brandColors(true, false), R.drawable.christmas_dark_ornament, 34.06f),
             Triple(brandColors(true, true), R.drawable.christmas_evernight_ornament, 29.768f),
         )) {
-            assertEquals(image, brand.ornament.image)
+            val banner = Christmas.artwork.banner(brand.mode)
+            assertEquals(image, banner.ornament)
             for (scale in listOf(1f, .72f)) {
-                val pivot = brand.ornament.pivot(scale)
+                val pivot = banner.pivot(scale)
                 assertEquals(x * scale, pivot.x.value + 168f * scale, .001f)
                 assertEquals(17.275f * scale, pivot.y.value, .001f)
             }
         }
     }
 
+    private class FrameClock : MonotonicFrameClock {
+        private var ms = 0L
+        override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+            check(ms <= 1_000)
+            return onFrame(ms * 1_000_000).also { ms += 10 }
+        }
+    }
+
     @Test fun swingDecaysToRestAndRepeatedTapsStartFromTheCurrentAngle() {
         fun swing(from: Float): List<Float> {
-            val clock = object : MonotonicFrameClock {
-                var ms = 0L
-                override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
-                    check(ms <= 1_000)
-                    return onFrame(ms * 1_000_000).also { ms += 10 }
-                }
-            }
             val frames = mutableListOf<Float>()
-            runBlocking(clock) { swingOrnament(from) { angle, highlight ->
-                assertFalse(highlight)
+            runBlocking(FrameClock()) { swingOrnament(from) { angle, hold ->
+                assertEquals(frames.size < 30, hold)
                 frames.add(angle)
             } }
             assertEquals(91, frames.size) // 从 0 到 900 ms，每 10 ms 一帧。
@@ -60,17 +62,42 @@ class ChristmasTest {
         assertTrue(swing(frames[33])[10] > 0f)
     }
 
-    @Test fun disabledMotionOnlyFlashesAndReturnsToRest() {
+    @Test fun highlightStartsImmediatelyAndBrightensFromTheCurrentLevelOnRetap() {
+        fun fade(from: Float, lit: Boolean): List<Float> {
+            val frames = mutableListOf<Float>()
+            runBlocking(FrameClock()) { fadeOrnament(from, lit) { frames.add(it) } }
+            return frames
+        }
+        assertEquals(listOf(1f), fade(0f, true))
+        val dimming = fade(1f, false)
+        assertEquals(61, dimming.size)
+        assertEquals(.84375f, dimming[15], .0001f)
+        assertEquals(.5f, dimming[30], .0001f)
+        assertEquals(0f, dimming.last(), 0f)
+        val rising = fade(dimming[30], true)
+        assertEquals(10, rising.size)
+        assertEquals(dimming[30], rising.first(), 0f)
+        assertTrue(rising.zipWithNext().all { (a, b) -> a < b })
+        assertEquals(1f, rising.last(), 0f)
+    }
+
+    @Test fun disabledMotionHoldsHighlightWithoutSwingOrFade() {
         val reduced = object : MotionDurationScale { override val scaleFactor = 0f }
         val frames = mutableListOf<Pair<Float, Boolean>>()
-        runBlocking(reduced) { swingOrnament(8f) { angle, highlight -> frames.add(angle to highlight) } }
+        val highlights = mutableListOf<Float>()
+        runBlocking(reduced) {
+            swingOrnament(8f) { angle, hold -> frames.add(angle to hold) }
+            fadeOrnament(.5f, true) { highlights.add(it) }
+            fadeOrnament(1f, false) { highlights.add(it) }
+        }
         assertEquals(listOf(0f to true, 0f to false), frames)
+        assertEquals(listOf(1f, 0f), highlights)
     }
 
     @Test fun oneContinuousWindowAcrossFiveMidnightsEveryYear() {
         for (year in 2026..2027) {
             for (month in 1..12) {
-                val days = (23..28).filter { isChristmas(LocalDate.of(year, month, it)) }
+                val days = (23..28).filter { holidayOn(LocalDate.of(year, month, it))?.id == "christmas" }
                 assertEquals(if (month == 12) listOf(24, 25, 26, 27) else emptyList<Int>(), days)
             }
         }
@@ -80,8 +107,8 @@ class ChristmasTest {
             val next = before.plusSeconds(1)
             assertEquals(1_000L, millisToNextMidnight(before))
             assertEquals(1L, millisToNextMidnight(next.minusNanos(1)))
-            assertEquals(day != 23, isChristmas(before.toLocalDate()))
-            assertEquals(day != 27, isChristmas(next.toLocalDate()))
+            assertEquals(if (day == 23) null else HolidayKey("christmas"), holidayOn(before.toLocalDate()))
+            assertEquals(if (day == 27) null else HolidayKey("christmas"), holidayOn(next.toLocalDate()))
         }
     }
 
@@ -89,8 +116,8 @@ class ChristmasTest {
         val instant = Instant.parse("2026-12-27T16:01:00Z")
         val west = instant.atZone(ZoneId.of("America/Los_Angeles"))
         val east = instant.atZone(ZoneId.of("Asia/Shanghai"))
-        assertTrue(isChristmas(west.toLocalDate()))
-        assertFalse(isChristmas(east.toLocalDate()))
+        assertEquals(HolidayKey("christmas"), holidayOn(west.toLocalDate()))
+        assertNull(holidayOn(east.toLocalDate()))
         assertEquals(959 * 60_000L, millisToNextMidnight(west))
         assertEquals(1439 * 60_000L, millisToNextMidnight(east))
         val dst = ZonedDateTime.parse("2026-03-08T00:00:00-08:00[America/Los_Angeles]")
@@ -116,9 +143,9 @@ class ChristmasTest {
 
     @Test fun seasonalLogosAreCompleteImagesAndRestoreTheOriginalsAtMidnight() {
         for (day in 23..28) {
-            val christmas = isChristmas(LocalDate.of(2026, 12, day))
-            val ordinary = brandLogoResource(evernight = false, christmas = christmas)
-            val evernight = brandLogoResource(evernight = true, christmas = christmas)
+            val holiday = holidayOn(LocalDate.of(2026, 12, day))?.artwork
+            val ordinary = brandLogoResource(evernight = false, holiday = holiday)
+            val evernight = brandLogoResource(evernight = true, holiday = holiday)
             assertEquals(if (day in 24..27) R.drawable.christmas_brand_logo else R.drawable.brand_logo, ordinary)
             assertEquals(if (day in 24..27) R.drawable.christmas_evernight_logo else R.drawable.evernight_logo, evernight)
             assertNull(hatPlacement(ordinary))

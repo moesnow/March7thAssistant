@@ -237,6 +237,7 @@ def collect_code_literals() -> tuple[set[str], set[str], int]:
 #   - 键为元组表示只取这些 dict 键对应的值，避免把图标路径、task_id 等一起登记；
 #   - 必须用 AST 读取、绝不 import —— 否则会把 PySide6 / qfluentwidgets 拖进工具链。
 TABLE_SOURCES = [
+    ("utils/christmas.py", (("HOLIDAY_NAME", None), ("ORNAMENT_LABEL", None))),
     ("app/content/gacha_model.py", (("_HEADERS", None),)),
     ("app/search_popup.py", (("GROUP_LABELS", None),)),
     ("app/setting_interface.py", (("DESCRIPTIONS", None),)),
@@ -265,6 +266,7 @@ TABLE_SOURCES = [
     ("module/update/version_check.py", (("_CDK_ERROR_MESSAGES", None),)),
     # 任务名常量存中文原文（msgid），显示时才 tr()
     ("utils/tasks.py", (("AVAILABLE_TASKS", None), ("CLI_ONLY_TASKS", None), ("UNSUPPORTED_TASK", None))),
+    ("utils/holiday.py", (("HOLIDAY_MODE_LABELS", None),)),
     ("tasks/weekly/currency_wars_strategy.py", (("STRATEGY_NAMES", None),)),
 ]
 

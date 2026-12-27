@@ -14999,7 +14999,7 @@ msgstr "アストラ・ヤオ"
 msgid "爻光·时若浮光"
 msgstr "爻光・うたかたの時"
 
-#: app/overview/ornament.py:42
+#: utils/christmas.py:9
 msgid "摇一摇圣诞挂饰"
 msgstr "クリスマスの飾りを揺らす"
 
@@ -15068,3 +15068,73 @@ msgstr "ストーリーをスキップ"
 #: app/content/special/dreamland.py:10
 msgid "开启后自动跳过活动过场、剧情对话与趣闻；默认关闭，遇到剧情时等待看完后自动继续。本期剧情挺有意思的，不建议跳过"
 msgstr "オンにするとイベントのカットシーン・会話・基地の逸話を自動でスキップします。デフォルトはオフ（見終わるまで待機して自動再開）。今回のストーリーは面白いのでスキップ非推奨です"
+
+#: module/search/setting_text.py:209
+msgid "通用策略（仅推荐最低难度）"
+msgstr "汎用戦略（最低難易度のみ推奨）"
+
+#: app/content/tasks/currencywars.py:26
+msgid "仅推荐最低难度使用；挑战较高难度请使用「快捷配置」或改选阵容策略"
+msgstr "最低難易度のみ推奨。高難易度に挑む場合は「クイック設定」または専用編成戦略を選択してください"
+
+#: app/content/tasks/currencywars.py:28
+msgid "连击那刻夏阵容，适合刷晋升点、冲职级等较高难度"
+msgstr "連撃・アナイクス編成。昇格ポイント稼ぎや職級上げなどの高難易度向け"
+
+#: app/content/tasks/currencywars.py:30
+msgid "A820 高难专用阵容；超频博弈时自动切换为连击那刻夏"
+msgstr "A820 高難易度専用編成。オーバークロック対局では自動で連撃・アナイクスに切り替わります"
+
+#: app/content/tasks/currencywars.py:31
+msgid "实验性策略；如需常规高难阵容可使用「快捷配置」"
+msgstr "試験的な戦略です。通常の高難易度編成は「クイック設定」をご利用ください"
+
+#: app/content/tasks/currencywars.py:37
+msgid "要一起调整阵容策略吗？"
+msgstr "編成戦略も一緒に調整しますか？"
+
+#: app/content/tasks/currencywars.py:38
+msgid ""
+"当前使用的是通用策略，主要适用于最低难度。\n"
+"在较高难度下使用该策略，可能会导致通关失败。\n"
+"\n"
+"小三月已经为你准备好了更适合高难度的快捷配置，要试试看吗？"
+msgstr ""
+"現在は最低難易度向けの汎用戦略が選択されています。\n"
+"高難易度でこの戦略を使うと、クリアに失敗する可能性があります。\n"
+"\n"
+"三月なのかが高難易度向けのクイック設定を用意しました。確認してみますか？"
+
+#: app/content/tasks/currencywars.py:44
+msgid "保持当前策略"
+msgstr "現在の戦略を維持"
+
+#: app/content/tasks/currencywars.py:43
+msgid "查看快捷配置"
+msgstr "クイック設定を見る"
+
+#: app/content/task_model.py:194
+msgid "当前职级难度下仍在使用通用策略，可能会导致通关失败。建议改用高难度快捷配置或更换阵容策略。"
+msgstr ""
+"現在のランク難易度で汎用戦略が選択されているため、クリアに失敗する可能性があります。高難易度向けのクイック設定または別の編成戦略への変更をおすすめします。"
+
+#: app/card/comboboxsettingcard2.py:136
+msgid "节日限定外观"
+msgstr "イベント限定外観"
+
+#: app/card/comboboxsettingcard2.py:137
+msgid "按日期自动切换节日外观，也可手动指定或关闭"
+msgstr "日付に合わせて自動で切り替えるか、手動で選択またはオフにできます"
+
+#: utils/holiday.py:19
+msgid "跟随节日"
+msgstr "イベントに合わせる"
+
+#: app/card/comboboxsettingcard2.py:128
+msgctxt "holiday_theme"
+msgid "关闭"
+msgstr "オフ"
+
+#: utils/christmas.py:8
+msgid "圣诞节"
+msgstr "クリスマス"
