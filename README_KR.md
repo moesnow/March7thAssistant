@@ -1,6 +1,6 @@
 <div align="center">
   <h1 align="center">
-    <img src="./assets/screenshot/March7th.png" width="200">
+    <img src="https://raw.githubusercontent.com/moesnow/March7thAssistant/refs/heads/assets/readme-avatar/current.png" width="200" alt="March7thAssistant">
     <br/>
     March7thAssistant
   </h1>
@@ -48,7 +48,7 @@
 
 ## 화면 예시
 
-![README](assets/screenshot/README.png)
+![README](https://raw.githubusercontent.com/moesnow/March7thAssistant/refs/heads/assets/readme-avatar/desktop.png)
 
 ## 참고 사항
 

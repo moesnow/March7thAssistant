@@ -1,6 +1,6 @@
 <div align="center">
   <h1 align="center">
-    <img src="./assets/screenshot/March7th.png" width="200">
+    <img src="https://raw.githubusercontent.com/moesnow/March7thAssistant/refs/heads/assets/readme-avatar/current.png" width="200" alt="March7thAssistant">
     <br/>
     March7thAssistant
   </h1>
@@ -53,9 +53,9 @@
 
 ## 介面展示
 
-![README](assets/screenshot/README.png)
+![README](https://raw.githubusercontent.com/moesnow/March7thAssistant/refs/heads/assets/readme-avatar/desktop.png)
 
-![安卓版](assets/screenshot/README_Android.png)
+![安卓版](https://raw.githubusercontent.com/moesnow/March7thAssistant/refs/heads/assets/readme-avatar/android.png)
 
 ## 注意事項
 
