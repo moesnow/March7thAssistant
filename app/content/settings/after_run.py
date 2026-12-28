@@ -7,6 +7,7 @@ from app.card.switchsettingcard1 import SwitchSettingCard1
 from app.card.expandable_switch_setting_card import ExpandableComboBoxSettingCard
 from module.config import cfg
 from module.localization import tr
+from utils.desktop_twin import in_desktop_twin
 
 
 def build(host):
@@ -36,12 +37,15 @@ def build(host):
         "exit_after_failure",
         parent=host.card_parent,
     )
-    actions = {
-        tr('无'): 'None', tr('退出'): 'Exit',
-        tr('关机'): 'Shutdown', tr('睡眠'): 'Sleep', tr('休眠'): 'Hibernate', tr('重启'): 'Restart',
-        tr('注销'): 'Logoff', tr('关闭显示器'): 'TurnOffDisplay', tr('运行脚本'): 'RunScript', tr('循环'): 'Loop',
-    }
-    host.afterFinishCard = ExpandableComboBoxSettingCard(
+    twin = in_desktop_twin()
+    actions = {tr('无'): 'None', tr('退出'): 'Exit'}
+    if not twin:
+        actions.update({
+            tr('关机'): 'Shutdown', tr('睡眠'): 'Sleep', tr('休眠'): 'Hibernate', tr('重启'): 'Restart',
+            tr('注销'): 'Logoff', tr('关闭显示器'): 'TurnOffDisplay', tr('运行脚本'): 'RunScript', tr('循环'): 'Loop',
+        })
+    card_type = ComboBoxSettingCard2 if twin else ExpandableComboBoxSettingCard
+    host.afterFinishCard = card_type(
         "after_finish",
         FIF.POWER_BUTTON,
         tr('任务完成后'),
@@ -63,6 +67,8 @@ def build(host):
         "play_audio",
         parent=host.card_parent,
     )
+    if twin:
+        return host.finish("after_run")
     host.ScriptPathCard = PushSettingCard(
         tr('修改'),
         FIF.CODE,

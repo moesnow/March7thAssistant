@@ -511,3 +511,44 @@ def test_cleanup_stray_apps_in_session_protects_system_game_and_descendants(monk
     monkeypatch.setattr(dt, "owned_session_info", lambda ident: None)
     assert dt.cleanup_stray_apps_in_session(identity) == []
     assert terminated == []
+
+
+def test_launcher_task_uses_runex_for_gui_entry(monkeypatch, tmp_path):
+    import win32com.client
+    from utils import uac_free
+
+    monkeypatch.chdir(tmp_path)
+    snapshot = desktop_twin.paths.select(tmp_path, tmp_path / "custom").serialize()
+    monkeypatch.setenv(desktop_twin.paths.SESSION_ENV, snapshot)
+    entry = tmp_path / "app.py"
+    entry.touch()
+    scheduler = Mock()
+    root = scheduler.GetFolder.return_value
+    definition = scheduler.NewTask.return_value
+    action = definition.Actions.Create.return_value
+    registered = root.RegisterTaskDefinition.return_value
+    monkeypatch.setattr(win32com.client, "Dispatch", lambda _: scheduler)
+    monkeypatch.setattr(uac_free, "current_user_sid", lambda: "S-1-5-21-1234")
+    monkeypatch.setattr(desktop_twin, "owned_session_info", lambda _: SimpleNamespace(active=True))
+    monkeypatch.setattr(desktop_twin, "process_create_time", lambda _: 100.0)
+    launcher = desktop_twin.ScheduledLauncher()
+    launcher.start(SessionIdentity(7, 200))
+
+    assert definition.Principal.RunLevel == 1
+    assert action.Path == sys.executable
+    assert action.WorkingDirectory == str(tmp_path)
+    assert action.Arguments == list2cmdline([
+        str(entry), "--desktop-twin-session", "7", "200", str(os.getpid()), "100.0", "--data-session", snapshot,
+    ])
+    registered.RunEx.assert_called_once_with(None, 4, 7, "")
+    root.DeleteTask.assert_not_called()
+    task_name = root.RegisterTaskDefinition.call_args.args[0]
+    launcher.remove_registration()
+    root.DeleteTask.assert_called_once_with(task_name, 0)
+
+
+def test_normalize_desktop_twin_mode():
+    assert desktop_twin.normalize_desktop_twin_mode("game_only") == desktop_twin.DESKTOP_TWIN_MODE_GAME_ONLY
+    assert desktop_twin.normalize_desktop_twin_mode("desktop") == desktop_twin.DESKTOP_TWIN_MODE_DESKTOP
+    assert desktop_twin.normalize_desktop_twin_mode(None) == desktop_twin.DESKTOP_TWIN_MODE_DESKTOP
+    assert desktop_twin.normalize_desktop_twin_mode("unknown") == desktop_twin.DESKTOP_TWIN_MODE_DESKTOP

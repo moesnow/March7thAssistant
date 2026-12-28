@@ -210,8 +210,12 @@ class RunInterface(QWidget):
         return PAGES[self.stack.currentIndex()]
 
     def setDesktopTwinHosting(self, active):
-        # 桌面分身只运行游戏窗口，主界面的运行、重试和定时计划保持可用。
-        pass
+        self.currentPage.card.setDisabled(active)
+        self.historyPage.retryButton.setDisabled(active)
+        self.schedulePage.setDisabled(active)
+        self.segment.items["schedule"].setDisabled(active)
+        if active and self.page() == "schedule":
+            self.showPage("current")
 
     def showPage(self, key):
         if key not in PAGES:

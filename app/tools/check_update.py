@@ -220,7 +220,9 @@ class UpdateThread(NetworkCheckThread):
 
 def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False):
     """检查更新，并根据更新状态显示不同的信息或执行更新操作。"""
-    if getattr(self, "_quitting", False):
+    from utils.desktop_twin import in_desktop_twin
+
+    if getattr(self, "_quitting", False) or (in_desktop_twin() and (flag or silent)):
         return
 
     suppress_feedback = silent or (flag and not cfg.check_update)

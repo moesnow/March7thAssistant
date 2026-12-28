@@ -131,7 +131,8 @@ def test_external_yaml_refreshes_task_cards_notifications_and_open_search(window
 
 
 @pytest.mark.parametrize("window", [{"test_tray": True}], indirect=True)
-def test_tray_opens_current_settings_and_twin_keeps_pages_enabled(window, monkeypatch):
+def test_tray_opens_current_settings_and_twin_disables_new_pages(window, monkeypatch):
+    monkeypatch.setattr(window.runController, "setDesktopTwinHosting", Mock())
     monkeypatch.setattr(window.toolsInterface, "setDesktopTwinHosting", Mock())
     monkeypatch.setattr(cfg, "is_config_changed", lambda: False)
     monkeypatch.setattr(cfg, "writes_suspended", False)
@@ -140,10 +141,10 @@ def test_tray_opens_current_settings_and_twin_keeps_pages_enabled(window, monkey
     action = next(a for a in window.tray_icon.contextMenu().actions() if a.text() == localization.tr("设置"))
     window.setDesktopTwinHosting(True)
     try:
-        assert all(w.isEnabled() for w in (window.settingInterface, window.taskInterface,
-                                            window.accountsInterface, window.warpInterface))
-        assert window.warpInterface.transferButton.isEnabled()
-        assert action.isEnabled() and window._desktop_twin_notice.isVisible()
+        assert all(not w.isEnabled() for w in (window.settingInterface, window.taskInterface,
+                                                window.accountsInterface, window.warpInterface))
+        assert not window.warpInterface.transferButton.isEnabled()
+        assert not action.isEnabled() and window._desktop_twin_notice.isVisible()
     finally:
         window.setDesktopTwinHosting(False)
     action.trigger()

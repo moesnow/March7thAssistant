@@ -180,7 +180,7 @@ class RunHistory(QObject):
             return None
         parent = self.parent()
         twin_active = getattr(parent, "_desktop_twin_session", None) is not None
-        twin_hosting = bool(getattr(parent, "_desktop_twin_hosting", False))
+        twin_hosting = bool(getattr(parent, "_desktop_twin_game_only_hosting", False))
         effective_cfg = desktop_twin_effective_config(cfg, active=twin_active)
         account = "all" if entry.accounts else entry.account.uid if entry.account else None
         if (entry.page_task or entry.retry_step) and not entry.accounts and "account" not in record:

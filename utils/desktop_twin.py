@@ -19,9 +19,15 @@ from utils.windows_session import SessionIdentity, child_session_id, process_ses
 
 SESSION_ARG = "--desktop-twin-session"
 SESSION_ENV = "MARCH7TH_DESKTOP_TWIN"
+DESKTOP_TWIN_MODE_DESKTOP = "desktop"
+DESKTOP_TWIN_MODE_GAME_ONLY = "game_only"
 _CONNECTION_MUTEX = r"Global\March7thAssistant_DesktopTwin"
 _RDP_START_PROGRAM_MAX_LEN = 255
 DESKTOP_RESOLUTION = (1920, 1080)
+
+
+def normalize_desktop_twin_mode(value) -> str:
+    return DESKTOP_TWIN_MODE_GAME_ONLY if value == DESKTOP_TWIN_MODE_GAME_ONLY else DESKTOP_TWIN_MODE_DESKTOP
 
 
 class DesktopTwinError(RuntimeError):
@@ -696,6 +702,21 @@ class ScheduledLauncher:
         if info is None or not info.active:
             raise DesktopTwinError("桌面分身已断开或会话身份已变化")
         self._running = task.RunEx(None, 4, identity.session_id, "")  # TASK_RUN_USE_SESSION_ID
+
+    def start(self, identity):
+        """在目标子会话内启动完整桌面分身的小助手 GUI。"""
+        entry = launcher_path()
+        if not Path(entry).is_file():
+            raise DesktopTwinError("找不到小助手图形界面入口")
+        pid = os.getpid()
+        host_time = process_create_time(pid)
+        if not host_time:
+            raise DesktopTwinError("无法确认桌面分身的控制进程")
+        context = SessionContext(identity, pid, host_time)
+        program = sys.executable
+        args = [] if getattr(sys, "frozen", False) else [entry]
+        args += [SESSION_ARG, *context.as_args(), *paths.child_arguments()]
+        self.start_program(identity, program, args, working_dir=os.getcwd())
 
     def start_worker(self, identity, arguments):
         """在目标子会话内启动无窗口 CLI 任务进程。"""

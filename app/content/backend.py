@@ -8,6 +8,7 @@ from app.tools.adb_service import backend_changes, display_connection
 from module.config import cfg
 from module.game.playcover_transport import supported_platform
 from module.localization import tr
+from utils.desktop_twin import in_desktop_twin
 from utils.runs import read_active_run
 
 
@@ -62,7 +63,7 @@ def block_while_running(window, message):
 
 
 def switch_backend(window, value):
-    if value not in {o.value for o in options() if o.available}:
+    if in_desktop_twin() or value not in {o.value for o in options() if o.available}:
         return False
     connection = current()
     if connection.control_backend == value and not connection.error:
