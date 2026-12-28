@@ -11,8 +11,6 @@ import os
 import platform
 import re
 import sys
-import time
-import threading
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import quote, unquote, urljoin, urlsplit
@@ -31,6 +29,7 @@ from module.update.download_proxy import (
     get_update_requests_proxy_description,
 )
 from module.update.extractor import to_windows_long_path
+from module.update.mirror import API_PREFIXES, anonymous_auth, build_mirror_urls, probe_api
 from utils.version import Version
 
 
@@ -44,8 +43,12 @@ class UpdateInfo:
     sha256: str = ""      # 下载文件 SHA-256（如果更新源提供）
     release_note: str = ""   # 更新日志（Markdown）
     html_url: str = ""       # 发布页面 URL（仅 GitHub 来源有值）
-    api_base: str | None = ""  # GitHub API 地址（含镜像前缀），None 表示来自 Releases 页面
+    # api_base 标识 GitHub 摘要来源，None 表示官方 Releases 页面。
+    # API 镜像的 digest 仅作候选，不能代替官方摘要；后续镜像下载须以官方来源核验。
+    api_base: str | None = ""
     has_compatible_macos_dmg: bool | None = None  # 目标发布页是否包含兼容当前 macOS 的 .dmg；None 表示未查询资产列表（未知）
+    size: int = 0  # 安装包字节数，0 表示未知
+    mirror_urls: tuple[str, ...] = ()  # 未测速的完整镜像下载地址，不含直连 url
 
 
 class VersionCheckError(RuntimeError):
@@ -62,7 +65,7 @@ class VersionCheckError(RuntimeError):
 
 GITHUB_REPO = "moesnow/March7thAssistant"
 GITHUB_API_BASE = f"https://api.github.com/repos/{GITHUB_REPO}"
-GITHUB_API_BASES = (GITHUB_API_BASE, f"https://github.kotori.top/{GITHUB_API_BASE}")
+GITHUB_API_BASES = tuple((prefix or "") + GITHUB_API_BASE for prefix in API_PREFIXES)
 OFFICIAL_DOWNLOAD_URL = "https://m7a.top"
 
 _GITHUB_API_URLS = [base + "/releases/latest" for base in GITHUB_API_BASES]
@@ -143,47 +146,23 @@ def _find_fastest_api(
     timeout: int = 5,
     *, http=requests,
 ) -> str:
-    """并发测速，返回最快的镜像 URL；全部失败时回退到第一个。"""
-
-    stop_event = threading.Event()
-
-    def _ping(url: str) -> tuple[str, float | None]:
-        if stop_event.is_set():
-            return url, None
-        try:
-            start = time.monotonic()
-            resp = http.head(
-                url,
-                timeout=timeout,
-                allow_redirects=True,
-                proxies=proxies,
-            )
-            if stop_event.is_set():
-                return url, None
-            elapsed = time.monotonic() - start
-            if resp.status_code == 200:
-                return url, elapsed
-        except Exception:
-            pass
-        return url, None
-
+    """并发 GET 验证发布信息；已有可用结果时不等待慢源超时。"""
     executor = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(5, len(urls))))
-    futures = {executor.submit(_ping, url): url for url in urls}
-
     try:
-        for future in concurrent.futures.as_completed(futures):
-            url, elapsed = future.result()
-            if elapsed is not None:
-                stop_event.set()
-                executor.shutdown(wait=False, cancel_futures=True)
-                return url
-    except Exception:
-        stop_event.set()
+        futures = {
+            executor.submit(probe_api, None, url, timeout=timeout, http=http, proxies=proxies): url
+            for url in urls
+        }
+        pending = set(futures)
+        while pending:
+            done, pending = concurrent.futures.wait(pending, return_when=concurrent.futures.FIRST_COMPLETED)
+            results = [(future.result(), futures[future]) for future in done]
+            valid = [(result.latency, urls.index(url), url) for result, url in results if result.ok]
+            if valid:
+                return min(valid)[2]
+        return urls[0]
+    finally:
         executor.shutdown(wait=False, cancel_futures=True)
-        raise
-
-    executor.shutdown(wait=False)
-    return urls[0]
 
 
 def pick_asset(assets: list[dict], full: bool = True) -> dict | None:
@@ -450,6 +429,8 @@ def _check_github(
             auth = {}
             if auth_headers and api_url == urls[0]:
                 auth = {"headers": auth_headers, "allow_redirects": False}
+            elif isinstance(http, requests.Session):
+                auth = {"auth": anonymous_auth, "allow_redirects": False}
             resp = http.get(api_url, timeout=10, proxies=proxies, **auth)
             if resp.status_code == 403:
                 break
@@ -510,6 +491,11 @@ def _check_github(
         raise VersionCheckError(f"{message} · {error}", reason=f"{message} · {reason}") from error
 
 
+def _asset_size(asset: dict) -> int:
+    value = asset.get("size")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
 def _github_update_info(version: str, assets: list[dict] | None, full: bool, *,
                         html_url: str, release_note: str = "", api_base: str | None = None,
                         require_asset: bool = True, allow_missing_asset: bool = False) -> UpdateInfo:
@@ -559,6 +545,8 @@ def _github_update_info(version: str, assets: list[dict] | None, full: bool, *,
             html_url=html_url,
             api_base=api_base,
             has_compatible_macos_dmg=True,
+            size=_asset_size(asset),
+            mirror_urls=build_mirror_urls(download_url),
         )
 
     asset = pick_asset(assets or [], full=full)
@@ -578,6 +566,8 @@ def _github_update_info(version: str, assets: list[dict] | None, full: bool, *,
         release_note=release_note,
         html_url=html_url,
         api_base=api_base,
+        size=_asset_size(asset),
+        mirror_urls=build_mirror_urls(download_url),
     )
 
 
