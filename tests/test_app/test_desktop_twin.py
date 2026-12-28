@@ -112,7 +112,6 @@ def test_login_opens_gui_and_hide_keeps_session(qtbot, monkeypatch):
     parent = QWidget()
     qtbot.addWidget(parent)
     dialog = ui.DesktopTwinDialog(parent, Mock())
-    dialog._selected_mode = "game_only"
     dialog._login_started_at = 150
     dialog._connect_until = float("inf")
     dialog._rdp._events.logged_on = True
@@ -738,7 +737,6 @@ def test_recover_disconnected_session_from_new_window(qtbot, monkeypatch, sessio
     parent = QWidget()
     qtbot.addWidget(parent)
     dialog = ui.DesktopTwinDialog(parent, Mock())
-    dialog._selected_mode = "game_only"
     dialog._rdp.prepare = Mock()
     dialog._rdp.connect_child = Mock()
     dialog._rdp.dispose = Mock()

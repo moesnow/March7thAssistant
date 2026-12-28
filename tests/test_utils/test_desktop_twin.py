@@ -513,6 +513,7 @@ def test_cleanup_stray_apps_in_session_protects_system_game_and_descendants(monk
     assert terminated == []
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Task Scheduler COM")
 def test_launcher_task_uses_runex_for_gui_entry(monkeypatch, tmp_path):
     import win32com.client
     from utils import uac_free
