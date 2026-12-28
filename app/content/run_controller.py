@@ -1382,8 +1382,9 @@ class RunController(QObject):
             else:
                 target = self.process
                 target.terminate()
-                # 等待一段时间，如果还没结束就强制杀死
-                QTimer.singleShot(3000, lambda proc=target: self._forceKillProcess(proc))
+                # 等待一段时间，如果还没结束就强制杀死（仅针对原进程对象且仍在运行时）
+                if target is self.process and target.state() == QProcess.Running:
+                    QTimer.singleShot(3000, lambda proc=target: self._forceKillProcess(proc))
 
     def stopOwnedTasksOnExit(self):
         if not self._hasActiveStartedProcess():
@@ -1419,6 +1420,12 @@ class RunController(QObject):
 
     def _killProcessTree(self, pid):
         """杀死进程树（包括所有子进程）"""
+        proc = getattr(self, "process", None)
+        twin_sid = getattr(proc, "_desktop_twin_session_id", None) if proc is not None else None
+        if isinstance(twin_sid, int) and not isinstance(twin_sid, bool):
+            proc.kill()
+            self.appendLog(f"已终止分身任务进程树 (PID: {pid})\n")
+            return
         try:
             if sys.platform == 'win32':
                 import subprocess as sp
@@ -1575,6 +1582,10 @@ class RunController(QObject):
 
     def _pauseControlPath(self):
         """暂停指令文件路径（CLI 通过环境变量 MARCH7TH_CONTROL_FILE 读取同一路径）。"""
+        proc = getattr(self, "process", None)
+        control_file = getattr(proc, "control_file", None) if proc is not None else None
+        if isinstance(control_file, (str, os.PathLike)) and str(control_file):
+            return os.path.abspath(os.fspath(control_file))
         name = f'pause-{os.getpid()}.json' if in_desktop_twin() else 'pause.json'
         return os.path.abspath(os.path.join(paths.cache_dir(), name))
 
@@ -1892,7 +1903,10 @@ class RunController(QObject):
                             try:
                                 if os.name == 'nt':
                                     command = ['taskkill', '/IM', proc_name, '/F']
-                                    if in_desktop_twin():
+                                    twin_sid = getattr(process, "_desktop_twin_session_id", None)
+                                    if isinstance(twin_sid, int) and not isinstance(twin_sid, bool):
+                                        command += ['/FI', f'SESSION eq {twin_sid}']
+                                    elif in_desktop_twin():
                                         from utils.windows_session import process_session_id
                                         command += ['/FI', f'SESSION eq {process_session_id()}']
                                     sp.run(command, capture_output=True, creationflags=sp.CREATE_NO_WINDOW)

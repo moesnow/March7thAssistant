@@ -3818,3 +3818,102 @@ def test_desktop_twin_full_desktop_connect_skips_shell_override_and_cleanup(monk
     assert log_calls == [ident]
     assert opened == [True]
     dialog.sessionChanged.emit.assert_not_called()
+
+
+def test_run_controller_game_only_pause_resume_and_cooperative_stop(qtbot, tmp_path, monkeypatch):
+    import json
+    import os
+    from pathlib import Path
+    from PySide6.QtCore import QProcess
+    from app.content import run_controller as rc
+    from app.tools.desktop_twin_process import DesktopTwinProcess
+    from utils.pause import (
+        COMMAND_PAUSE,
+        COMMAND_RESUME,
+        COMMAND_STOP,
+        STATE_PAUSED,
+        STATE_RUNNING,
+        STATE_STOPPING,
+    )
+    from utils.windows_session import SessionIdentity
+
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    monkeypatch.setattr(rc.paths, "cache_dir", lambda: str(cache_dir))
+
+    controller = rc.RunController()
+    qtbot.addWidget(controller.parent()) if controller.parent() is not None else None
+    control_file = tmp_path / "run.control"
+    proc = DesktopTwinProcess(SessionIdentity(7, 700), "20261228-120000-abcd", str(control_file), controller)
+    proc._desktop_twin_session_id = 7
+    proc._state = QProcess.Running
+    proc._pid = 4321
+    proc.kill = Mock()
+
+    controller.process = proc
+    controller._pause_supported = True
+    controller._pause_state = STATE_RUNNING
+
+    assert controller._pauseControlPath() == os.path.abspath(str(control_file))
+
+    controller._onPauseToggle()
+    assert json.loads(control_file.read_text(encoding="utf-8"))["command"] == COMMAND_PAUSE
+    assert not (cache_dir / "pause.json").exists()
+
+    state_file = Path(str(control_file) + ".state")
+    state_file.write_text(json.dumps({"state": STATE_PAUSED}), encoding="utf-8")
+    controller._syncPauseState()
+    assert controller._pause_state == STATE_PAUSED
+
+    controller._onPauseToggle()
+    assert json.loads(control_file.read_text(encoding="utf-8"))["command"] == COMMAND_RESUME
+
+    scheduled = []
+    monkeypatch.setattr(rc.QTimer, "singleShot", lambda _ms, cb: scheduled.append(cb))
+    controller.stopTask()
+    assert json.loads(control_file.read_text(encoding="utf-8"))["command"] == COMMAND_STOP
+    assert scheduled
+
+    state_file.write_text(json.dumps({"state": STATE_STOPPING}), encoding="utf-8")
+    scheduled.pop(0)()
+    proc.kill.assert_called_once_with()
+    proc._timer.stop()
+
+
+def test_run_controller_kill_processes_scopes_to_desktop_twin_session(monkeypatch):
+    import os
+    import subprocess
+    from PySide6.QtCore import QProcess
+    from app.content import run_controller as rc
+
+    commands = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: commands.append(cmd))
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(rc, "in_desktop_twin", lambda: False)
+
+    # 1. 单游戏窗口分身进程：应按保存的 _desktop_twin_session_id 限定 SESSION 过滤
+    controller = rc.RunController()
+    twin_proc = SimpleNamespace(
+        _desktop_twin_session_id=7,
+        state=lambda: QProcess.NotRunning,
+        readAllStandardOutput=lambda: b"",
+        readAllStandardError=lambda: b"",
+        deleteLater=lambda: None,
+    )
+    controller.process = twin_proc
+    controller._pending_task_meta = {"kill_processes": ["Game.exe"], "notify": False}
+    controller._onProcessFinished(0, QProcess.NormalExit, twin_proc)
+    assert commands[-1] == ["taskkill", "/IM", "Game.exe", "/F", "/FI", "SESSION eq 7"]
+
+    # 2. 普通宿主进程：保持原有无 SESSION 过滤的命令
+    host_proc = SimpleNamespace(
+        state=lambda: QProcess.NotRunning,
+        readAllStandardOutput=lambda: b"",
+        readAllStandardError=lambda: b"",
+        deleteLater=lambda: None,
+    )
+    controller.process = host_proc
+    controller._pending_task_meta = {"kill_processes": ["Game.exe"], "notify": False}
+    controller._onProcessFinished(0, QProcess.NormalExit, host_proc)
+    assert commands[-1] == ["taskkill", "/IM", "Game.exe", "/F"]
