@@ -269,6 +269,7 @@ class MemoryOfChaos(BaseChallenge):
         crop = (0.2, 0.75, 0.6, 0.25) if allow_short_return else (0.25, 0.75, 0.5, 0.25)
         return_sent = False
         for _ in range(5):
+            self.dismiss_quick_clear_rewards()
             if screen.check_screen('memory_of_chaos'):
                 return
             # 角色无法战斗时，点击返回后还需要确认退出。
@@ -280,6 +281,7 @@ class MemoryOfChaos(BaseChallenge):
                     or auto.click_element("./assets/images/forgottenhall/back.png", "image", 0.9)):
                 return_sent = True
             time.sleep(2)
+        self.dismiss_quick_clear_rewards()
         if screen.check_screen('memory_of_chaos'):
             return
         raise RuntimeError("结算后返回混沌回忆失败，未确认回到关卡列表，已停止本次挑战")

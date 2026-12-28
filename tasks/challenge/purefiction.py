@@ -251,6 +251,7 @@ class PureFiction(BaseChallenge):
             if self.is_battle_active():
                 time.sleep(2)
                 continue
+            self.dismiss_quick_clear_rewards()
             if screen.check_screen('purefiction'):
                 return
             # 点击可能只跳过结算动画，不能以点击成功代替界面确认。
@@ -258,8 +259,10 @@ class PureFiction(BaseChallenge):
                 auto.click_element("./assets/images/purefiction/back.png", "image", 0.9)
             time.sleep(2)
 
-        if not self.is_battle_active() and screen.check_screen('purefiction'):
-            return
+        if not self.is_battle_active():
+            self.dismiss_quick_clear_rewards()
+            if screen.check_screen('purefiction'):
+                return
         log.error("结算后返回虚构叙事失败")
         raise RuntimeError("结算后返回虚构叙事失败")
 

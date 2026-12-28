@@ -795,6 +795,40 @@ def test_chaos_regular_retries_return_text_after_failed_click(chaos):
     assert len(attempts) == 2
 
 
+def test_chaos_quick_clear_retries_missing_button_before_next_level(chaos):
+    game, auto = chaos.context.game, chaos.auto
+    clicks = []
+
+    def find(target, kind, *args, **kwargs):
+        if game.page == 'animation':
+            return target.endswith('/back.png')
+        # 标题漏识别时，仍能利用同一帧的前置关卡说明。
+        if target == '视同3星通关所有前置':
+            assert kind == 'text' and kwargs['need_ocr'] is False and kwargs['include'] is True
+            return game.page == '快速通关'
+        return False
+
+    def click(target, kind, *args, **kwargs):
+        assert kind == 'text'
+        clicks.append(target)
+        if target == '返回忘却之庭':
+            game.page = '快速通关'
+        elif target == '确认' and game.page == '快速通关':
+            if clicks.count('确认') == 1:
+                return False
+            game.page = 'stages'
+        else:
+            pytest.fail(f'{game.page} 不应点击 {target}')
+        return True
+
+    auto.find_element.side_effect = find
+    auto.click_element.side_effect = click
+    assert chaos.owner.check_fight(3) is True
+    assert clicks == ['返回忘却之庭', '确认', '确认']
+    assert game.page == 'stages'
+    auto.press_key.assert_not_called()
+
+
 def test_chaos_incapacitated_retries_exit_confirmation_before_team_swap(chaos):
     game, auto = chaos.context.game, chaos.auto
     auto.find_element.side_effect = lambda target, *a, **kw: target.endswith(('/back.png', '/pause.png'))
