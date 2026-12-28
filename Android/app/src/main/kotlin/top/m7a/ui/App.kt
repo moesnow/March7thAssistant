@@ -220,6 +220,8 @@ internal class Demo(
     val homeTask: TaskId? = null,
     /** 预览非官方签名安装包启动警告弹窗。 */
     val unofficialSignaturePrompt: Boolean = false,
+    /** 节日限定外观偏好，--es holiday auto / off / christmas。 */
+    val holiday: String? = null,
 )
 
 internal class Navigator(

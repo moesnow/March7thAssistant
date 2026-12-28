@@ -379,6 +379,12 @@ class TaskHeader(SideActions, SimpleCardWidget):
             row.setValue(values.get(row.key))
         self.fitWidth()  # 状态和进度行变了，宽版需要的宽度也跟着变
 
+    def openPresetMenu(self):
+        if self.presetButton is None or not self.presetButton.isEnabled():
+            return False
+        self.presetButton._showMenu()
+        return True
+
     def _toggled(self, enabled):
         if not self.model.set_enabled(self.task.id, enabled):
             self.refresh()

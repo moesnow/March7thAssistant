@@ -387,8 +387,7 @@ internal fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FlowRow(
-                Modifier.fillMaxWidth().evernightBackground(alpha = 0.82f, snowy = LocalChristmas.current)
-                    .padding(horizontal = 4.dp),
+                Modifier.fillMaxWidth().evernightBackground(alpha = 0.82f).padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {

@@ -1172,3 +1172,38 @@ def test_webkit_session_keep_playing_throttles_and_runs_in_take_screenshot(monke
         session.keep_playing(force=True)
 
 
+def test_controller_session_identity_tracks_webkit_and_selenium_lifecycle():
+    ctrl = _make_controller(browser_type="webkit")
+    assert ctrl.driver is None
+    assert ctrl.is_session_active() is False
+    assert ctrl.session_identity() is None
+
+    session = WebKitCloudSession(ctrl)
+    ctrl._webkit_session = session
+    assert ctrl.is_session_active() is False
+    assert ctrl.session_identity() is None
+
+    session.client = WebKitHostClient(port=18080, token="tok-a", pid=None)
+    first_id = ctrl.session_identity()
+    assert ctrl.is_session_active() is True
+    assert first_id is not None
+
+    session.client = WebKitHostClient(port=18081, token="tok-b", pid=None)
+    second_id = ctrl.session_identity()
+    assert second_id is not None and second_id != first_id
+
+    session.client = None
+    assert ctrl.is_session_active() is False
+    assert ctrl.session_identity() is None
+
+    ctrl_chrome = _make_controller(browser_type="chrome")
+    driver = object()
+    ctrl_chrome.driver = driver
+    assert ctrl_chrome.is_session_active() is True
+    assert ctrl_chrome.session_identity() == ("cloud", id(driver))
+    ctrl_chrome.driver = None
+    assert ctrl_chrome.is_session_active() is False
+    assert ctrl_chrome.session_identity() is None
+
+
+

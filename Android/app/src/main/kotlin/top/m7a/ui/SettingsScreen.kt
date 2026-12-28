@@ -2,6 +2,7 @@ package top.m7a.ui
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,13 +14,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +43,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import top.m7a.CatalogItem
@@ -95,9 +101,7 @@ private fun ThemePicker(appearance: Appearance) {
         val equalFits = widths.max() + with(density) { 16.dp.roundToPx() } <= available / options.size
         val compact = widths.map { with(density) { maxOf(40.dp.toPx(), it + 4.dp.toPx()) } }
         val columns = if (equalFits || compact.sum() <= available) options.size else 2
-        val artwork = if (LocalEvernight.current) {
-            eveyArtwork(R.drawable.evey_wide, R.drawable.christmas_wide, LocalChristmas.current)
-        } else null
+        val artwork = eveyPainter(wide = true)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             options.chunked(columns).forEachIndexed { row, choices ->
                 val start = row * columns
@@ -106,6 +110,54 @@ private fun ThemePicker(appearance: Appearance) {
             }
         }
     }
+}
+
+@Composable
+private fun HolidayThemeRow(appearance: Appearance) {
+    val options = remember { holidayOptions() }
+    var menu by remember { mutableStateOf(false) }
+    val selectedLabel = tr(holidayOptionLabel(appearance.holidayTheme))
+    SettingRow(
+        tr(R.string.settings_holiday_theme),
+        icon = M7Icons.Sparkle,
+        summary = tr(R.string.settings_holiday_theme_summary),
+        onClick = { menu = true },
+        trailing = {
+            Box {
+                OutlinedButton(
+                    { menu = true },
+                    Modifier.widthIn(min = 88.dp),
+                    contentPadding = PaddingValues(start = 12.dp, end = 6.dp),
+                ) {
+                    Text(
+                        selectedLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(M7Icons.ExpandMore, null, Modifier.size(18.dp))
+                }
+                DropdownMenu(menu, { menu = false }) {
+                    for (option in options) {
+                        DropdownMenuItem(
+                            text = { Text(tr(option.label)) },
+                            onClick = {
+                                appearance.selectHoliday(option.id)
+                                menu = false
+                            },
+                            leadingIcon = {
+                                if (option.id == appearance.holidayTheme) {
+                                    Icon(M7Icons.Check, null)
+                                } else {
+                                    Spacer(Modifier.size(24.dp))
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -243,14 +295,18 @@ internal fun SettingsScreen(
         }
 
         SectionLabel(tr(R.string.settings_appearance))
-        PanelCard(modifier = Modifier.bringIntoViewRequester(themeCard)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconBadge(M7Icons.Palette)
-                Spacer(Modifier.width(14.dp))
-                Text(tr(R.string.settings_theme), style = MaterialTheme.typography.titleMedium)
+        PanelCard(modifier = Modifier.bringIntoViewRequester(themeCard), padding = PaddingValues(0.dp)) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(M7Icons.Palette)
+                    Spacer(Modifier.width(14.dp))
+                    Text(tr(R.string.settings_theme), style = MaterialTheme.typography.titleMedium)
+                }
+                Spacer(Modifier.height(12.dp))
+                ThemePicker(appearance)
             }
-            Spacer(Modifier.height(12.dp))
-            ThemePicker(appearance)
+            RowDivider()
+            HolidayThemeRow(appearance)
         }
 
         SectionLabel(tr(R.string.settings_system))

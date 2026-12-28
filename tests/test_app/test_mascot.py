@@ -136,6 +136,30 @@ def test_christmas_hats_cover_every_asset_without_changing_label_size(qapp, chri
         assert restored.toImage() == normal[path].toImage()
 
 
+def test_headwear_uses_actual_art_and_caches_each_variant(qapp, monkeypatch):
+    from app.common import mascot
+    from utils.holiday import HolidayKey
+
+    selected = []
+    load = mascot.holiday_image
+
+    def record(key, role, selector):
+        selected.append((key, role, selector))
+        return load(key, role, selector)
+
+    monkeypatch.setattr(mascot, "holiday_image", record)
+    monkeypatch.setattr(mascot, "current_holiday_key", lambda: active)
+    for variant in ("first", "second"):
+        active = HolidayKey("christmas", variant)
+        for pose, selector in ((Mascot.FULL, "evernight"), (Mascot.DIZZY, "default"),
+                               (Mascot.CLOUD, "default"), (Mascot.VIEWFINDER, "default")):
+            pixmap = load_mascot(pose, 120, evernight=True)
+            assert not pixmap.isNull()
+            assert load_mascot(pose, 120, evernight=True).cacheKey() == pixmap.cacheKey()
+            assert selected == [(active, "headwear", selector)]
+            selected.clear()
+
+
 def test_home_mascot_hat_keeps_feet_and_drag_position(qtbot, christmas_day):
     card = QWidget()
     qtbot.addWidget(card)

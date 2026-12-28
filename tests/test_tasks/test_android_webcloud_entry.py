@@ -1220,11 +1220,30 @@ def test_webcloud_dreamland_errors_are_step_failures_except_known_codes(entry, w
         bridge = Bridge()
         return run_task(entry, "DREAMLAND", bridge), bridge
 
-    # 活动脚本自己抛出的说明：写进这一步的失败原因，不当成程序出错。
-    for error in (RuntimeError("未能回到活动主界面"), dreamland.GameUnavailable("无法截取游戏画面")):
+    # 活动脚本自己抛出的说明（含前置失败 PrerequisiteRequired）：写进这一步的失败原因，不当成程序出错。
+    for error in (
+        RuntimeError("未能回到活动主界面"),
+        dreamland.GameUnavailable("无法截取游戏画面"),
+        dreamland.PrerequisiteRequired("请先手动完成前置任务「『嗯呢』乐园交响·序奏」"),
+    ):
         result, bridge = run(error)
         assert result == "task_failed"
         assert bridge.steps[-1] == ("二相乐园游梦记", "failed", f"二相乐园游梦记未完成：{error}")
+
+    # enter_dreamland 阶段抛出 PrerequisiteRequired 同样按步骤失败回退并展示清晰提示。
+    monkeypatch.setattr(
+        dreamland,
+        "enter_dreamland",
+        Mock(side_effect=dreamland.PrerequisiteRequired("请手动完成序奏并解锁深潜探索-二维市区")),
+    )
+    bridge = Bridge()
+    assert run_task(entry, "DREAMLAND", bridge) == "task_failed"
+    assert bridge.steps[-1] == (
+        "二相乐园游梦记",
+        "failed",
+        "二相乐园游梦记未完成：请手动完成序奏并解锁深潜探索-二维市区",
+    )
+    monkeypatch.setattr(dreamland, "enter_dreamland", lambda **_: "hub")
 
     # 云游戏断开保留错误码，代码错误仍按运行时异常上报。
     assert run(WebCloudError("webview_disconnected"))[0] == "webview_disconnected"

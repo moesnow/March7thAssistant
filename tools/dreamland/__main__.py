@@ -4,7 +4,14 @@ from __future__ import annotations
 import argparse
 import sys
 
-from tools.dreamland import EpilogueWalkRequired, enter_dreamland, fast_input, prepare_game, run_flow
+from tools.dreamland import (
+    EpilogueWalkRequired,
+    PrerequisiteRequired,
+    enter_dreamland,
+    fast_input,
+    prepare_game,
+    run_flow,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,6 +40,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if completed else 1
         except EpilogueWalkRequired as err:
             echo(f"[需要手动跑图] {err}")
+            return 2
+        except PrerequisiteRequired as err:
+            echo(f"[需要手动完成前置] {err}")
             return 2
 
 

@@ -1,0 +1,142 @@
+/* 圣诞外观。装饰沿用客户端设计，大图使用网页压缩版，只有挂饰响应点击。 */
+.christmas .brand img,.christmas .toast img,.christmas .ph-app img,.christmas .ph-ntf img{content:var(--christmas-avatar,normal)}
+.christmas .nav .btn-sm{position:relative}
+.christmas .nav .btn-sm::after{content:"";position:absolute;top:-15px;right:-16px;width:34px;height:34px;background:var(--christmas-pom,none) center/contain no-repeat;pointer-events:none}
+@media (max-width:919px){.christmas .nav .btn-sm::after{right:-10px;width:28px;height:28px}}
+/* 官网和客户端使用相同的横向三色渐变，右侧叠加冬季底色。 */
+.christmas .hero{
+  --greeting:linear-gradient(90deg,#fdeef5,#f7eefa 55%,#eef4fd);
+  --winter:linear-gradient(90deg,#d4edf500,#d4edf5cd);
+  --glow:#c93a762a;--snow:#fff;
+  background:var(--winter) right/var(--banner-width) 100% no-repeat,var(--greeting);
+  --banner-width:clamp(320px,100% - 1060px,560px)
+}
+.christmas .stage{
+  background:radial-gradient(circle 124px at right 102px bottom 94px,var(--glow),transparent),var(--winter) right/clamp(310px,55%,404px) 100% no-repeat,var(--greeting);
+  border-color:#00000010
+}
+@media (prefers-color-scheme:dark){
+  .christmas .hero{--greeting:linear-gradient(90deg,#2d2232,#282339 55%,#202636);--winter:linear-gradient(90deg,#13395100,#133951cd);--glow:#f5a3c72c;--snow:#334966}
+  .christmas .stage{border-color:#ffffff16}
+}
+@media (max-width:959px){.christmas .hero{--banner-width:min(43%,330px)}}
+@media (max-width:599px){.christmas .hero{--banner-width:min(36%,160px)}}
+.christmas .garland{position:absolute;right:0;top:0;width:var(--banner-width);aspect-ratio:1212/708;mask-image:linear-gradient(#000 75%,transparent 87%);pointer-events:none}
+.christmas .garland::before,.christmas .garland::after{position:absolute;inset:0;background:var(--christmas-banner,none) top right/contain no-repeat}
+.christmas .garland::before{content:""}
+/* 两只灯球和松枝在同一张图上。只上移吊线末段，保持球形和枝条比例。 */
+@supports (mask-composite:exclude){
+  .christmas .garland{
+    --balls:linear-gradient(#000 0 0) 14.25% 11.5%/4.8% 12% no-repeat,
+            linear-gradient(#000 0 0) 49.5% 27.85%/7.4% 15% no-repeat
+  }
+  .christmas .garland::before{mask:linear-gradient(#000 0 0),var(--balls);mask-composite:exclude}
+  .christmas .garland::after{content:"";mask:var(--balls);transform:translateY(-6%)}
+}
+.christmas .hero::after{content:"";position:absolute;inset:auto 0 0;height:110px;pointer-events:none;background:radial-gradient(75% 94% at 12% 115%,var(--snow) 99%,transparent),radial-gradient(65% 112% at 92% 130%,var(--snow) 99%,transparent);opacity:.8}
+.christmas .hero .wrap{position:relative;z-index:1}
+/* 只叠加帽子，不改变日常版人偶和两张卡片的定位。 */
+.christmas .with-hat::after{content:"";position:absolute;left:1%;top:-7.13%;width:61%;aspect-ratio:280/184;background:url(/assets/app/images/christmas/hat.webp?v=1) center/contain no-repeat;pointer-events:none}
+.christmas .peek::after{left:9%;top:-10.15%;width:45%;transform:rotate(2deg)}
+.christmas .gift::after{left:4.2%;top:-4.47%;width:44.5%;transform:rotate(-3deg)}
+.christmas .dl-hd::before{content:"";position:absolute;right:0;top:-26px;width:min(25%,142px);height:40px;background:var(--christmas-crown,none) top right/contain no-repeat;pointer-events:none}
+.foot-wish{display:none}
+.christmas .foot-wish{display:block;color:var(--pink);font-weight:700}
+.ornament{position:absolute;left:23%;transform:translateX(-50%);padding:0;border:0;background:none;cursor:pointer;touch-action:manipulation}
+.ornament img{width:100%;transform-origin:50% 0;filter:drop-shadow(0 5px 5px #6332521a)}
+.ornament:hover img,.ornament:focus-visible img{filter:brightness(1.1) drop-shadow(0 4px 8px #ffb65380)}
+.has-ornament .stage + .spark{display:none}
+.compact-ornament .toast img{visibility:hidden}
+.compact-ornament .ornament{width:44px;height:44px;transform:translate(-50%,-50%);border-radius:50%;outline-offset:-3px}
+.compact-ornament .ornament img{width:28px;margin:auto}
+.compact-ornament .ornament.ring::before,.compact-ornament .ornament.ring::after{display:none}
+.christmas .toast [role=status],.souvenir-open .toast [role=status]{color:var(--pink);font-weight:700}
+.souvenir{display:none}
+.souvenir-open .run-hd,.souvenir-open .run>ul{visibility:hidden}
+.souvenir-open .stage::after{content:"";position:absolute;inset:-1px;border-radius:inherit;box-shadow:inset 0 0 0 6px var(--card),0 0 0 2px #e7b569;pointer-events:none}
+.souvenir-open .souvenir{
+  --stub:#8d3542;--foil:#ffdf9d;--engraving:#95703b;--rule:#fff7dd;--letter:#503320;--headline:var(--stub);
+  --paper:linear-gradient(125deg,#d4ad6d,#f6e3b8 37%,#fff5df 60%,#ddbb85);
+  position:absolute;inset:0;display:grid;grid-template-columns:22% 1fr;grid-template-rows:44% 11% 14% 11% 20%;
+  place-items:center;isolation:isolate;container-type:inline-size;overflow:hidden;border:3px solid var(--card);border-radius:inherit;
+  background:var(--paper);color:var(--letter);line-height:1.35;white-space:nowrap;pointer-events:none
+}
+@media (prefers-color-scheme:dark){
+  .souvenir-open .souvenir{
+    --stub:#24504f;--foil:#f5dca4;--engraving:#b3c4d4;--rule:#ffffffa6;--letter:#e4ebf6;--headline:var(--foil);
+    --paper:linear-gradient(125deg,#667984,#34475b 36%,#27394b 65%,#556b7b)
+  }
+  .souvenir .souvenir-camera{--metal-dark:#93a8bf;--metal:#d7e2ec;--metal-light:#fff;color:#d7e2ec}
+}
+.souvenir-orbit{position:absolute;right:0;width:78%;height:100%;color:var(--engraving);z-index:-1}
+.ticket-stub{
+  position:relative;grid-row:1/-1;width:100%;height:100%;display:grid;place-items:center;
+  color:var(--foil);background:linear-gradient(120deg,#fff2,transparent 40%,#12051b33),var(--stub)
+}
+.ticket-stub::before,.ticket-stub::after{
+  content:"";position:absolute;right:-7px;top:-8px;width:14px;height:16px;
+  background:var(--card);border-radius:50%;box-shadow:0 0 0 1px var(--engraving)
+}
+.ticket-stub::after{top:auto;bottom:-8px}
+.ticket-rail{position:absolute;width:100%;height:100%}
+.ticket-flower{position:absolute;top:10%;width:48%;height:15%;filter:drop-shadow(0 1px 2px #20253880)}
+.postmark{position:absolute;bottom:10%;font:700 11px/1 var(--mono);font-size:min(12px,4.6cqw)}
+.souvenir-camera{
+  --metal-dark:#8b5018;--metal:#b37b28;--metal-light:#f3cb77;
+  align-self:end;width:92%;height:91%;overflow:visible;color:var(--engraving)
+}
+.souvenir small{display:flex;align-items:center;gap:7px;font-size:11px;font-weight:650;letter-spacing:.2em}
+.souvenir small::before,.souvenir small::after{content:"";width:16px;height:1px;background:var(--engraving)}
+.souvenir strong{font-size:1.15em;font-size:min(1.35em,7cqw);padding-left:.35em;letter-spacing:.03em;color:var(--headline)}
+.souvenir>span:not(.ticket-name){font-size:min(1em,5.4cqw);padding-left:.35em}
+.ticket-name{
+  display:flex;align-items:center;gap:6px;background:var(--stub);color:var(--foil);
+  padding:2px 10px;border:1px solid var(--engraving);border-radius:4px;font-size:11px;letter-spacing:.1em
+}
+.ticket-name::before,.ticket-name::after{content:"";width:4px;height:4px;background:currentColor;transform:rotate(45deg)}
+.souvenir-open .ornament img{filter:drop-shadow(0 0 8px #ffc84f)}
+@media (prefers-reduced-motion:no-preference){
+  .art:not(.souvenir-open) .ornament:not(.ring){animation:beckon 2.6s ease-in-out infinite}
+  @keyframes beckon{0%,60%,100%{filter:brightness(1) drop-shadow(0 0 0 transparent)}78%{filter:brightness(1.17) drop-shadow(0 0 9px #ffbc3f)}}
+  .art:not(.souvenir-open) .ornament:not(.ring)::after{content:"✦";position:absolute;right:-4%;top:28%;font-size:18px;line-height:1;color:#fff6c7;text-shadow:0 0 3px #f89926,0 0 7px #ffbf45;animation:glint 2.6s ease-in-out infinite;pointer-events:none}
+  @keyframes glint{0%,60%,100%{opacity:0;transform:scale(.2)}78%{opacity:1;transform:scale(1.2)}}
+  .ornament.ring img{animation:swing .9s ease-in-out}
+  @keyframes swing{
+    from{transform:var(--swing-from);animation-timing-function:cubic-bezier(.18,.7,.4,1)}
+    12%{transform:rotate(calc(15deg * var(--swing-direction)))}
+    37%{transform:rotate(calc(-12deg * var(--swing-direction)))}
+    62%{transform:rotate(calc(7deg * var(--swing-direction)))}
+    84%{transform:rotate(calc(-3deg * var(--swing-direction)))}
+  }
+  .ornament.ring::before,.ornament.ring::after{content:"";position:absolute;top:63%;left:-9%;width:17px;height:17px;background:var(--christmas-flake,none) center/contain no-repeat;animation:flurry .75s ease-out both;pointer-events:none}
+  .ornament.ring::after{left:94%;animation-delay:.12s}
+  @keyframes flurry{from{transform:translateY(-15px) scale(.4);opacity:0}30%{opacity:1}to{transform:translateY(32px) rotate(80deg);opacity:0}}
+  /* 第二道白光在 64% 达到峰值。任务文字先退场，贺卡和金边再随白光淡出一起显现。 */
+  html.taking-photo{--photo-cycle:1.2s;--shutter-delay:calc(var(--photo-cycle) * .64)}
+  .taking-photo .run-hd,.taking-photo .run>ul{visibility:visible;animation:hide-tasks var(--photo-cycle) ease-in-out forwards}
+  .taking-photo .souvenir,.taking-photo .stage::after{animation:reveal-card var(--photo-cycle) ease-in-out}
+  @keyframes hide-tasks{0%,55%{opacity:1}64%,100%{opacity:0}}
+  @keyframes reveal-card{0%,64%{opacity:0}100%{opacity:1}}
+  .taking-photo .ticket-train{animation:ticket-arrive .95s ease-in-out var(--shutter-delay) backwards}
+  @keyframes ticket-arrive{from{transform:translateX(-64px)}}
+  .taking-photo .shutter{animation:press-shutter .55s ease-in-out var(--shutter-delay)}
+  .taking-photo .flash{transform-box:fill-box;transform-origin:center;animation:camera-flash .85s ease-out var(--shutter-delay) backwards}
+  @keyframes press-shutter{35%,55%{transform:translateY(5px)}}
+  @keyframes camera-flash{0%,24%{transform:scale(0)}38%{transform:scale(1.85);filter:drop-shadow(0 0 5px #ffbf45)}}
+  html.taking-photo::after{
+    content:"";position:fixed;inset:0;z-index:100;pointer-events:none;
+    background:#fff;opacity:0;animation:shutter-light var(--photo-cycle) ease-in-out
+  }
+  @media (prefers-color-scheme:dark){
+    html.taking-photo::after{background:rgba(255,255,255,.56)}
+  }
+  @keyframes shutter-light{
+    0%,18%,49%,55%,100%{opacity:0}
+    27%{opacity:.82}
+    64%{opacity:.54}
+  }
+  /* 雪花只在两侧留白里飘落，不盖住正文和控件。 */
+  .christmas body::before,.christmas body::after{content:"";position:fixed;z-index:2;pointer-events:none;inset:-24px auto auto 0;width:clamp(16px,50vw - 562px,120px);height:16px;opacity:.48;background:var(--christmas-flake,none) center/contain no-repeat;animation:snowfall 16s linear infinite}
+  .christmas body::after{left:auto;right:0;animation-delay:-8s;animation-duration:20s}
+  @keyframes snowfall{to{transform:translateY(calc(100vh + 48px))}}
+}
