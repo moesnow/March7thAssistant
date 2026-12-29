@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 
 import requests
 
+from module.update.announcement_manifest import strip_announcements_comments
 from module.update.download_proxy import get_update_download_requests_proxies
 from module.update.redemption_manifest import strip_redemption_codes_comments
 from module.update.release_manifest import strip_manifest_comments
@@ -66,8 +67,10 @@ class ChangelogCancelled(Exception):
 
 
 def clean_release_body(body: str) -> str:
-    cleaned = strip_redemption_codes_comments(
-        strip_manifest_comments(_HIDDEN_BLOCK_RE.sub("", body))
+    cleaned = strip_announcements_comments(
+        strip_redemption_codes_comments(
+            strip_manifest_comments(_HIDDEN_BLOCK_RE.sub("", body))
+        )
     )
     return _IMAGE_RE.sub("", cleaned)
 

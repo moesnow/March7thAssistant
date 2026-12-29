@@ -308,6 +308,11 @@ jobs:
             --body dist/release_body.md \
             --output dist/release_body.md \
             --now "$sync_now"
+          python3 module/update/announcement_manifest.py attach \
+            --announcements assets/config/announcements.json \
+            --body dist/release_body.md \
+            --output dist/release_body.md \
+            --now "$sync_now"
 
       - name: Check release tag
         shell: bash
@@ -394,6 +399,9 @@ jobs:
           python3 module/update/release_manifest.py verify --tag "$GITHUB_REF_NAME" <<< "$release"
           python3 module/update/redemption_manifest.py verify \
             --codes assets/config/redemption_codes.json \
+            --now "$REDEMPTION_SYNC_NOW" <<< "$release"
+          python3 module/update/announcement_manifest.py verify \
+            --announcements assets/config/announcements.json \
             --now "$REDEMPTION_SYNC_NOW" <<< "$release"
           latest=$(jq -r '.prerelease | not' <<< "$release")
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \

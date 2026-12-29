@@ -266,11 +266,38 @@ class MessageBoxSupport(MessageBoxImage):
 
 
 class MessageBoxAnnouncement(MessageBoxImage):
-    def __init__(self, title: str, content: str, image: Optional[str | QPixmap], parent=None):
+    def __init__(
+        self,
+        title: str,
+        content: str,
+        image: Optional[str | QPixmap],
+        parent=None,
+        *,
+        action_label: str = "",
+        action_url: str = "",
+    ):
+        if isinstance(image, QPixmap) and not image.isNull():
+            if image.width() > 460 or image.height() > 320:
+                image = image.scaled(
+                    460,
+                    320,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
         super().__init__(title, content, image, parent)
+        if hasattr(self, "imageLabel"):
+            image_index = self.vBoxLayout.indexOf(self.imageLabel)
+            if image_index >= 0:
+                self.vBoxLayout.insertSpacing(image_index + 1, 24)
 
-        self.yesButton.setText(tr('收到'))
-        self.cancelButton.setHidden(True)
+        self.action_url = action_url.strip() if is_allowed_note_url(action_url) else ""
+        if self.action_url and action_label.strip():
+            self.yesButton.setText(action_label.strip())
+            self.cancelButton.setText(tr('收到'))
+            self.cancelButton.setHidden(False)
+        else:
+            self.yesButton.setText(tr('收到'))
+            self.cancelButton.setHidden(True)
         self.setContentCopyable(True)
 
 

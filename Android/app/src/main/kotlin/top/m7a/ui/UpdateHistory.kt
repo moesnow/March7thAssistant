@@ -22,13 +22,17 @@ internal fun requireUpdateRange(installedVersion: String, targetVersion: String)
 }
 
 private val hiddenBlock = Regex("""<!--\s*m7a:hide\s*-->.*?<!--\s*/m7a:hide\s*-->""", RegexOption.DOT_MATCHES_ALL)
+private val announcementComment = Regex("""<!--\s*m7a:announcements(?:\s+.*?)?\s*-->""", RegexOption.DOT_MATCHES_ALL)
 private val image = Regex("""!\[.*?]\(.*?\)""")
 private val versionHeading = Regex("""^##[ \t]+([^ \t#]+)(?:[ \t]+#+)?[ \t]*$""")
 private val fenceStart = Regex("""^ {0,3}(`{3,}|~{3,})""")
 
 internal fun cleanUpdateNote(markdown: String) =
     image.replace(
-        stripRedemptionCodesComments(stripReleaseManifestComments(hiddenBlock.replace(markdown, ""))),
+        announcementComment.replace(
+            stripRedemptionCodesComments(stripReleaseManifestComments(hiddenBlock.replace(markdown, ""))),
+            "",
+        ),
         "",
     ).trim()
 

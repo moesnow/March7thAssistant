@@ -31,8 +31,9 @@ on:
       - "CONTRIBUTING.md"
       - "I18N.md"
       - "assets/screenshot/**"
-      # 兑换码、官网版本号与教程直连配置/脚本
+      # 兑换码、公告、官网版本号与教程直连配置/脚本
       - "assets/config/redemption_codes.json"
+      - "assets/config/announcements.json"
       - "assets/config/version.txt"
       - "assets/config/config.example.yaml"
       - "docker-compose.yml"

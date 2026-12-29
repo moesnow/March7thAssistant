@@ -19,19 +19,28 @@ def test_quit_during_network_check(qtbot, monkeypatch, pending):
     owner.setDetectedUpdateVersion = Mock()
     dialog = Mock()
     monkeypatch.setattr(announcement, "MessageBoxAnnouncement", dialog)
+    monkeypatch.setattr(announcement, "ANNOUNCEMENT_URLS", ("https://m7a.top/assets/config/announcements.json",))
+    monkeypatch.setattr(announcement, "load_dismissed_announcements", lambda: {})
+    monkeypatch.setattr(announcement, "mark_announcement_dismissed", Mock())
     monkeypatch.setattr(check_update, "cfg", SimpleNamespace(
         update_source="GitHub", mirrorchyan_cdk="", update_prerelease_enable=False,
         update_full_enable=False, version="v1.0", check_update=False,
     ))
     monkeypatch.setattr("module.update.version_check.get_github_api_auth_headers", lambda: {})
-    if pending == "version":
+    if pending == "mirror_head":
+        # 构造多个测速地址以触发 _find_fastest_api 的并发 HEAD 测速路径，验证退出时可即时取消。
+        monkeypatch.setattr(
+            "module.update.version_check._GITHUB_API_URLS",
+            ["https://example.com/mirror1/releases/latest", "https://example.com/mirror2/releases/latest"],
+        )
+    elif pending == "version":
         # 只测速一个地址，让测试在版本请求处取消，避免其他测速线程尚未发出请求。
         monkeypatch.setattr("module.update.version_check._GITHUB_API_URLS", ["https://example.com/releases/latest"])
 
     def request(session, method, url, **kwargs):
         if method.upper() == "HEAD":
             stage = "mirror_head"
-        elif url.endswith("announcement.json"):
+        elif url.endswith("announcements.json"):
             stage = "announcement"
         elif url.endswith("test.png"):
             stage = "image"
@@ -46,11 +55,18 @@ def test_quit_during_network_check(qtbot, monkeypatch, pending):
             returned.set()
         response = requests.Response()
         response.status_code = 200
-        response._content = json.dumps({
-            "hasAnnouncement": True, "announcement": {
-                "title": "test", "content": "test", "image": {"type": "normal", "url": "https://example.com/test.png"},
-            }, "tag_name": "v1.0",
-        }).encode("utf-8")
+        if stage == "announcement":
+            response._content = json.dumps([
+                {
+                    "id": "test-ann",
+                    "title": "test",
+                    "content": "test",
+                    "dismiss": "always",
+                    "image": {"type": "normal", "url": "https://example.com/test.png"},
+                }
+            ]).encode("utf-8")
+        else:
+            response._content = json.dumps({"tag_name": "v1.0"}).encode("utf-8")
         return response
 
     monkeypatch.setattr(requests.Session, "request", request)
@@ -82,12 +98,17 @@ def test_queued_check_results_respect_quit(qtbot, monkeypatch, cancel):
     owner.setDetectedUpdateVersion = Mock()
     dialog = Mock()
     monkeypatch.setattr(announcement, "MessageBoxAnnouncement", dialog)
+    monkeypatch.setattr(announcement, "load_dismissed_announcements", lambda: {})
+    monkeypatch.setattr(announcement, "mark_announcement_dismissed", Mock())
     monkeypatch.setattr(check_update, "check_for_update", Mock(return_value=None))
-    monkeypatch.setattr(announcement.requests, "get", Mock(return_value=Mock(json=lambda: {
-        "hasAnnouncement": True, "announcement": {
-            "title": "标题", "content": "内容", "image": {"type": "qrCode", "url": "https://example.com"},
-        },
-    })))
+    monkeypatch.setattr(announcement.requests, "get", Mock(return_value=Mock(json=lambda: [
+        {
+            "id": "queued-ann",
+            "title": "标题",
+            "content": "内容",
+            "image": {"type": "qrCode", "url": "https://example.com"},
+        }
+    ])))
     check_update.checkUpdate(owner, silent=True)
     announcement.checkAnnouncement(owner)
     for worker in (owner.update_thread, owner.announcement_thread):

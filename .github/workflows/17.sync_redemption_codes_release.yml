@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sync-redemption-codes-release
+  group: sync-release-hidden-comments
   cancel-in-progress: false
 
 jobs:
