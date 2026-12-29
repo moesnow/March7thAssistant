@@ -16,14 +16,20 @@ class ActivityTemplate(ABC):
             log.info(f"{self.name}未开启")
             return True
 
-        self.prepare()
+        if not self.prepare():
+            log.warning(f"未能在活动列表中选择{self.name}，跳过该活动")
+            return False
         return self.run()
 
-    def prepare(self):
+    def prepare(self) -> bool:
         screen.change_to('activity')
-        if not auto.click_element(self.name, "text", None, crop=(53.0 / 1920, 109.0 / 1080, 190.0 / 1920, 846.0 / 1080), include=True):
-            return
+        if not auto.click_element(
+            self.name, "text", max_retries=2,
+            crop=(53.0 / 1920, 109.0 / 1080, 190.0 / 1920, 846.0 / 1080), include=True,
+        ):
+            return False
         time.sleep(1)
+        return True
 
     @abstractmethod
     def run(self):
