@@ -25,7 +25,8 @@ private val image = Regex("""!\[.*?]\(.*?\)""")
 private val versionHeading = Regex("""^##[ \t]+([^ \t#]+)(?:[ \t]+#+)?[ \t]*$""")
 private val fenceStart = Regex("""^ {0,3}(`{3,}|~{3,})""")
 
-internal fun cleanUpdateNote(markdown: String) = image.replace(hiddenBlock.replace(markdown, ""), "").trim()
+internal fun cleanUpdateNote(markdown: String) =
+    image.replace(stripReleaseManifestComments(hiddenBlock.replace(markdown, "")), "").trim()
 
 private fun parseChangelog(document: String): TreeMap<UpdateVersion, VersionNote> {
     val versions = TreeMap<UpdateVersion, VersionNote>()

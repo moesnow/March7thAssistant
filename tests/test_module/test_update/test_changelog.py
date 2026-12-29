@@ -260,6 +260,23 @@ def test_render_update_markdown_sanitizes_unsafe_links_and_images():
     assert '<span>原始危险</span>' in rendered
 
 
+def test_render_update_markdown_strips_html_comments_but_keeps_code_examples():
+    source = (
+        "正文第一段\n\n"
+        "<!-- 普通隐藏注释 -->\n\n"
+        "```html\n"
+        "<!-- 代码示例注释 -->\n"
+        "```\n\n"
+        "行内<!-- 内联注释 -->保留\n"
+    )
+    rendered = changelog.render_update_markdown(source)
+    assert "普通隐藏注释" not in rendered
+    assert "内联注释" not in rendered
+    assert "<!--" not in rendered
+    assert "&lt;!-- 代码示例注释 --&gt;" in rendered
+    assert "<p>行内保留</p>" in rendered
+
+
 def test_render_update_sections_isolates_sections_and_demotes_inner_headings():
     sections = (
         changelog.VersionNote('v2026.12.12', '```bash\n未闭合代码块'),
