@@ -990,6 +990,11 @@
         "name": "末日幻影",
         "id": "apocalyptic",
         "image_path": "./assets/images/screen/apocalyptic/apocalyptic.png",
+        "text_fallback": [
+            {"text": "幻影", "include": true, "crop": [0, 0, 552, 212]},
+            {"text": "规则说明", "crop": [1550, 0, 1920, 160]},
+            {"text": "当期信息", "include": true, "crop": [760, 460, 1160, 580]}
+        ],
         "actions": [
             {
                 "target_screen": "main",
