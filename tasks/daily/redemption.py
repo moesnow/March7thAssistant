@@ -152,15 +152,47 @@ def _close_success_dialog():
     return False
 
 
+REDEMPTION_CODE_URLS = (
+    "https://m7a.top/assets/config/redemption_codes.json",
+    "https://raw.githubusercontent.com/moesnow/March7thAssistant/refs/heads/main/assets/config/redemption_codes.json",
+)
+MIRRORCHYAN_REDEMPTION_API_URL = (
+    "https://mirrorchyan.com/api/resources/March7thAssistant/latest"
+    "?user_agent=m7a_app&channel=stable"
+)
+
+
 def load_codes(path: str) -> List[Dict]:
     """加载兑换码列表（来自 JSON 文件）。"""
     with open(path, 'r', encoding='utf-8') as f:
         return json.load(f)
 
 
-def load_codes_from_url(urls: list[str]) -> list[dict]:
+def load_codes_from_mirrorchyan(timeout: int = 10) -> list[dict]:
+    """从 Mirror酱 公开接口的更新日志隐藏注释中解析兑换码列表（无 CDK 兜底）。"""
+    import requests
+    from module.update.redemption_manifest import parse_redemption_codes_comment
+
+    resp = requests.get(MIRRORCHYAN_REDEMPTION_API_URL, headers=cfg.useragent, timeout=timeout)
+    resp.raise_for_status()
+    data = resp.json()
+    if not isinstance(data, dict) or data.get("code") != 0:
+        raise ValueError(f"Mirror酱 返回异常状态: {data.get('code') if isinstance(data, dict) else type(data).__name__}")
+    payload = data.get("data")
+    if not isinstance(payload, dict):
+        raise ValueError("Mirror酱 响应缺少 data 字段")
+    release_note = payload.get("release_note")
+    if not isinstance(release_note, str):
+        raise ValueError("Mirror酱 响应缺少 release_note 字段")
+    codes = parse_redemption_codes_comment(release_note)
+    if codes is None:
+        raise ValueError("Mirror酱 更新日志中缺少有效的兑换码隐藏注释")
+    return codes
+
+
+def load_codes_from_url(urls: list[str], *, mirrorchyan_fallback: bool = True) -> list[dict]:
     """
-    并发从多个 URL 获取 JSON 数据：
+    并发从多个主 URL 获取 JSON 数据，全部失败后可选回退到 Mirror酱 隐藏注释：
     - 抗 DNS 劫持 / SNI 阻断 / 超时 / 证书错误 / 过滤非 JSON
     """
     import requests
@@ -206,22 +238,31 @@ def load_codes_from_url(urls: list[str]) -> list[dict]:
 
         return None
 
-    executor = ThreadPoolExecutor(max_workers=min(5, len(urls)))
-    futures = {executor.submit(fetch, url): url for url in urls}
+    if urls:
+        executor = ThreadPoolExecutor(max_workers=min(5, len(urls)))
+        futures = {executor.submit(fetch, url): url for url in urls}
 
-    try:
-        for future in as_completed(futures):
-            result = future.result()
-            if result is not None:
-                stop_event.set()
-                executor.shutdown(wait=False, cancel_futures=True)
-                return result
-    except Exception:
-        stop_event.set()
-        executor.shutdown(wait=False, cancel_futures=True)
-        raise
+        try:
+            for future in as_completed(futures):
+                result = future.result()
+                if result is not None:
+                    stop_event.set()
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    return result
+        except Exception:
+            stop_event.set()
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
 
-    executor.shutdown(wait=False)
+        executor.shutdown(wait=False)
+
+    if mirrorchyan_fallback:
+        log.debug("主兑换码地址均不可用，尝试从 Mirror酱 更新日志隐藏注释获取兑换码")
+        try:
+            return load_codes_from_mirrorchyan()
+        except Exception as e:
+            log.debug(f"[Mirror酱兑换码兜底] 获取失败: {e}")
+
     raise RuntimeError("所有 URL 均不可用（可能被 DNS 劫持 / SNI 阻断 / 网络异常）")
 
 
@@ -233,11 +274,7 @@ def valid_codes_for_server(server: str, now: Optional[datetime.datetime] = None)
 
 def query_valid_codes(server: str, now: Optional[datetime.datetime] = None) -> tuple[List[str], bool]:
     """返回未过期兑换码和是否回退到了内置列表。expires_at 为 null 表示不过期。"""
-    url = [
-        "https://m7a.top/assets/config/redemption_codes.json",
-        "https://github.kotori.top/https://m7a.top/assets/config/redemption_codes.json",
-        "https://raw.githubusercontent.com/moesnow/March7thAssistant/refs/heads/main/assets/config/redemption_codes.json"
-    ]
+    url = list(REDEMPTION_CODE_URLS)
     path = "assets/config/redemption_codes.json"
     try:
         codes = load_codes_from_url(url)

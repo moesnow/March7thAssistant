@@ -23,13 +23,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 import javax.net.ssl.HttpsURLConnection
 
-/** 官网维护的兑换码列表，与电脑版 tasks.daily.redemption 读同一份、用同样的地址。 */
+/** 官网维护的兑换码列表，与电脑版 tasks.daily.redemption 读同一份、用同样的主源与 Mirror酱 兜底。 */
 internal object RedemptionCodeList {
-    private val URLS = listOf(
+    internal val URLS = listOf(
         "https://m7a.top/assets/config/redemption_codes.json",
-        "https://github.kotori.top/https://m7a.top/assets/config/redemption_codes.json",
         "https://raw.githubusercontent.com/moesnow/March7thAssistant/refs/heads/main/assets/config/redemption_codes.json",
     )
+    internal const val MIRROR_FALLBACK_URL =
+        "https://mirrorchyan.com/api/resources/March7thAssistant/latest?user_agent=m7a_app_android&channel=stable"
     private const val BUNDLED = "assets/config/redemption_codes.json"
     private const val MAX_BYTES = 512 * 1024
     private const val BUDGET_MS = 15_000L
@@ -37,7 +38,7 @@ internal object RedemptionCodeList {
     /** bundled 为 true 表示联网都没成功，用的是安装包自带的列表。 */
     class Latest(val codes: List<String>, val bundled: Boolean)
 
-    /** 和电脑版一样并发请求三个地址，采用第一份有效列表；都失败时读取安装包里的列表。 */
+    /** 优先并发请求主地址，采用第一份有效列表；都失败时回退 Mirror酱 隐藏注释，最后再读安装包自带列表。 */
     suspend fun latest(context: Context, server: String = "cn"): Latest =
         latest(bundled = { bundled(context) }, server = server)
 
@@ -46,6 +47,7 @@ internal object RedemptionCodeList {
         openConnection: (String) -> HttpsURLConnection = { URI(it).toURL().openConnection() as HttpsURLConnection },
         budgetMs: Long = BUDGET_MS,
         server: String = "cn",
+        nowInstant: () -> Instant = Instant::now,
     ): Latest = withContext(Dispatchers.IO) {
         val context = coroutineContext
         val deadline = now() + budgetMs
@@ -70,7 +72,7 @@ internal object RedemptionCodeList {
                         connections.add(connection)
                         try {
                             checkActive()
-                            validCodes(download(connection, deadline, ::checkActive), Instant.now(), server).also { checkActive() }
+                            validCodes(download(connection, deadline, ::checkActive), nowInstant(), server).also { checkActive() }
                         } finally {
                             runCatching { connection.disconnect() }
                             connections.remove(connection)
@@ -88,6 +90,38 @@ internal object RedemptionCodeList {
                 val codes = response.get()
                 if (codes != null) return@withContext Latest(codes, bundled = false)
             }
+
+            // 主源均失败且尚未超时：单次无 CDK 回退请求 Mirror酱 stable 更新日志解析隐藏兑换码注释。
+            context.ensureActive()
+            val mirrorRemaining = deadline - now()
+            if (mirrorRemaining > 0) {
+                val mirrorFuture = executor.submit(Callable {
+                    try {
+                        checkActive()
+                        val connection = openConnection(MIRROR_FALLBACK_URL)
+                        connections.add(connection)
+                        try {
+                            checkActive()
+                            val body = download(connection, deadline, ::checkActive)
+                            validCodesFromMirrorResponse(body, nowInstant(), server).also { checkActive() }
+                        } finally {
+                            runCatching { connection.disconnect() }
+                            connections.remove(connection)
+                        }
+                    } catch (_: Exception) {
+                        null
+                    }
+                })
+                futures += mirrorFuture
+                val fallbackCodes = try {
+                    runInterruptible { mirrorFuture.get(mirrorRemaining, TimeUnit.MILLISECONDS) }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                }
+                if (fallbackCodes != null) return@withContext Latest(fallbackCodes, bundled = false)
+            }
         } finally {
             stopped.set(true)
             futures.forEach { it.cancel(true) }
@@ -95,7 +129,18 @@ internal object RedemptionCodeList {
             connections.forEach { runCatching { it.disconnect() } }
         }
         context.ensureActive()
-        Latest(validCodes(bundled(), Instant.now(), server), bundled = true)
+        Latest(validCodes(bundled(), nowInstant(), server), bundled = true)
+    }
+
+    /** 从 Mirror酱 `/latest` JSON 响应体的 `data.release_note` 中提取并过滤有效兑换码。 */
+    internal fun validCodesFromMirrorResponse(json: String, now: Instant, server: String = "cn"): List<String> {
+        val root = requireNotNull(Json.decode(json) as? Map<*, *>) { "Mirror酱响应不是对象" }
+        val code = (root["code"] as? Long)?.toInt()
+        require(code == 0) { "Mirror酱返回异常状态码：$code" }
+        val data = requireNotNull(root["data"] as? Map<*, *>) { "Mirror酱响应缺少 data 字段" }
+        val releaseNote = requireNotNull(data["release_note"] as? String) { "Mirror酱响应缺少 release_note" }
+        val entries = requireNotNull(parseRedemptionCodesComment(releaseNote)) { "Mirror酱更新日志缺少有效兑换码注释" }
+        return validCodesFromEntries(entries, now, server)
     }
 
     /**

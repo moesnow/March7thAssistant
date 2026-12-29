@@ -1,5 +1,6 @@
 package top.m7a.ui
 
+import top.m7a.stripRedemptionCodesComments
 import java.net.URLEncoder
 import java.util.TreeMap
 
@@ -26,7 +27,10 @@ private val versionHeading = Regex("""^##[ \t]+([^ \t#]+)(?:[ \t]+#+)?[ \t]*$"""
 private val fenceStart = Regex("""^ {0,3}(`{3,}|~{3,})""")
 
 internal fun cleanUpdateNote(markdown: String) =
-    image.replace(stripReleaseManifestComments(hiddenBlock.replace(markdown, "")), "").trim()
+    image.replace(
+        stripRedemptionCodesComments(stripReleaseManifestComments(hiddenBlock.replace(markdown, ""))),
+        "",
+    ).trim()
 
 private fun parseChangelog(document: String): TreeMap<UpdateVersion, VersionNote> {
     val versions = TreeMap<UpdateVersion, VersionNote>()

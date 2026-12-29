@@ -13,6 +13,7 @@ import org.junit.Test
 import top.m7a.ui.NoticeLevel
 import top.m7a.ui.RedemptionFetchResult
 import top.m7a.ui.applyFetchedCodes
+import top.m7a.ui.cleanUpdateNote
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -28,6 +29,28 @@ import javax.net.ssl.HttpsURLConnection
 
 class RedemptionCodesTest {
     private val now = Instant.parse("2026-11-27T08:00:00Z")
+
+    private fun mirrorResponseWithCodes(codesJson: String): String {
+        val comment = """<!-- m7a:redemption-codes {"v":1,"codes":$codesJson} -->"""
+        val note = "- 更新说明\n<!-- m7a:hide -->\n$comment\n<!-- /m7a:hide -->"
+        val escapedNote = note.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+        return """{"code":0,"msg":"success","data":{"version_name":"v2026.12.26","release_note":"$escapedNote"}}"""
+    }
+
+    @Test
+    fun primaryUrlsOnlyUseOfficialHosts() {
+        assertEquals(
+            listOf(
+                "https://m7a.top/assets/config/redemption_codes.json",
+                "https://raw.githubusercontent.com/moesnow/March7thAssistant/refs/heads/main/assets/config/redemption_codes.json",
+            ),
+            RedemptionCodeList.URLS,
+        )
+        assertEquals(
+            "https://mirrorchyan.com/api/resources/March7thAssistant/latest?user_agent=m7a_app_android&channel=stable",
+            RedemptionCodeList.MIRROR_FALLBACK_URL,
+        )
+    }
 
     @Test
     fun onlyChinaCodesThatHaveNotExpired() {
@@ -56,40 +79,66 @@ class RedemptionCodesTest {
         }
     }
 
+    @Test
+    fun cleanUpdateNoteStripsRedemptionCodesCommentInsideAndOutsideHideBlock() {
+        val comment = """<!-- m7a:redemption-codes {"v":1,"codes":[{"s":"cn","c":"SECRET1"}]} -->"""
+        val insideHide = "- 正常更新\n<!-- m7a:hide -->\n$comment\n<!-- /m7a:hide -->"
+        val outsideHide = "- 正常更新\n\n$comment\n"
+
+        for (raw in listOf(insideHide, outsideHide)) {
+            val cleaned = cleanUpdateNote(raw)
+            assertTrue(cleaned.contains("正常更新"))
+            assertFalse(cleaned.contains("m7a:redemption-codes"))
+            assertFalse(cleaned.contains("SECRET1"))
+        }
+    }
+
     @Test(timeout = 5000)
-    fun firstValidResponseReturnsWithoutWaitingForSlowerAddresses() = runBlocking {
+    fun firstValidResponseReturnsWithoutWaitingForSlowerAddressesOrCallingMirror() = runBlocking {
         assertFirstResponse("""[{"server":"cn","code":"FAST"}]""", listOf("FAST"))
     }
 
     @Test(timeout = 5000)
-    fun anEmptyRemoteListIsSuccessfulAndDoesNotUseTheBundledList() = runBlocking {
+    fun anEmptyRemoteListIsSuccessfulAndDoesNotUseMirrorOrBundledList() = runBlocking {
         assertFirstResponse("[]", emptyList())
     }
 
     private suspend fun assertFirstResponse(json: String, expected: List<String>) {
-        val started = CountDownLatch(3)
-        val slow = List(2) { BlockingResponse(started) }
+        val started = CountDownLatch(2)
+        val slow = BlockingResponse(started)
         val fast = object : Response(json) {
             override fun getResponseCode(): Int {
                 started.countDown()
-                check(started.await(2, TimeUnit.SECONDS)) { "三个地址没有并发启动" }
+                check(started.await(2, TimeUnit.SECONDS)) { "两个主地址没有并发启动" }
                 return super.getResponseCode()
             }
         }
+        val mirrorCalls = AtomicInteger()
         val result = withTimeout(2000) {
             RedemptionCodeList.latest(
                 bundled = { error("在线列表有效时不应读取安装包") },
-                openConnection = connections(slow + fast),
+                openConnection = { url ->
+                    when (URI(url).host) {
+                        "m7a.top" -> slow
+                        "raw.githubusercontent.com" -> fast
+                        "mirrorchyan.com" -> {
+                            mirrorCalls.incrementAndGet()
+                            error("主源成功时不应请求 Mirror酱")
+                        }
+                        else -> error("unexpected host: $url")
+                    }
+                },
             )
         }
 
         assertEquals(expected, result.codes)
         assertFalse(result.bundled)
-        assertTrue((slow + fast).all { it.disconnected.get() })
+        assertEquals(0, mirrorCalls.get())
+        assertTrue(listOf(slow, fast).all { it.disconnected.get() })
     }
 
     @Test(timeout = 5000)
-    fun failedOrInvalidResponsesDoNotPreventAnotherAddressFromSucceeding() = runBlocking {
+    fun failedOrInvalidPrimaryResponseDoesNotPreventOtherPrimaryFromSucceeding() = runBlocking {
         for (bad in listOf(
             Response(code = 503),
             Response(type = "text/html"),
@@ -107,8 +156,8 @@ class RedemptionCodesTest {
                 openConnection = { url ->
                     when (URI(url).host) {
                         "m7a.top" -> bad
-                        "github.kotori.top" -> throw IOException("connection reset")
-                        else -> fast
+                        "raw.githubusercontent.com" -> fast
+                        else -> error("主源成功时不应请求 $url")
                     }
                 },
             )
@@ -120,43 +169,132 @@ class RedemptionCodesTest {
     }
 
     @Test(timeout = 5000)
-    fun allAddressesFailBeforeReadingTheBundledListOnce() = runBlocking {
-        val fallback = AtomicInteger()
-        val httpError = Response(code = 403)
-        val invalidJson = Response("not json")
-        val result = RedemptionCodeList.latest(
-            bundled = {
-                fallback.incrementAndGet()
-                """[{"server":"cn","code":"BUNDLED"}]"""
-            },
+    fun fallsBackToMirrorHiddenCommentWhenAllPrimaryUrlsFail() = runBlocking {
+        val mirrorCalls = AtomicInteger()
+        val mirrorResp = Response(
+            mirrorResponseWithCodes(
+                """[
+                    {"s":"cn","c":"MIRROR_CN","e":"2026-11-28T00:00:00Z"},
+                    {"s":"cn","c":"MIRROR_EXPIRED","e":"2026-11-27T07:00:00Z"},
+                    {"s":"cn","c":"MIRROR_FOREVER"},
+                    {"s":"global","c":"MIRROR_GLOBAL","e":"2099-12-31T23:59:59+08:00"}
+                ]""".trimIndent(),
+            ),
+        )
+        val resultCn = RedemptionCodeList.latest(
+            bundled = { error("Mirror酱 兜底成功时不应读取安装包") },
             openConnection = { url ->
                 when (URI(url).host) {
-                    "m7a.top" -> throw IOException("offline")
-                    "github.kotori.top" -> httpError
-                    else -> invalidJson
+                    "m7a.top" -> throw IOException("timeout")
+                    "raw.githubusercontent.com" -> Response(code = 502)
+                    "mirrorchyan.com" -> {
+                        mirrorCalls.incrementAndGet()
+                        assertFalse(url.contains("cdk="))
+                        assertFalse(url.contains("current_version="))
+                        mirrorResp
+                    }
+                    else -> error("unexpected $url")
                 }
             },
+            server = "cn",
+            nowInstant = { now },
         )
 
-        assertEquals(listOf("BUNDLED"), result.codes)
-        assertTrue(result.bundled)
-        assertEquals(1, fallback.get())
-        assertTrue(listOf(httpError, invalidJson).all { it.disconnected.get() })
+        assertEquals(listOf("MIRROR_CN", "MIRROR_FOREVER"), resultCn.codes)
+        assertFalse(resultCn.bundled)
+        assertEquals(1, mirrorCalls.get())
+        assertTrue(mirrorResp.disconnected.get())
+
+        val resultGlobal = RedemptionCodeList.latest(
+            bundled = { error("Mirror酱 兜底成功时不应读取安装包") },
+            openConnection = { url ->
+                when (URI(url).host) {
+                    "mirrorchyan.com" -> Response(
+                        mirrorResponseWithCodes("""[{"s":"global","c":"MIRROR_GLOBAL"}]"""),
+                    )
+                    else -> throw IOException("blocked")
+                }
+            },
+            server = "global",
+            nowInstant = { now },
+        )
+        assertEquals(listOf("MIRROR_GLOBAL"), resultGlobal.codes)
+        assertFalse(resultGlobal.bundled)
+    }
+
+    @Test(timeout = 5000)
+    fun emptyCodesInMirrorFallbackIsStillOnlineSuccess() = runBlocking {
+        val result = RedemptionCodeList.latest(
+            bundled = { error("Mirror酱 返回空有效兑换码清单时不应回退内置列表") },
+            openConnection = { url ->
+                when (URI(url).host) {
+                    "mirrorchyan.com" -> Response(mirrorResponseWithCodes("[]"))
+                    else -> throw IOException("offline")
+                }
+            },
+            nowInstant = { now },
+        )
+        assertEquals(emptyList<String>(), result.codes)
+        assertFalse(result.bundled)
+    }
+
+    @Test(timeout = 5000)
+    fun allAddressesAndMirrorFailBeforeReadingTheBundledListOnce() = runBlocking {
+        for (badMirror in listOf(
+            Response(code = 502),
+            Response("""{"code":8001,"msg":"not found"}"""),
+            Response("""{"code":0,"data":{"version_name":"v2026.12.26","release_note":"no comment"}}"""),
+            Response("""{"code":0,"data":{"version_name":"v2026.12.26","release_note":"<!-- m7a:redemption-codes {bad -->"}}"""),
+        )) {
+            val fallback = AtomicInteger()
+            val invalidJson = Response("not json")
+            val result = RedemptionCodeList.latest(
+                bundled = {
+                    fallback.incrementAndGet()
+                    """[{"server":"cn","code":"BUNDLED"}]"""
+                },
+                openConnection = { url ->
+                    when (URI(url).host) {
+                        "m7a.top" -> throw IOException("offline")
+                        "raw.githubusercontent.com" -> invalidJson
+                        "mirrorchyan.com" -> badMirror
+                        else -> error("unexpected $url")
+                    }
+                },
+            )
+
+            assertEquals(listOf("BUNDLED"), result.codes)
+            assertTrue(result.bundled)
+            assertEquals(1, fallback.get())
+            assertTrue(listOf(invalidJson, badMirror).all { it.disconnected.get() })
+        }
     }
 
     @Test(timeout = 5000)
     fun sharedDeadlineReturnsTheBundledListWhileRequestsAreStillBlocked() = runBlocking {
-        val blocked = List(3) { BlockingResponse(CountDownLatch(0)) }
+        val blocked = List(2) { BlockingResponse(CountDownLatch(0)) }
+        val mirrorCalled = AtomicInteger()
         val result = withTimeout(2000) {
             RedemptionCodeList.latest(
                 bundled = { """[{"server":"cn","code":"BUNDLED"}]""" },
-                openConnection = connections(blocked),
+                openConnection = { url ->
+                    when (URI(url).host) {
+                        "m7a.top" -> blocked[0]
+                        "raw.githubusercontent.com" -> blocked[1]
+                        "mirrorchyan.com" -> {
+                            mirrorCalled.incrementAndGet()
+                            Response(code = 502)
+                        }
+                        else -> error("unexpected $url")
+                    }
+                },
                 budgetMs = 250,
             )
         }
 
         assertEquals(listOf("BUNDLED"), result.codes)
         assertTrue(result.bundled)
+        assertEquals(0, mirrorCalled.get())
         assertTrue(blocked.all { it.disconnected.get() })
     }
 
@@ -199,13 +337,19 @@ class RedemptionCodesTest {
 
     @Test(timeout = 5000)
     fun cancellationClosesRequestsAndDoesNotReadTheBundledList() = runBlocking {
-        val started = CountDownLatch(3)
-        val blocked = List(3) { BlockingResponse(started) }
+        val started = CountDownLatch(2)
+        val blocked = List(2) { BlockingResponse(started) }
         val fallback = AtomicInteger()
         val job = launch(Dispatchers.IO) {
             RedemptionCodeList.latest(
                 bundled = { fallback.incrementAndGet(); "[]" },
-                openConnection = connections(blocked),
+                openConnection = { url ->
+                    when (URI(url).host) {
+                        "m7a.top" -> blocked[0]
+                        "raw.githubusercontent.com" -> blocked[1]
+                        else -> error("取消时不应继续请求 $url")
+                    }
+                },
             )
         }
         check(started.await(2, TimeUnit.SECONDS))
@@ -216,9 +360,28 @@ class RedemptionCodesTest {
         assertTrue(blocked.all { it.disconnected.get() })
     }
 
-    private fun connections(responses: List<Response>): (String) -> HttpsURLConnection {
-        val byHost = listOf("m7a.top", "github.kotori.top", "raw.githubusercontent.com").zip(responses).toMap()
-        return { url -> byHost.getValue(URI(url).host) }
+    @Test(timeout = 5000)
+    fun cancellationDuringMirrorFallbackClosesConnectionAndSkipsBundled() = runBlocking {
+        val mirrorStarted = CountDownLatch(1)
+        val mirrorBlocked = BlockingResponse(mirrorStarted)
+        val fallback = AtomicInteger()
+        val job = launch(Dispatchers.IO) {
+            RedemptionCodeList.latest(
+                bundled = { fallback.incrementAndGet(); "[]" },
+                openConnection = { url ->
+                    when (URI(url).host) {
+                        "mirrorchyan.com" -> mirrorBlocked
+                        else -> throw IOException("offline")
+                    }
+                },
+            )
+        }
+        check(mirrorStarted.await(2, TimeUnit.SECONDS))
+        withTimeout(2000) { job.cancelAndJoin() }
+
+        assertTrue(job.isCancelled)
+        assertEquals(0, fallback.get())
+        assertTrue(mirrorBlocked.disconnected.get())
     }
 
     private open class Response(

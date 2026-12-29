@@ -301,6 +301,13 @@ jobs:
             --body dist/changelog_temp.md \
             --output dist/release_body.md \
             "${assets[@]}"
+          sync_now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          echo "REDEMPTION_SYNC_NOW=$sync_now" >> "$GITHUB_ENV"
+          python3 module/update/redemption_manifest.py attach \
+            --codes assets/config/redemption_codes.json \
+            --body dist/release_body.md \
+            --output dist/release_body.md \
+            --now "$sync_now"
 
       - name: Check release tag
         shell: bash
@@ -385,6 +392,9 @@ jobs:
             exit 1
           fi
           python3 module/update/release_manifest.py verify --tag "$GITHUB_REF_NAME" <<< "$release"
+          python3 module/update/redemption_manifest.py verify \
+            --codes assets/config/redemption_codes.json \
+            --now "$REDEMPTION_SYNC_NOW" <<< "$release"
           latest=$(jq -r '.prerelease | not' <<< "$release")
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
             -f tag_name="$GITHUB_REF_NAME" -F draft=false -f make_latest="$latest" --jq '.html_url'
