@@ -108,16 +108,16 @@ def response(document=NETWORK_DOCUMENT, **overrides):
     return obj
 
 
-def test_fetch_pinned_ref_preferred_mirror_proxy_and_cache(network):
+def test_fetch_pinned_ref_official_api_auth_proxy_and_cache(network):
     network.return_value = response()
-    mirror = changelog.GITHUB_API_BASES[1]
-    assert changelog.fetch_changelog('v2026.10.16', preferred_base=mirror) == NETWORK_DOCUMENT
+    assert changelog.GITHUB_API_BASES == (changelog.GITHUB_API_BASE,)
+    assert changelog.fetch_changelog('v2026.10.16', preferred_base=changelog.GITHUB_API_BASE) == NETWORK_DOCUMENT
     args, kwargs = network.call_args
-    assert args[0] == mirror + '/contents/assets/docs/Changelog.md'
+    assert args[0] == changelog.GITHUB_API_BASE + '/contents/assets/docs/Changelog.md'
     assert kwargs['params'] == {'ref': 'v2026.10.16'}
     assert kwargs['proxies'] == {'https': 'http://proxy:1234'}
     assert kwargs['headers']['Accept'] == 'application/vnd.github+json'
-    assert 'Authorization' not in kwargs['headers']
+    assert kwargs['headers']['Authorization'] == 'Bearer test-token'
     assert changelog.fetch_changelog('v2026.10.16') == NETWORK_DOCUMENT
     assert network.call_count == 1
 
@@ -134,10 +134,14 @@ def test_releases_page_uses_official_raw_changelog(network):
     assert network.call_args.kwargs['allow_redirects'] is False
 
 
-def test_bad_response_falls_back_without_caching_failure(network):
-    network.side_effect = [response(encoding='none'), response()]
+def test_bad_response_does_not_cache_failure(network):
+    network.return_value = response(encoding='none')
+    with pytest.raises(RuntimeError):
+        changelog.fetch_changelog('v2026.10.16')
+    assert network.call_count == 1
+    assert not changelog._CACHE
+    network.return_value = response()
     assert changelog.fetch_changelog('v2026.10.16') == NETWORK_DOCUMENT
-    assert network.call_count == 2
     changelog._CACHE.clear()
     network.side_effect = OSError('offline')
     with pytest.raises(RuntimeError):

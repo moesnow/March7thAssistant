@@ -11,12 +11,12 @@ import java.net.URI
 import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.CoroutineContext
 
-/** GitHub 公开接口和桌面端使用的备用地址。响应须通过调用方校验才能采用。 */
+/** GitHub 公开接口。响应须通过调用方校验才能采用。 */
 internal object GitHubUpdateApi {
     private const val HOST = "api.github.com"
     private const val REPOSITORY = "/repos/moesnow/March7thAssistant"
     private const val MAX_BYTES = 2 * 1024 * 1024
-    private val bases = listOf("https://$HOST", "https://github.kotori.top/https://$HOST")
+    internal val bases = listOf("https://$HOST")
     private val acceptedPaths = mapOf(
         "$REPOSITORY/releases" to "/repositories/680196753/releases",
         "$REPOSITORY/contents/$CHANGELOG_PATH" to "/repositories/680196753/contents/$CHANGELOG_PATH",

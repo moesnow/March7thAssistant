@@ -218,24 +218,51 @@ def test_unconfigured_mirror_warns_and_keeps_github_available(monkeypatch, updat
     assert notice.call_args.args[0] is NoticeLevel.WARNING
 
 
-def test_mirror_version_mismatch_does_not_offer_wrong_package(monkeypatch, update_env):
-    parent, config, info = update_env
+def test_mirror_with_cdk_checks_mirrorchyan_directly_and_reports_macos_digest_mismatch(monkeypatch, update_env):
+    from module.update import release_manifest
+
+    parent, config, _ = update_env
     config.update_source = 'MirrorChyan'
     config.mirrorchyan_cdk = 'test'
-    mirror = UpdateInfo('MirrorChyan', 'https://example.com/old.zip', 'old.zip', 'v2.0')
-    monkeypatch.setattr(check_update, 'check_for_update', Mock(side_effect=[info, mirror]))
+    manifest = release_manifest.ReleaseManifest(
+        version=1,
+        tag='v3.0',
+        assets=(
+            release_manifest.ReleaseAssetMeta(
+                'March7thAssistant_full_macos_arm64.dmg', 'macos', 'arm64', 'full', 12345, 'a' * 64,
+            ),
+        ),
+    )
+    note = release_manifest.embed_manifest_comment('- macOS 最新发布说明', manifest)
+    mirror = UpdateInfo(
+        'MirrorChyan',
+        'https://example.com/March7thAssistant_full_macos_arm64.dmg',
+        'March7thAssistant_full_macos_arm64.dmg',
+        'v3.0',
+        sha256='f' * 64,
+        release_note=note,
+        html_url='https://github.com/moesnow/March7thAssistant/releases/tag/v3.0',
+        api_base=None,
+        has_compatible_macos_dmg=True,
+    )
+    monkeypatch.setattr(check_update, 'is_macos_bundle_update_supported', lambda **kwargs: True)
+    monkeypatch.setattr('module.update.version_check.is_macos_bundle_update_supported', lambda **kwargs: True)
+    monkeypatch.setattr('module.update.version_check.is_compatible_macos_dmg_host', lambda **kwargs: True)
+    check_mock = Mock(return_value=mirror)
+    monkeypatch.setattr(check_update, 'check_for_update', check_mock)
     thread = check_update.UpdateThread(5, False)
     statuses = []
     thread.updateSignal.connect(statuses.append)
     thread.run()
+    assert check_mock.call_count == 1
+    assert check_mock.call_args.args[0] == 'MirrorChyan'
     assert statuses == [check_update.UpdateStatus.UPDATE_AVAILABLE]
     assert thread.mirror_version_mismatch
     assert not thread.mirrorchyan_assert_url
-    assert thread.github_assert_url == info.url
+    assert thread.github_assert_url == 'https://github.com/moesnow/March7thAssistant/releases/download/v3.0/March7thAssistant_full_macos_arm64.dmg'
 
-
-    # 再走一次真实弹窗入口，检查不同版本的卡片和按钮都禁用。
-    monkeypatch.setattr(check_update, 'check_for_update', Mock(side_effect=[info, mirror]))
+    # 再走一次真实弹窗入口，检查摘要不一致的 Mirror酱 卡片和按钮都禁用，开源渠道仍可用。
+    monkeypatch.setattr(check_update, 'check_for_update', Mock(return_value=mirror))
     monkeypatch.setattr(check_update, 'fetch_changelog', Mock(return_value=''))
     seen = []
     def inspect(dlg):

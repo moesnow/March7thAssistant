@@ -77,6 +77,7 @@ internal data class ReleaseManifest(
             notes = rawNotes,
             sizeBytes = apk.size,
             sha256 = apk.sha256,
+            assetName = apk.name,
         )
     }
 

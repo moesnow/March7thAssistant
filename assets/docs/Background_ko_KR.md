@@ -98,7 +98,6 @@ background_mouse_protection: false
  * [자세한 튜토리얼 by_Rin](https://www.bilibili.com/read/cv24286313/)에서 사용하는 모든 파일: [다운로드 링크](https://github.com/CHNZYX/asu_version_latest/releases/download/RDP/LocalRemoteDesktop1.191_by_lin.zip)
    * 예비 링크
      * [바이두 넷디스크](https://pan.baidu.com/s/13aoll4n1gmKlPT9WwNYeEw?pwd=jbha) 추출 코드: jbha
-     * [GitHub 미러](https://github.kotori.top/https://github.com/CHNZYX/asu_version_latest/releases/download/RDP/LocalRemoteDesktop1.191_by_lin.zip)
 
 어시스턴트가 원격 세션에서 실행되는 동안에는 원격 데스크톱 연결을 열어 두고 세션 연결을 끊지 마세요. 기본적으로 원격 데스크톱 창을 최소화하면 원격 세션이 화면 그리기를 멈춰 스크린샷이 실패할 수 있습니다. 최소화해야 한다면 현재 사용자의 레지스트리 `HKEY_CURRENT_USER\Software\Microsoft\Terminal Server Client` 아래에 DWORD 값 `RemoteDesktop_SuppressWhenMinimized`를 만들고 데이터를 `2`로 설정한 뒤 원격 데스크톱 연결을 다시 여세요.
 

@@ -7,26 +7,13 @@ from module.config import cfg
 class FastestMirror:
     @staticmethod
     def get_github_mirror(download_url):
-        # mirror_urls = [
-        #     download_url,
-        #     f"https://github.kotori.top/{download_url}",
-        # ]
-        # return FastestMirror.find_fastest_mirror(mirror_urls, 5)
-        # return f"https://github.kotori.top/{download_url}"
         return f"{download_url}"
 
     @staticmethod
     def get_github_api_mirror(user, repo, latest=True):
-        # mirror_urls = [
-        #     f"https://api.github.com/repos/{user}/{repo}/releases/latest",
-        #     f"https://github.kotori.top/https://api.github.com/repos/{user}/{repo}/releases/latest",
-        # ]
-        # return FastestMirror.find_fastest_mirror(mirror_urls, 5)
-
         if latest:
-            return f"https://github.kotori.top/https://api.github.com/repos/{user}/{repo}/releases/latest"
-        else:
-            return f"https://github.kotori.top/https://api.github.com/repos/{user}/{repo}/releases"
+            return f"https://api.github.com/repos/{user}/{repo}/releases/latest"
+        return f"https://api.github.com/repos/{user}/{repo}/releases"
 
     @staticmethod
     def get_pypi_mirror(timeout=5):
