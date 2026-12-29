@@ -139,6 +139,14 @@ class Apocalyptic(BaseChallenge):
         _, _, width, height = Screenshot.get_window_region(window)
         crop = (top_left[0] / width, top_left[1] / height, 278.0 / 1920, 123.0 / 1080)
         count = auto.find_element("./assets/images/purefiction/star.png", "image_count", 0.5, crop=crop, pixel_bgr=[95, 198, 255])
+        if count == 0:
+            # 部分环境下金星实际颜色偏离固定筛选值，整排三星会被读成 0 星而重打已满星关卡。
+            # 用同一帧的候选金色复核；仅确认三颗金星才按满星处理，其余结果保持原有挑战决策，
+            # 避免把未满星误判为满星。两次计数不相加。
+            recount = auto.find_element("./assets/images/purefiction/star.png", "image_count", 0.5,
+                                        crop=crop, take_screenshot=False, pixel_bgr=[125, 205, 245])
+            if recount == 3:
+                count = 3
         # log.info(f"star count:{count}")
         return count if count is not None and 0 <= count <= 3 else None
 
