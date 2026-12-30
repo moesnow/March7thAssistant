@@ -107,6 +107,7 @@ MANUAL = {
     "adb_path": "设备连接由运行方式页面管理",
     "adb_serial": "设备连接由运行方式页面管理",
     "scheduled_tasks": "定时计划由运行页管理",
+    "log_overlay_enable": "是否在游戏界面上显示实时日志浮窗（仅 Windows），由运行页管理",
 }
 
 

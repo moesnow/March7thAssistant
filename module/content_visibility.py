@@ -70,8 +70,8 @@ class Visibility:
                        "auto_lower_graphics_enable", "auto_set_resolution_enable"}:
             return self.backend == "local" and self.windows
         if item.id in {
-            "autostart_open_gui", "uacFreeCard", "debug_mode_enable", "notify_winotify_enable",
-            "update_full_enable",
+            "autostart_open_gui", "uacFreeCard", "debug_mode_enable", "log_overlay_enable",
+            "notify_winotify_enable", "update_full_enable",
         }:
             return self.windows
         if item.id == "mirrorchyan_cdk":

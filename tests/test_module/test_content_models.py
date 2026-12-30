@@ -215,6 +215,24 @@ def test_search_ranking_secrets_and_every_link():
     assert index.query("xz97239048") == []
 
 
+def test_log_overlay_search_visibility_and_link():
+    from module.content_visibility import Visibility
+    item = find_setting("log_overlay_enable")
+    assert item is not None and item.link == "run:current"
+    cfg = SampleConfig()
+    cfg.set_values({"log_overlay_enable": True})
+    assert Visibility.read(cfg, platform="win32").setting(item) is True
+    assert Visibility.read(cfg, platform="darwin").setting(item) is False
+    assert Visibility.read(cfg, platform="linux").setting(item) is False
+    index = SearchIndex(cfg)
+    for query in ("在游戏内显示日志", "日志浮窗", "悬浮窗", "log_overlay_enable"):
+        hits = index.query(query, settings_only=True)
+        matched = [row for row in hits if row.link == "run:current"]
+        assert bool(matched) == (sys.platform == "win32"), query
+        if matched:
+            assert matched[0].value == "开"
+
+
 def test_search_rebuilds_on_language_change(monkeypatch, compiled_locales):
     from module import localization
     monkeypatch.setattr(localization, "_locale_dir", str(compiled_locales))

@@ -440,6 +440,11 @@ def test_live_account_binding_preserves_run_page_and_scopes_plan(window, qtbot, 
         assert result.link == "run:schedule"
         window.settingInterface._openResult(result)
         assert window.stackedWidget.currentWidget() is page and page.page() == "schedule"
+        if sys.platform == "win32":
+            overlay = window.searchIndex.query("日志浮窗", settings_only=True)[0]
+            assert overlay.link == "run:current"
+            window.settingInterface._openResult(overlay)
+            assert window.stackedWidget.currentWidget() is page and page.page() == "current"
         for segment in ("current", "schedule", "history"):
             assert window.navigate("run:" + segment) and page.page() == segment
         setTheme(Theme.DARK)

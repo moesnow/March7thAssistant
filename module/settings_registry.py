@@ -49,7 +49,7 @@ class Setting:
     @property
     def link(self):
         if self.page == 'run':
-            return 'run:schedule'
+            return f'run:{self.section}'
         kind = PAGE_BY_ID[self.page].kind
         if kind in ('task', 'special'):
             return f'{kind}:{self.page}#{self.id}'
@@ -280,6 +280,9 @@ SETTINGS = (
     _global('exitAppAfterSuccess', '任务全部成功后关闭助手', 'after_run', 'actions', ('exit_app_after_success',)),
     _global('playAudioCard', '声音提示', 'after_run', 'actions', ('play_audio',)),
     _global('', '定时计划', 'run', 'schedule', ('scheduled_tasks',), role='action', doc='doc:Reference#定时计划'),
+    _global('', '在游戏内显示日志', 'run', 'current', ('log_overlay_enable',),
+            keywords=('日志浮窗', '悬浮窗', '日志悬浮窗', '浮窗', 'overlay'),
+            role='action', doc='doc:Reference#当前运行'),
     _global('overviewBackgroundCard', '问候区背景图', 'appearance', 'appearance', ('banner_path',)),
     _global('overviewMascotCard', '显示 Q 版小人', 'appearance', 'appearance', ('overview_show_mascot',)),
     _global('themeCard', '界面主题', 'appearance', 'appearance', ('ui_theme',)),

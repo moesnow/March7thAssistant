@@ -11,6 +11,7 @@ DESCRIPTIONS = {
     'fightPresetCard': '远程一号位锄地 / 黄泉一号位锄地 / 仅获取特殊物品',
     'script_path': '任务完成后',
     'scheduled_tasks': '定时计划由运行页管理',
+    'log_overlay_enable': '是否在游戏界面上显示实时日志浮窗（仅 Windows），由运行页管理',
     'adbDeviceCard': '通过 ADB 连接手机或模拟器。',
     'adbEnvironmentCard': '环境检查会占用设备，请等任务结束后再检查',
     'playCoverEnvironmentCard': '逐项检查这台 Mac 能不能通过 PlayCover 运行，不会启动游戏',
