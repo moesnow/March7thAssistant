@@ -335,24 +335,32 @@ class StellarChallenge:
         return True
 
     def _wait_node_end(self, number):
+        """中间节点返回已进入的节点编号，挑战失败或最终结算时返回成败。"""
         if number == 3:
             # 最后一个节点统一复用各挑战的结算判定。
             return self._finish_settlement(self.challenge.check_fight(30 * 60, final=True))
         deadline = time.monotonic() + 30 * 60
         next_button = ("前往节点二", "前往节点三")[number - 1]
+        # 混沌回忆保留已通关节点的进度，重打节点一后可能直接前往节点三。
+        can_skip_second = number == 1 and self.challenge.name == "混沌回忆"
+        targets = [next_button, "前往节点三"] if can_skip_second else next_button
         unknown_settlement = 0
         while time.monotonic() < deadline:
             if self._return_after_failure():
                 return False
-            if auto.find_element(next_button, "text", include=False):
+            if auto.find_element(targets, "text", include=False):
+                next_number = number + 1
+                if can_skip_second and auto.matched_text == "前往节点三":
+                    next_number, next_button = 3, "前往节点三"
                 # 由准备画面确认函数执行点击及有限重试，不把“挑战结束”当作整关结束。
-                self._wait_ready(number + 1, next_button)
-                return
+                self._wait_ready(next_number, next_button)
+                return next_number
             if auto.find_element(["挑战结束", "挑战成功", "挑战失败"], "text",
                                  crop=(0.3, 0.15, 0.4, 0.3), include=False):
                 unknown_settlement += 1
                 if unknown_settlement >= 10:
-                    raise RuntimeError(f"星启节点{number}结算后未找到{next_button}，已保留画面")
+                    expected = "或".join(targets) if can_skip_second else next_button
+                    raise RuntimeError(f"星启节点{number}结算后未找到{expected}，已保留画面")
             if self.challenge.auto_battle_detect_enable and auto.find_element(
                     "./assets/images/share/base/not_auto.png", "image", 0.9,
                     crop=(0, 903 / 1080, 144 / 1920, 120 / 1080)):
@@ -417,9 +425,13 @@ class StellarChallenge:
                                   crop=(0.75, 0.85, 0.25, 0.15), include=False):
             raise RuntimeError("开始星启挑战失败")
         self._wait_ready(1)
+        skip_second = False
         for number, team in enumerate((self.challenge.team1, self.challenge.team2, self.team3), 1):
+            if number == 2 and skip_second:
+                continue
             log.info(f"进入星启节点{number}，执行队伍{number}秘技并开怪")
             self.challenge.use_technique_and_attack_monster(team)
             result = self._wait_node_end(number)
             if result is False or number == 3:
                 return result
+            skip_second = number == 1 and result == 3

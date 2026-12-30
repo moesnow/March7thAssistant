@@ -537,6 +537,49 @@ def test_node_results_click_only_expected_next_button_and_wait_for_ready(stellar
     assert state == {'ready': True, 'clicks': 2}
 
 
+@pytest.mark.parametrize('succeeded', [True, False])
+def test_chaos_resumes_at_third_node_with_third_team(stellar, monkeypatch, succeeded):
+    runner = stellar.runner
+    owner = runner.challenge
+    owner.name = '混沌回忆'
+    for name in ('ensure_mode', '_open_highest_level', '_prepare_teams', '_click_ratio'):
+        monkeypatch.setattr(runner, name, Mock(return_value=True))
+    ready = True
+    monkeypatch.setattr(runner, '_ready', lambda: ready)
+
+    def attack(team):
+        nonlocal ready
+        ready = False
+
+    def find(target, kind, *args, **kwargs):
+        targets = [target] if isinstance(target, str) else target
+        for button in targets:
+            if not ready and button in ('前往节点三', '挑战结束'):
+                stellar.auto.matched_text = button
+                return True
+        return False
+
+    def click(target, *args, **kwargs):
+        nonlocal ready
+        if not ready:
+            assert target == '前往节点三'
+            ready = True
+        return True
+
+    owner.use_technique_and_attack_monster = Mock(side_effect=attack)
+    owner.check_fight = Mock(return_value=succeeded)
+    owner.return_to_stage_list = Mock()
+    stellar.auto.find_element.side_effect = find
+    stellar.auto.click_element.side_effect = click
+
+    assert runner.run() is succeeded
+    assert owner.use_technique_and_attack_monster.call_args_list == [call(owner.team1), call(runner.team3)]
+    assert stellar.auto.click_element.call_args_list[1:] == [call('前往节点三', 'text', include=False)]
+    owner.check_fight.assert_called_once_with(1800, final=True)
+    owner.return_to_stage_list.assert_called_once_with()
+    assert owner.max_level == (runner.highest_level if succeeded else 0)
+
+
 def test_unknown_intermediate_settlement_is_not_treated_as_completion(stellar):
     stellar.auto.find_element.side_effect = lambda target, *args, **kwargs: isinstance(target, list)
     with pytest.raises(RuntimeError, match='前往节点二'):
@@ -544,19 +587,24 @@ def test_unknown_intermediate_settlement_is_not_treated_as_completion(stellar):
     stellar.auto.click_element.assert_not_called()
 
 
-def test_chaos_node_result_stuck_after_click_does_not_advance(chaos):
-    # 节点一结算始终可见，点击已发出，但节点二的准备画面一直没出现。
-    visible = {'挑战结束', '退出', '重新挑战', '前往节点二'}
+@pytest.mark.parametrize('button,number', [('前往节点二', 2), ('前往节点三', 3)])
+def test_chaos_node_result_stuck_after_click_does_not_advance(chaos, button, number):
+    # 节点一结算始终可见，点击已发出，但下一个节点的准备画面一直没出现。
+    visible = {'挑战结束', '退出', '重新挑战', button}
 
     def find(target, kind, *args, **kwargs):
         targets = [target] if isinstance(target, str) else target
-        return kind == 'text' and not visible.isdisjoint(targets)
+        for text in targets:
+            if kind == 'text' and text in visible:
+                chaos.auto.matched_text = text
+                return True
+        return False
 
     chaos.auto.find_element.side_effect = find
     chaos.auto.click_element.side_effect = find
-    with pytest.raises(RuntimeError, match='节点2准备画面超时'):
+    with pytest.raises(RuntimeError, match=f'节点{number}准备画面超时'):
         chaos.owner.stellar._wait_node_end(1)
-    assert [c.args[0] for c in chaos.auto.click_element.call_args_list] == ['前往节点二'] * 5
+    assert [c.args[0] for c in chaos.auto.click_element.call_args_list] == [button] * 5
     assert chaos.owner.stellar.result is None
     assert chaos.owner.max_level == 0
 
