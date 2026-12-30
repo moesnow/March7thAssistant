@@ -1,7 +1,9 @@
 """Screenshot 线程局部 mss 复用与窗口句柄缓存测试。"""
 
 from concurrent.futures import ThreadPoolExecutor
+import gc
 import sys
+import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -23,6 +25,7 @@ class _FakeMSS:
         self.grab_fn = grab_fn
         self.grab_calls = []
         self.closed = False
+        self.close_count = 0
 
     def grab(self, region):
         self.grab_calls.append(region)
@@ -32,6 +35,7 @@ class _FakeMSS:
 
     def close(self):
         self.closed = True
+        self.close_count += 1
 
 
 @pytest.fixture(autouse=True)
@@ -88,6 +92,51 @@ def test_capture_screen_with_mss_isolates_instances_across_threads(monkeypatch):
     assert len(created) == 2
     assert results[0] is not results[1]
     assert all(inst.closed for inst in created)
+
+
+def test_capture_screen_with_mss_closes_when_worker_thread_exits_naturally(monkeypatch):
+    created = []
+
+    def factory():
+        inst = _FakeMSS()
+        created.append(inst)
+        return inst
+
+    monkeypatch.setattr(mss, "MSS", factory)
+    region = {"left": 0, "top": 0, "width": 2, "height": 2}
+
+    def worker():
+        Screenshot.capture_screen_with_mss(region)
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    gc.collect()
+
+    assert len(created) == 1
+    assert created[0].closed is True
+    assert created[0].close_count == 1
+
+
+def test_close_thread_mss_closes_once_without_double_close(monkeypatch):
+    created = []
+
+    def factory():
+        inst = _FakeMSS()
+        created.append(inst)
+        return inst
+
+    monkeypatch.setattr(mss, "MSS", factory)
+    region = {"left": 0, "top": 0, "width": 2, "height": 2}
+
+    Screenshot.capture_screen_with_mss(region)
+    Screenshot._close_thread_mss()
+    gc.collect()
+
+    assert len(created) == 1
+    assert created[0].closed is True
+    assert created[0].close_count == 1
 
 
 def test_capture_screen_with_mss_recreates_stale_instance_and_retries_once(monkeypatch):

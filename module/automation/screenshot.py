@@ -1,4 +1,3 @@
-import atexit
 import sys
 import threading
 import weakref
@@ -12,26 +11,24 @@ from utils.memory_diagnostics import game_exit_message
 
 
 _mss_local = threading.local()
-_mss_instances_lock = threading.Lock()
-_mss_instances = []
 _window_cache_lock = threading.Lock()
 _window_cache = {}
 
 
-def _close_all_mss():
-    with _mss_instances_lock:
-        refs = list(_mss_instances)
-        _mss_instances.clear()
-    for ref in refs:
-        sct = ref() if isinstance(ref, weakref.ReferenceType) else ref
-        if sct is not None:
-            try:
-                sct.close()
-            except Exception:
-                pass
+def _safe_close_mss(sct):
+    try:
+        sct.close()
+    except Exception:
+        pass
 
 
-atexit.register(_close_all_mss)
+class _MssHolder:
+    def __init__(self, sct):
+        self.sct = sct
+        self.finalizer = weakref.finalize(self, _safe_close_mss, sct)
+
+    def close(self):
+        self.finalizer()
 
 
 class Screenshot:
@@ -94,35 +91,22 @@ class Screenshot:
 
     @staticmethod
     def _get_mss_instance():
-        sct = getattr(_mss_local, "sct", None)
-        if sct is not None:
-            return sct
+        holder = getattr(_mss_local, "holder", None)
+        if holder is not None:
+            return holder.sct
         import mss
 
         factory = getattr(mss, "MSS", None) or mss.mss
         sct = factory()
-        _mss_local.sct = sct
-        try:
-            ref = weakref.ref(sct)
-        except TypeError:
-            ref = sct
-        with _mss_instances_lock:
-            _mss_instances[:] = [
-                item for item in _mss_instances
-                if not isinstance(item, weakref.ReferenceType) or item() is not None
-            ]
-            _mss_instances.append(ref)
+        _mss_local.holder = _MssHolder(sct)
         return sct
 
     @staticmethod
     def _close_thread_mss():
-        sct = getattr(_mss_local, "sct", None)
-        _mss_local.sct = None
-        if sct is not None:
-            try:
-                sct.close()
-            except Exception:
-                pass
+        holder = getattr(_mss_local, "holder", None)
+        _mss_local.holder = None
+        if holder is not None:
+            holder.close()
 
     @staticmethod
     def get_window(title):
@@ -160,7 +144,7 @@ class Screenshot:
 
     @staticmethod
     def capture_screen_with_mss(region):
-        reused = getattr(_mss_local, "sct", None) is not None
+        reused = getattr(_mss_local, "holder", None) is not None
         sct = Screenshot._get_mss_instance()
         try:
             screenshot = sct.grab(region)
