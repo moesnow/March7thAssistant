@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import top.m7a.GameState
 import top.m7a.R
 import top.m7a.ServiceState
+import top.m7a.StepResult
+import top.m7a.StepStatus
 import top.m7a.TaskPhase
 import top.m7a.TaskState
 import top.m7a.label
@@ -71,6 +73,38 @@ internal fun StatusScreen(state: TaskState, lastLog: String?, navigator: Navigat
                 }
                 Spacer(Modifier.height(18.dp))
                 Timeline(state, result)
+            }
+
+            // 多账号轮转进行中时另列每个账号的进度；未启动多账号时不显示这一块，页面保持原样。
+            state.rotation?.let { rotation ->
+                SectionLabel(tr(R.string.status_rotation))
+                PanelCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        rotation.planned.forEachIndexed { index, planned ->
+                            val finished = rotation.results.getOrNull(index)
+                            val row = finished ?: planned
+                            val current = index + 1 == rotation.current
+                            StepResultRow(
+                                StepResult(
+                                    step = null,
+                                    name = row.name,
+                                    status = when {
+                                        finished == null && current -> StepStatus.RUNNING
+                                        finished == null -> StepStatus.PENDING
+                                        row.result == "success" -> StepStatus.DONE
+                                        row.result == "stopped" -> StepStatus.STOPPED
+                                        row.result == "not_run" -> StepStatus.PENDING
+                                        else -> StepStatus.FAILED
+                                    },
+                                    client = row.client,
+                                ),
+                                detailOverride = if (current && state.switchingAccount) {
+                                    tr(R.string.phase_switching)
+                                } else null,
+                            )
+                        }
+                    }
+                }
             }
 
             SectionLabel(tr(R.string.status_where))

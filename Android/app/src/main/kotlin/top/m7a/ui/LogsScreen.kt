@@ -49,13 +49,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import top.m7a.GameState
@@ -69,6 +74,7 @@ import top.m7a.RunRecord
 import top.m7a.TaskPhase
 import top.m7a.TaskState
 import top.m7a.handOff
+import top.m7a.splitLogTag
 
 private enum class LogsSection { LOG, HELP }
 
@@ -231,6 +237,29 @@ private fun LogLines(shown: List<LogEntry>) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val expanded = remember { mutableStateMapOf<LogEntry, Boolean>() }
+    // 跨服轮转时按区服给日志行首标签着色，同一条日志一眼看出属于哪个客户端。
+    val clientTints: Map<String, Color> = mapOf(
+        tr(R.string.client_cn) to scheme.primary,
+        tr(R.string.client_bilibili) to scheme.tertiary,
+        tr(R.string.client_cloud) to LocalBrand.current.warning,
+        tr(R.string.client_global) to scheme.secondary,
+    )
+    fun tagColor(tag: String): Color =
+        clientTints[tag.removePrefix("[").removeSuffix("]")] ?: scheme.primary
+    fun messageText(entry: LogEntry): AnnotatedString {
+        val parts = splitLogTag(entry.message)
+        return buildAnnotatedString {
+            if (parts != null) {
+                withStyle(SpanStyle(color = tagColor(parts.tag), fontWeight = FontWeight.SemiBold)) {
+                    append(parts.tag)
+                }
+                append(" ")
+                append(parts.body)
+            } else {
+                append(entry.message)
+            }
+        }
+    }
     // 停在底部时跟随新日志，用户往上翻看时不打扰。
     var follow by remember { mutableStateOf(true) }
     LaunchedEffect(list) {
@@ -250,7 +279,7 @@ private fun LogLines(shown: List<LogEntry>) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         HorizontalDivider(color = scheme.outlineVariant)
                         Text(
-                            entry.message, Modifier.padding(top = 8.dp),
+                            messageText(entry), Modifier.padding(top = 8.dp),
                             style = MaterialTheme.typography.titleSmall, color = scheme.primary,
                         )
                     }
@@ -271,7 +300,7 @@ private fun LogLines(shown: List<LogEntry>) {
                             color = if (entry.level == LogLevel.INFO) scheme.onSurfaceVariant else tint,
                         )
                         Text(
-                            entry.message, Modifier.weight(1f),
+                            messageText(entry), Modifier.weight(1f),
                             style = LogStyle, color = tint,
                             fontWeight = if (entry.level == LogLevel.INFO) FontWeight.Normal else FontWeight.Medium,
                             maxLines = if (open) Int.MAX_VALUE else 4,

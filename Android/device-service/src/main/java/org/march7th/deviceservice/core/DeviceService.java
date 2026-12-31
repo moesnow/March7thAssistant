@@ -764,7 +764,7 @@ public final class DeviceService implements Watchdog.Host {
         }
         Watchdog dog = watchdog;
         if (dog != null) {
-            dog.checkInput(displayId, ownDisplay);
+            dog.checkInput(displayId, ownDisplay, request.optBoolean("allow_sdk_window", false));
         }
     }
 

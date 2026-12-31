@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import top.m7a.AccountStore
 import top.m7a.Catalog
 import top.m7a.DisplayClue
 import top.m7a.FeedbackAttachments
@@ -78,11 +80,13 @@ import top.m7a.parseDisplayScaleDetails
 import java.util.Locale
 
 /** 界面发出的操作。任务相关的都转给契约里的 TaskController，其余是系统跳转和界面偏好。 */
-internal class AppActions(
+internal data class AppActions(
     val start: () -> Unit,
     val stop: () -> Unit,
+    /** 多账号轮转中只结束当前账号的任务，继续下一个账号。 */
+    val stopCurrentAccount: () -> Unit,
     val selectTask: (TaskId) -> Unit,
-    tryUpdateConfig: (TaskConfig) -> Boolean,
+    val tryUpdateConfig: (TaskConfig) -> Boolean,
     val selectPrivilege: (Privilege) -> Unit,
     val requestPermission: () -> Unit,
     /** 点了「没有弹窗？」：直接显示到授权服务里手动授权的步骤。 */
@@ -170,7 +174,7 @@ internal enum class Tab(val label: Int, val icon: ImageVector) {
     SETTINGS(R.string.tab_settings, M7Icons.Settings),
 }
 
-internal enum class SubPage { GUIDE, STATUS, POWER_PLAN, TEAM_RULES, UPDATE, FEEDBACK, RUN_MODE, WEB_LOGIN, TASK, TEAM, STATIONS }
+internal enum class SubPage { GUIDE, STATUS, POWER_PLAN, TEAM_RULES, UPDATE, FEEDBACK, RUN_MODE, WEB_LOGIN, TASK, TEAM, STATIONS, ACCOUNTS }
 
 /** 打开的二级页。TASK 的参数是任务页（见 taskPageArg），TEAM 的参数是队伍（见 TeamSlot.key）。 */
 internal data class Route(val page: SubPage, val arg: String? = null) {
@@ -255,6 +259,7 @@ internal fun App(
     demoMode: Boolean = false,
     unofficialSignaturePrompt: Boolean = false,
     onDismissUnofficialSignaturePrompt: () -> Unit = {},
+    accounts: AccountStore,
 ) {
     var tab by rememberSaveable { mutableStateOf(initialTab) }
     var routes by rememberSaveable(stateSaver = RoutesSaver) {
@@ -262,6 +267,14 @@ internal fun App(
     }
     val page = routes.lastOrNull()
     var focusTheme by rememberSaveable { mutableStateOf(false) }
+    /** 正在弹窗编辑任务配置的账号 id；账号页点「账号独立配置」时打开。 */
+    var accountConfigEditing by rememberSaveable { mutableStateOf<String?>(null) }
+    /** 单账号任务配置保存后递增，用来刷新账号页的「独立配置」标记。 */
+    var accountConfigVersion by remember { mutableStateOf(0) }
+    LaunchedEffect(state.busy) {
+        // 弹窗打开期间若从外部启动了任务，先收起弹窗，避免任务结束后又凭空弹出。
+        if (state.busy) accountConfigEditing = null
+    }
     val hint = appearance.hint
     LaunchedEffect(hint) {
         if (hint != null) {
@@ -379,6 +392,11 @@ internal fun App(
                             SubPage.TASK -> TaskPageScreen(currentPage?.arg, state, catalog, device, actions, navigator)
                             SubPage.TEAM -> TeamScreen(currentPage?.arg, state, catalog, actions, navigator)
                             SubPage.STATIONS -> StationsScreen(state, actions, navigator)
+                            SubPage.ACCOUNTS -> AccountsScreen(
+                                state, accounts, navigator,
+                                onEditAccountConfig = { accountConfigEditing = it.id },
+                                configVersion = accountConfigVersion,
+                            )
                             null -> when (currentTab) {
                                 Tab.HOME -> HomeScreen(
                                     state, latestTaskLog, actions, navigator, appearance,
@@ -404,6 +422,20 @@ internal fun App(
             }
         }
         if (webRun) WebDimLayer(state, actions)
+    }
+    val editingAccount = accountConfigEditing?.let { id -> accounts.load().firstOrNull { it.id == id } }
+    if (editingAccount != null && !state.busy) {
+        AccountConfigDialog(
+            account = editingAccount,
+            state = state,
+            catalog = catalog,
+            accounts = accounts,
+            device = device,
+            actions = actions,
+            navigator = navigator,
+            onDismiss = { accountConfigEditing = null },
+            onSaved = { accountConfigVersion++ },
+        )
     }
     if (confirmBack && webRun && !state.windingDown) {
         WebBackDialog(

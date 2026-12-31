@@ -44,6 +44,9 @@ internal val reportedErrors = setOf(
     "webview_input_unresponsive", "webview_disconnected", "webview_compatible_mode_required", "webview_render_failed",
     "webview_render_gone",
     "webview_bridge_mismatch", "webview_pause_timeout",
+    "account_verification", "account_record_missing", "account_no_login_record", "account_record_ambiguous",
+    "account_login_expired", "account_mismatch", "account_server_mismatch", "account_unsupported",
+    "account_switch_failed", "account_switch_timeout", "account_page_unknown",
 )
 private val reportedTimings = setOf("ocr_init_seconds", "device_service_seconds", "game_ready_seconds")
 

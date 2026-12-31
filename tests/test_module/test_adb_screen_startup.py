@@ -212,6 +212,23 @@ def test_cloud_startup_and_redemption_navigation_share_main_detection(startup_ga
     assert [page for page, _ in game.inputs] == ["title", "main", "menu", "dropdown"]
 
 
+def test_wait_action_keeps_waiting_for_loading_without_entering_or_scanning(startup_game):
+    """局内切号等待游戏加载/回到主界面时只等待，不去点标题进入或扫描其它界面。"""
+    game = startup_game(state="loading", cloud_client=False)
+    game.ready_at = game.now + 2.0
+    seen = []
+
+    def on_title_frame(image, frame, inputs, deadline):
+        seen.append(game.state)
+        return "wait" if game.state != "main" else "done"
+
+    ready = game.startup.wait_for_game(game.controller, 8, on_title_frame=on_title_frame)
+
+    assert (ready[0] if isinstance(ready, tuple) else ready) == "main"
+    assert game.inputs == []
+    assert seen and "loading" in seen and seen[-1] == "main"
+
+
 @pytest.mark.parametrize("cloud_client", [False, True])
 def test_stream_or_loading_frames_cannot_announce_game_ready(startup_game, cloud_client):
     game = startup_game(state="stream", cloud_client=cloud_client)
@@ -909,3 +926,61 @@ def test_persistent_bilibili_in_activity_privacy_prompt_fails_bounded(startup_ga
     assert failed.value.code == "manual_action_required"
     assert failed.value.manual_action is None
     assert len(game.inputs) == 3
+
+
+def test_account_switch_yields_to_bilibili_privacy_prompt(startup_game, monkeypatch):
+    """切号期间 B 服隐私政策提示仍由原启动状态机点「同意」，不交给切号坐标。"""
+    import module.ocr
+    from module.game import adb_sdk
+
+    game = startup_game(state="privacy", cloud_client=False)
+    game.controller.game_client = SimpleNamespace(id="bilibili", cloud=False)
+    textured = _textured_frame()
+    taps, seen = [], []
+
+    def tap(x, y):
+        taps.append((x, y))
+        return True
+
+    def on_title_frame(image, frame, inputs, deadline):
+        seen.append(game.state)
+        return "wait"
+
+    game.controller.capture_frame = lambda **_kwargs: (textured, (0, 0, 1280, 720), 1)
+    game.controller.get_input_handler = lambda: SimpleNamespace(mouse_click=tap)
+    monkeypatch.setattr(module.ocr.ocr, "recognize_multi_lines", lambda _img: _bilibili_privacy_crop_lines())
+    monkeypatch.setattr(adb_sdk, "bilibili_privacy_agree_point", lambda _image: (640, 500))
+
+    with pytest.raises(AdbError, match="B 服隐私政策提示未能自动同意"):
+        game.startup.wait_for_game(game.controller, 30, on_title_frame=on_title_frame)
+
+    assert taps and all(point == (640, 500) for point in taps)
+    assert all(state == "privacy" for state in seen)
+
+
+def test_account_switch_yields_to_login_error_prompt(startup_game, monkeypatch):
+    """切号期间登录网络异常弹窗由原启动状态机确认恢复，异常帧不交给切号状态机。"""
+    startup = importlib.import_module("module.game.adb_ready")
+    game = startup_game(state="title", cloud_client=False)
+    taps, seen = [], []
+
+    def tap(x, y):
+        taps.append((game.state, (x, y)))
+        if game.state == "title":
+            game.state, game.ready_at = "loading", game.now + 0.7
+        return True
+
+    def detect(_image):
+        return None if taps else {"point": (640, 450), "detail": "1001_3"}
+
+    def on_title_frame(image, frame, inputs, deadline):
+        seen.append(game.state)
+        return "done" if taps else "wait"
+
+    game.controller.get_input_handler = lambda: SimpleNamespace(mouse_click=tap)
+    monkeypatch.setattr(startup, "_detect_login_network_prompt", detect)
+
+    ready = game.startup.wait_for_game(game.controller, 8, on_title_frame=on_title_frame)
+    assert (ready[0] if isinstance(ready, tuple) else ready) == "main"
+    assert ("title", (640, 450)) in taps
+    assert "title" not in seen

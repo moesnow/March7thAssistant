@@ -200,6 +200,43 @@ def test_capture_recovers_sdk_exit_then_returns_a_fresh_game_frame(sdk, fault, a
         assert service.inputs[1][1] - service.inputs[0][1] >= 1
 
 
+def test_account_switching_still_recovers_sdk_exit_dialog(sdk):
+    # 切号期间「确认退出游戏」这类异常 SDK 窗口仍要由原恢复逻辑取消，不能把登录坐标点上去。
+    controller, engine, service = sdk
+    controller.account_switching = True
+    with screenshot_retry_timeout(8):
+        image, position, scale = engine.take_screenshot()
+    assert image.size == (1280, 720) and position == (0, 0, 1280, 720) and scale == 1
+    assert not controller._sdk_window and len(service.cancel_requests) == 1
+
+
+def test_account_switching_reads_bilibili_login_record_without_clicking(sdk, monkeypatch):
+    # 切号时 B 服登录记录弹窗要直接交给切号状态机，SDK 恢复不能抢先点「登录」。
+    controller, engine, service = sdk
+    controller.account_switching = True
+    controller._game_client = SimpleNamespace(id="bilibili", package=GAME_PACKAGE, cloud=False)
+    monkeypatch.setattr(adb_sdk, "_exit_cancel_point_from_lines", lambda _lines: None)
+    monkeypatch.setattr(adb_sdk, "_bilibili_privacy_agree_point_from_lines", lambda _lines: None)
+    monkeypatch.setattr(adb_sdk, "_bilibili_login_record_point_from_lines", lambda _lines: (640, 500))
+    with screenshot_retry_timeout(8):
+        image, position, scale = engine.take_screenshot()
+    assert image.size == (1280, 720) and position == (0, 0, 1280, 720) and scale == 1
+    assert controller._sdk_window and not service.inputs
+
+
+def test_account_switching_reads_title_enter_without_clicking(sdk, monkeypatch):
+    # 切号时标题登录选择弹窗同样交给切号状态机，SDK 恢复不抢先点「进入游戏」。
+    controller, engine, service = sdk
+    controller.account_switching = True
+    monkeypatch.setattr(adb_sdk, "_exit_cancel_point_from_lines", lambda _lines: None)
+    monkeypatch.setattr(adb_sdk, "_bilibili_privacy_agree_point_from_lines", lambda _lines: None)
+    monkeypatch.setattr(adb_sdk, "_title_enter_point_from_lines", lambda _lines: (640, 432))
+    with screenshot_retry_timeout(8):
+        image, position, scale = engine.take_screenshot()
+    assert image.size == (1280, 720) and position == (0, 0, 1280, 720) and scale == 1
+    assert controller._sdk_window and not service.inputs
+
+
 def test_zero_screenshot_budget_does_not_start_sdk_recovery(sdk):
     _, engine, service = sdk
     with screenshot_retry_timeout(0), pytest.raises(AdbError, match="截图超时"):

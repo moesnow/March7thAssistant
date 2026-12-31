@@ -888,6 +888,18 @@ def test_watchdog_blocks_input_until_recovered_and_stops_on_manual_login(adb, s1
     assert error.value.code == "manual_action_required"
 
 
+def test_watchdog_manual_login_does_not_interrupt_account_switching(adb, s1):
+    controller, _ = adb
+    controller.start_game_process()
+    s1.event("task_display_changed", to=42)
+    controller.account_switching = True
+    s1.event("manual_action_required", display_id=0, waited_ms=60348)
+    assert controller.get_runtime_status().error_code is None
+    controller.account_switching = False
+    s1.event("manual_action_required", display_id=0)
+    assert controller.get_runtime_status().error_code == "manual_action_required"
+
+
 def test_emulator_network_address_uses_display_zero_and_checks_actual_orientation(adb, s1):
     controller, fake = adb
     controller.cfg.adb_serial = "127.0.0.1:16384"
@@ -1983,6 +1995,64 @@ def test_stale_hidden_off_display_task_relaunches_once_then_fails_clearly(monkey
         assert len(evidence_calls) == 1
 
 
+def test_detach_virtual_session_allows_next_account_to_attach_same_display():
+    """多账号沿用会话：松开旧会话引用后，控制器能重新接管下一轮的虚拟屏连接。"""
+    from module.game import adb as backend, adb_transport as transport
+
+    cfg = SimpleNamespace(control_backend="adb", ui_profile="touch_720", adb_tap_ms=50, adb_game_client="cn")
+    controller = backend.AdbGameController(cfg)
+    environment = transport.AdbEnvironment(
+        None, transport.AdbDevice("test", "device", "Redmi"), 31, "12", "physical", (1600, 2560), True)
+    first, second = SimpleNamespace(name="first"), SimpleNamespace(name="second")
+
+    controller.attach_virtual_session(environment, first)
+    with pytest.raises(RuntimeError, match="无法接管 Android 虚拟屏会话"):
+        controller.attach_virtual_session(environment, second)
+    controller.detach_virtual_session()
+    controller.attach_virtual_session(environment, second)
+
+    assert controller._service is second
+    assert controller._display_id is None and controller._watching is False
+
+
+def test_detach_virtual_session_keeps_device_event_cursors():
+    """设备端 eventLog/帧序号跨会话保留，松开控制器时不能把游标归零，否则下一轮重放历史事件。"""
+    from module.game import adb as backend, adb_transport as transport
+
+    sent = []
+
+    class FakeSession:
+        client = SimpleNamespace(hello={"version": "0.1.1", "features": []})
+
+        def request(self, cmd, **params):
+            sent.append((cmd, params))
+            if cmd == "events":
+                return {"events": [], "event_seq": 42}, b""
+            return {"seq": 1, "launched": True}, b""
+
+    cfg = SimpleNamespace(control_backend="adb", ui_profile="touch_720", adb_tap_ms=50, adb_game_client="cn")
+    controller = backend.AdbGameController(cfg)
+    environment = transport.AdbEnvironment(
+        None, transport.AdbDevice("test", "device", "Redmi"), 31, "12", "physical", (1600, 2560), True)
+    session, next_session = FakeSession(), FakeSession()
+
+    controller.attach_virtual_session(environment, session)
+    controller._event_seq = 42
+    controller._frame_seq = 99
+    controller._min_seq = 100
+    controller._watching = True
+    controller._poll_events(force=True)
+    controller.detach_virtual_session()
+
+    assert controller._event_seq == 42
+    assert controller._frame_seq == 99
+    assert controller._min_seq == 100
+    controller.attach_virtual_session(environment, next_session)
+    controller._watching = True
+    controller._poll_events(force=True)
+    assert [p for c, p in sent if c == "events"][-1]["after"] == 42
+
+
 def test_capture_error_frame_bypasses_business_failure_with_allow_stale():
     from module.game import adb as backend, adb_transport as transport
 
@@ -2054,3 +2124,44 @@ def test_start_game_process_passes_virtual_manual_timeout_when_supported():
     watchdog_calls = [p for c, p in sent if c == "watchdog"]
     assert len(watchdog_calls) == 1
     assert watchdog_calls[0]["virtual_manual_timeout_ms"] == 60000
+
+
+def test_stop_game_keep_session_relaunch_without_adb_binary(monkeypatch):
+    from module.game import adb as backend, adb_transport as transport
+
+    sent = []
+
+    class FakeSession:
+        client = SimpleNamespace(hello={"version": "0.1.1", "features": ["display_focus_recovery"]})
+
+        def request(self, cmd, **params):
+            sent.append((cmd, params))
+            if cmd == "events":
+                return {"events": [], "event_seq": 1}, b""
+            return {"seq": 1, "launched": True}, b""
+
+    cfg = SimpleNamespace(control_backend="adb", ui_profile="touch_720", adb_tap_ms=50, adb_game_client="cn")
+    controller = backend.AdbGameController(cfg)
+    controller.attach_virtual_session(
+        transport.AdbEnvironment(None, transport.AdbDevice("test", "device", "Redmi"), 37, "17", "physical", (1220, 2712), True),
+        FakeSession(),
+    )
+    controller._display_id = 102
+    controller._watching = True
+    controller._startup = backend._GameStartup(saw_task=True)
+    # Android 上没有桌面 adb 可执行文件；一旦触发重连就会报 adb_not_found。
+    def no_adb(_path=None):
+        raise transport.AdbError("adb_not_found", "未找到 adb")
+
+    monkeypatch.setattr(backend, "resolve_adb_path", no_adb)
+
+    assert controller.stop_game(keep_session=True) is True
+    assert controller._service is not None
+    assert controller._display_id == 102
+    assert controller._watching is False
+    assert controller._startup is None
+    assert controller.start_game_process(recover_startup=True) is True
+    commands = [cmd for cmd, _ in sent]
+    assert commands.count("stop_app") == 1
+    assert commands.count("watchdog") == 1
+    assert commands.count("launch") == 1

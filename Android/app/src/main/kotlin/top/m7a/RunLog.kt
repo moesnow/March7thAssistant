@@ -29,14 +29,34 @@ private val clockFormat = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
 private const val tracebackHeader = "Traceback (most recent call last):"
 private val readableErrors = setOf("AdbError", "GameRecoveryError", "PowerError", "TouchProfileInputError")
 
+/** 日志行首可能带区服标签（如 "[官服] "），拆成标签和正文，方便着色和不影响内容识别。 */
+internal data class LogTagParts(val tag: String, val body: String)
+
+private const val MAX_TAG_LENGTH = 24
+
+internal fun splitLogTag(message: String): LogTagParts? {
+    if (!message.startsWith("[")) return null
+    val end = message.indexOf(']')
+    if (end <= 1 || end > MAX_TAG_LENGTH || message.getOrNull(end + 1) != ' ') return null
+    val label = message.substring(1, end)
+    if (label.any { it == '\n' || it == '[' || it == ']' }) return null
+    return LogTagParts(message.substring(0, end + 1), message.substring(end + 2))
+}
+
 internal fun LogEntry.forDisplay(fallback: String): LogEntry {
-    if (level != LogLevel.ERROR || message.substringBefore('\n') != tracebackHeader) return this
-    val lastHeader = message.lastIndexOf("\n$tracebackHeader\n")
-    val exception = message.substring(lastHeader + 1).lineSequence().drop(1)
+    if (level != LogLevel.ERROR) return this
+    // 区服标签加在消息前面后，仍然要能识别并压缩后面的 Python 堆栈。
+    val parts = splitLogTag(message)
+    val prefix = parts?.let { it.tag + " " }.orEmpty()
+    val body = parts?.body ?: message
+    if (body.substringBefore('\n') != tracebackHeader) return this
+    val lastHeader = body.lastIndexOf("\n$tracebackHeader\n")
+    val exception = body.substring(lastHeader + 1).lineSequence().drop(1)
         .firstOrNull { it.isNotBlank() && !it.first().isWhitespace() }
     val name = exception?.substringBefore(':')?.substringAfterLast('.')
     val reason = exception?.substringAfter(':', "")?.trim()?.takeIf { it.isNotEmpty() }
-    return copy(message = if (name != null && name in readableErrors && reason != null) reason.take(240) else fallback)
+    val summary = if (name != null && name in readableErrors && reason != null) reason.take(240) else fallback
+    return copy(message = prefix + summary)
 }
 
 internal fun logEntry(

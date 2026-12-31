@@ -285,6 +285,13 @@ internal fun SettingsScreen(
                 )
                 RowDivider()
                 SettingRow(
+                    tr(R.string.accounts_title),
+                    icon = M7Icons.Tasks,
+                    summary = tr(R.string.accounts_list_summary),
+                    onClick = { navigator.open(SubPage.ACCOUNTS) },
+                )
+                RowDivider()
+                SettingRow(
                     tr(R.string.status_title),
                     icon = M7Icons.Display,
                     iconTone = if (state.displayId != null) Tone.ACTIVE else Tone.NEUTRAL,

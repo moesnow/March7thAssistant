@@ -928,7 +928,11 @@ def test_switch_method_defaults_and_login_hints(tmp_path, config, store):
     store.update(A, login_hint="15512345608")
     assert store.account(A)["login_hint"] == HINT
     with pytest.raises(ValueError):
-        store.update(A, login_hint="昵称")
+        store.update(A, login_hint="155")
+    # 米游社登录的账号可能是中文昵称，照登录记录原样保存。
+    store.update(A, login_hint="昵称")
+    assert store.account(A)["login_hint"] == "昵称"
+    store.update(A, login_hint=HINT)
     store.add("100000123", server="cn", login_hint=HINT, name="")
     row = store.account("100000123")
     assert row["login_hint"] == HINT and row["name"] == masked_uid("100000123")

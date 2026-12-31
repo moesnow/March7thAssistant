@@ -272,6 +272,7 @@ class MainActivity : ComponentActivity() {
                                 signaturePromptGate.onDismiss()
                                 showUnofficialSignatureDialog = false
                             },
+                            accounts = controller.accountStore,
                         )
                     } else {
                         val gamePreview by controller.preview.collectAsStateWithLifecycle()
@@ -285,6 +286,7 @@ class MainActivity : ComponentActivity() {
                                 signaturePromptGate.onDismiss()
                                 showUnofficialSignatureDialog = false
                             },
+                            accounts = controller.accountStore,
                         )
                     }
                     // 系统分享面板挡住界面时暂停计时，回到应用后仍能看到打包提示。
@@ -376,6 +378,7 @@ class MainActivity : ComponentActivity() {
     private fun actions() = AppActions(
         start = ::start,
         stop = controller::stop,
+        stopCurrentAccount = controller::stopCurrentAccount,
         selectTask = { controller.selectTask(it) },
         tryUpdateConfig = controller::updateConfig,
         selectPrivilege = { controller.selectPrivilege(it) },

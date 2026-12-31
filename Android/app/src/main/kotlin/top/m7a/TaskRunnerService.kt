@@ -45,7 +45,11 @@ class TaskRunnerService : Service() {
             if (!foreground) stopSelf()
             return START_NOT_STICKY
         }
-        if (foreground) return START_NOT_STICKY
+        if (foreground) {
+            // 多账号轮转的下一轮沿用还在前台运行的服务，不重复 startForeground，也要接管新的一轮。
+            if (!controller.begin(::finish)) finish()
+            return START_NOT_STICKY
+        }
 
         notifications.createNotificationChannel(
             NotificationChannel(CHANNEL, tr(R.string.notification_channel), NotificationManager.IMPORTANCE_LOW)

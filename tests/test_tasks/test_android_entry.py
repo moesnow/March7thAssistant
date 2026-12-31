@@ -213,11 +213,15 @@ def test_game_clients_match_the_app_and_its_manifest():
     from module.game_clients import GAME_CLIENTS
 
     source = (ROOT / "Android" / "app" / "src" / "main" / "kotlin" / "top" / "m7a" / "GameClient.kt").read_text(encoding="utf-8")
-    entries = re.findall(r'^\s+([A-Z]+)\("(\w+)", (null|"[^"]*")(, cloud = true)?\)', source, re.M)
-    app = {name: (None if package == "null" else package.strip('"'), bool(cloud)) for _, name, package, cloud in entries}
+    entries = re.findall(
+        r'^\s+([A-Z]+)\("(\w+)", (null|"[^"]*")(, cloud = true)?(, label = R\.string\.\w+)?\)', source, re.M
+    )
+    app = {name: (None if package == "null" else package.strip('"'), bool(cloud))
+           for _, name, package, cloud, _ in entries}
     assert app == {client.id: (client.package, client.cloud) for client in GAME_CLIENTS}
     assert all(client.available == (client.package is not None) for client in GAME_CLIENTS)
-    global_enums = {enum_name for enum_name, name, _, _ in entries if name in {c.id for c in GAME_CLIENTS if c.server == "global"}}
+    global_enums = {enum_name for enum_name, name, _, _, _ in entries
+                    if name in {c.id for c in GAME_CLIENTS if c.server == "global"}}
     assert global_enums == {"GLOBAL"} and "if (this == GLOBAL) \"global\" else \"cn\"" in source
     manifest = (ROOT / "Android" / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
     for client in GAME_CLIENTS:
@@ -2467,6 +2471,178 @@ def test_uncaught_bad_zip_during_task_returns_apk_corrupted(entry, device, monke
     assert any(call[:2] == ("log", "ERROR") and "安装包内置运行库损坏" in call[2] for call in bridge.calls)
 
 
+def test_in_game_switch_mode_allowed_for_all_local_clients(entry):
+    assert entry._resolve_switch_mode("in_game", "cn") == "in_game"
+    assert entry._resolve_switch_mode("in_game", "bilibili") == "in_game"
+    assert entry._resolve_switch_mode("in_game", "global") == "in_game"
+    assert entry._resolve_switch_mode("in_game", "cloud") == "restart"
+    assert entry._resolve_switch_mode("restart", "cn") == "restart"
+    assert entry._resolve_switch_mode(None, "cn") == "restart"
 
 
+def rotation_account(**changes):
+    info = {"login_hint": "138******66", "uid": "", "switch_mode": "in_game",
+            "resume_session": False, "keep_session": True}
+    info.update(changes)
+    return json.dumps(info)
 
+
+def run_rotation_account(entry, bridge, account):
+    return entry.run(str(ROOT), "token", 29, "10", "Redmi", False, "DAILY",
+                     payload(adb_game_client="cn"), False, True, "zh_CN", bridge,
+                     None, "ADB", None, account)
+
+
+@pytest.mark.parametrize(("task_result", "keeps"), [(True, True), (False, False)])
+def test_in_game_switch_keeps_the_device_session_only_after_success(entry, device, monkeypatch, task_result, keeps):
+    """游戏内切换账号：官服账号成功后不结束设备端会话、不杀后台，失败时照常关闭会话。"""
+    client = module.game.adb_transport.ServiceClient.return_value
+    controller = module.game.get_game_controller.return_value
+    client.closed = False
+    client.close.side_effect = lambda: setattr(client, "closed", True)
+    bridge = Bridge()
+    monkeypatch.setattr(rewards, "run_daily_training", Mock(return_value=task_result))
+
+    try:
+        result = run_rotation_account(entry, bridge, rotation_account(keep_session=True))
+        assert result == ("success" if task_result else "task_failed")
+        assert (controller.finish_run.call_count == 0) is keeps
+        commands = [call.args[0] for call in client.request.call_args_list]
+        if keeps:
+            assert "shutdown" not in commands
+            assert "mute" in commands
+            client.close.assert_not_called()
+            assert entry._carried_client is client
+            controller.detach_virtual_session.assert_called_once_with()
+        else:
+            assert "shutdown" in commands
+            client.close.assert_called_once_with()
+            assert entry._carried_client is None
+            controller.detach_virtual_session.assert_not_called()
+    finally:
+        entry._drop_carried_client()
+
+
+def test_resumed_in_game_account_reuses_the_kept_device_session(entry, device, monkeypatch):
+    """游戏内切换账号：下一个账号沿用上一个账号留下的连接，不重新连接设备服务，也不重新拉起游戏。"""
+    client = module.game.adb_transport.ServiceClient.return_value
+    controller = module.game.get_game_controller.return_value
+    client.closed = False
+    client.close.side_effect = lambda: setattr(client, "closed", True)
+    entry._carried_client = client
+    bridge = Bridge()
+    monkeypatch.setattr(rewards, "run_daily_training", Mock(return_value=True))
+
+    try:
+        account = rotation_account(login_hint="155******57", resume_session=True, keep_session=False)
+        assert run_rotation_account(entry, bridge, account) == "success"
+        # 沿用旧连接：没有新建 ServiceClient，设备端服务也没有收到 shutdown。
+        assert module.game.adb_transport.ServiceClient.call_count == 0
+        commands = [call.args[0] for call in client.request.call_args_list]
+        assert "shutdown" in commands
+        assert entry._carried_client is None
+        controller.start_game_process.assert_called_once_with(recover_startup=True, resume=True)
+        controller.finish_run.assert_called_once_with(graceful=True)
+        log_lines = [call[2] for call in bridge.calls if call[0] == "log"]
+        assert any("沿用上一个账号的设备端会话" in line for line in log_lines)
+        assert any("沿用 1280×720 虚拟屏" in line for line in log_lines)
+    finally:
+        entry._drop_carried_client()
+
+
+def test_first_account_uses_title_login_switch_instead_of_in_game(entry, device, monkeypatch):
+    """首次账号随机冷启动游戏，按原来的标题页登录记录切号，不先进游戏再做游戏内切号。"""
+    from module.accounts import android_switch
+
+    built = []
+
+    class FakeSwitch:
+        def __init__(self, hint, **kwargs):
+            self.hint, self.kwargs, self.acted = hint, kwargs, False
+            built.append(self)
+
+        def step(self):
+            return "done"
+
+    monkeypatch.setattr(android_switch, "AndroidAccountSwitch", FakeSwitch)
+    client = module.game.adb_transport.ServiceClient.return_value
+    controller = module.game.get_game_controller.return_value
+    client.closed = False
+    client.close.side_effect = lambda: setattr(client, "closed", True)
+    bridge = Bridge()
+    monkeypatch.setattr(rewards, "run_daily_training", Mock(return_value=True))
+    wait = module.game.adb_ready.wait_for_game
+    wait.side_effect = None
+
+    try:
+        assert run_rotation_account(entry, bridge, rotation_account(resume_session=False, keep_session=False)) == "success"
+        assert built and built[0].kwargs["in_game"] is False
+        controller.stop_game.assert_called_once_with(keep_session=True)
+        controller.start_game_process.assert_called_once_with(recover_startup=True)
+        log_lines = [call[2] for call in bridge.calls if call[0] == "log"]
+        assert any("关闭游戏进程并重新启动" in line for line in log_lines)
+    finally:
+        wait.side_effect = None
+        entry._drop_carried_client()
+
+
+def test_resumed_in_game_account_uses_in_game_switch_and_waits_for_loading(entry, device, monkeypatch):
+    """后续沿用会话的账号走游戏内切号；布局/启动回调返回 wait 时只等待游戏加载。"""
+    from module.accounts import android_switch
+
+    built = []
+
+    class FakeSwitch:
+        def __init__(self, hint, **kwargs):
+            self.hint, self.kwargs, self.acted = hint, kwargs, False
+            self.inputs = None
+            built.append(self)
+
+        def step(self):
+            return "idle"
+
+    monkeypatch.setattr(android_switch, "AndroidAccountSwitch", FakeSwitch)
+    client = module.game.adb_transport.ServiceClient.return_value
+    controller = module.game.get_game_controller.return_value
+    client.closed = False
+    client.close.side_effect = lambda: setattr(client, "closed", True)
+    entry._carried_client = client
+    bridge = Bridge()
+    monkeypatch.setattr(rewards, "run_daily_training", Mock(return_value=True))
+    wait = module.game.adb_ready.wait_for_game
+    callback = {}
+
+    def run_wait(*args, on_title_frame=None, **kwargs):
+        callback["fn"] = on_title_frame
+        return "main"
+
+    wait.side_effect = run_wait
+
+    try:
+        assert run_rotation_account(entry, bridge, rotation_account(resume_session=True, keep_session=False)) == "success"
+        assert built and built[0].kwargs["in_game"] is True
+        controller.stop_game.assert_not_called()
+        controller.start_game_process.assert_called_once_with(recover_startup=True, resume=True)
+        log_lines = [call[2] for call in bridge.calls if call[0] == "log"]
+        assert any("游戏内切换（不关闭游戏进程）" in line for line in log_lines)
+        assert callback["fn"] is not None
+        assert callback["fn"](None, None, None, 0) == "wait"
+    finally:
+        wait.side_effect = None
+        entry._drop_carried_client()
+
+
+def test_resumed_account_without_kept_connection_falls_back_to_a_new_client(entry, device, monkeypatch):
+    """上一轮连接已经断开时，沿用失败就按原流程重新连接设备服务。"""
+    client = module.game.adb_transport.ServiceClient.return_value
+    client.closed = True
+    bridge = Bridge()
+    monkeypatch.setattr(rewards, "run_daily_training", Mock(return_value=True))
+    entry._carried_client = Mock(closed=True)
+
+    try:
+        account = rotation_account(resume_session=True, keep_session=False)
+        assert run_rotation_account(entry, bridge, account) == "success"
+        assert module.game.adb_transport.ServiceClient.call_count == 1
+    finally:
+        entry._drop_carried_client()

@@ -62,6 +62,18 @@ public class WatchdogTest {
     }
 
     @Test
+    public void accountSwitchInputCanExplicitlyPassActiveSdkWindow() throws Exception {
+        Fixture platform = new Fixture();
+        platform.setTask(TARGET, SDK);
+        Watchdog dog = new Watchdog(config(), platform, platform);
+        dog.poll();
+        assertEquals(Protocol.E_SDK_WINDOW_ACTIVE,
+                assertThrows(CommandException.class, () -> dog.checkInput(TARGET, true)).code);
+        dog.checkInput(TARGET, true, true);
+        dog.stop();
+    }
+
+    @Test
     public void sdkExitCancelRequiresTheSameLiveSdkTaskAndKeepsOrdinaryInputBlocked() throws Exception {
         Fixture platform = new Fixture();
         platform.setTask(TARGET, SDK);

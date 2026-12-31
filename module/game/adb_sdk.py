@@ -37,6 +37,15 @@ _BILIBILI_PRIVACY_EXCLUSIONS = _SDK_LOGIN_KEYWORDS + (
 )
 _BILIBILI_PRIVACY_REJECT_LABELS = frozenset({"拒绝", "拒絕", "不同意"})
 _BILIBILI_PRIVACY_AGREE_LABELS = frozenset({"同意", "同意并继续", "同意並繼續"})
+# 米哈游 SDK 标题登录选择弹窗（当前账号 +「进入游戏」+「登录其他账号」）。
+_SDK_TITLE_ENTER_LABELS = frozenset({"进入游戏", "進入遊戲"})
+_SDK_TITLE_SWITCH_LABELS = frozenset({"登录其他账号", "登錄其他帳號", "登录其他帐号", "登錄其他帳號"})
+# B 服启动期「登录记录」弹窗（当前登录记录 +「登录」+「切换其他账号」）。
+_BILIBILI_RECORD_TITLES = frozenset({"登录记录", "登入記錄"})
+_BILIBILI_RECORD_SWITCH_LABELS = frozenset({
+    "切换其他账号", "切換其他帳號", "切换其他帐号", "切換其他帳號",
+})
+_BILIBILI_RECORD_LOGIN_LABELS = frozenset({"登录", "登入"})
 
 
 def _read_sdk_lines(image):
@@ -161,6 +170,92 @@ def bilibili_privacy_agree_point(image):
     return _bilibili_privacy_agree_point_from_lines(_read_sdk_lines(image))
 
 
+def _parsed_sdk_lines(lines, crop=_SDK_CROP):
+    """把 SDK 窗口 OCR 行换算成虚拟屏坐标，过滤低置信度结果。"""
+    left, top, _, _ = crop
+    parsed = []
+    for item in lines or ():
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        box, rec = item[0], item[1]
+        if not isinstance(rec, (list, tuple)) or len(rec) < 2:
+            continue
+        text, confidence = rec[0], rec[1]
+        try:
+            if float(confidence) < 0.65:
+                continue
+        except (TypeError, ValueError):
+            continue
+        normalized = "".join(str(text).split())
+        if not normalized:
+            continue
+        xs = [pt[0] for pt in box]
+        ys = [pt[1] for pt in box]
+        cx = left + (min(xs) + max(xs)) / 2
+        cy = top + (min(ys) + max(ys)) / 2
+        parsed.append((normalized, normalized.lower(), cx, cy))
+    return parsed
+
+
+def _title_enter_point_from_lines(lines, crop=_SDK_CROP):
+    """识别米哈游 SDK 标题登录选择弹窗，返回「进入游戏」按钮中心坐标。"""
+    parsed = _parsed_sdk_lines(lines, crop)
+    if not parsed:
+        return None
+    joined = "\n".join(row[0] for row in parsed)
+    joined_lower = joined.lower()
+    # 出现登录表单/安全验证时不自动点，避免误触账号输入与安全校验。
+    if any(word in joined_lower for word in _SDK_LOGIN_KEYWORDS):
+        return None
+    # 只有「登录其他账号」与「进入游戏」同时出现，才认定是标题登录选择弹窗。
+    if not any(word in joined for word in _SDK_TITLE_SWITCH_LABELS):
+        return None
+    candidates = [
+        (cx, cy) for norm, _, cx, cy in parsed
+        if norm.strip("？?！!。") in _SDK_TITLE_ENTER_LABELS
+        and abs(cx - 640) <= 80 and 300 <= cy <= 540
+    ]
+    if not candidates:
+        return None
+    cx, cy = min(candidates, key=lambda pt: abs(pt[0] - 640))
+    return round(cx), round(cy)
+
+
+def title_enter_point(image):
+    return _title_enter_point_from_lines(_read_sdk_lines(image))
+
+
+def _bilibili_login_record_point_from_lines(lines, crop=_SDK_CROP):
+    """识别 B 服启动期「登录记录」弹窗，返回「登录」按钮中心坐标。"""
+    parsed = _parsed_sdk_lines(lines, crop)
+    if not parsed:
+        return None
+    joined = "\n".join(row[0] for row in parsed)
+    joined_lower = joined.lower()
+    # 出现登录表单/安全验证时不自动点，避免误触账号输入与安全校验。
+    if any(word in joined_lower for word in _SDK_LOGIN_KEYWORDS):
+        return None
+    titles = [(cx, cy) for norm, _, cx, cy in parsed if norm in _BILIBILI_RECORD_TITLES]
+    switches = [(cx, cy) for norm, _, cx, cy in parsed if norm in _BILIBILI_RECORD_SWITCH_LABELS]
+    if not titles or not switches:
+        return None
+    title_y = min(cy for _, cy in titles)
+    switch_y = max(cy for _, cy in switches)
+    candidates = [
+        (cx, cy) for norm, _, cx, cy in parsed
+        if norm.strip("？?！!。") in _BILIBILI_RECORD_LOGIN_LABELS
+        and abs(cx - 640) <= 100 and title_y + 40 <= cy <= switch_y - 30
+    ]
+    if not candidates:
+        return None
+    cx, cy = min(candidates, key=lambda pt: abs(pt[0] - 640))
+    return round(cx), round(cy)
+
+
+def bilibili_login_record_point(image):
+    return _bilibili_login_record_point_from_lines(_read_sdk_lines(image))
+
+
 def classify_sdk_lines(lines):
     """对虚拟屏 SDK 窗口内容做脱敏分级，返回 login_form / auto_loading / unknown。"""
     normalized_parts = []
@@ -216,7 +311,7 @@ class SdkExitRecovery:
         self.last_digest = None
         self.last_change_at = 0.0
 
-    def recover(self, controller, deadline, *, startup=False):
+    def recover(self, controller, deadline, *, startup=False, skip_switch_windows=False):
         window = controller._sdk_window_event
         if window is None:
             return
@@ -275,6 +370,10 @@ class SdkExitRecovery:
                         point = _bilibili_privacy_agree_point_from_lines(lines)
                         if point is not None:
                             action_kind = "bilibili_privacy"
+                        elif skip_switch_windows and _bilibili_login_record_point_from_lines(lines) is not None:
+                            return  # 多账号切号的登录记录弹窗交给切号状态机，不当作异常窗口
+                    if point is None and skip_switch_windows and _title_enter_point_from_lines(lines) is not None:
+                        return  # 多账号切号的标题进入弹窗交给切号状态机，不当作异常窗口
                 if point is None:
                     now = time.monotonic()
                     digest = _frame_digest(image)

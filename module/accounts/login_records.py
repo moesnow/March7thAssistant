@@ -25,6 +25,38 @@ BOTTOM = (520, 760, 880, 320)  # 「点击进入」「开始游戏」
 CENTER = (400, 150, 1120, 800)  # 安全验证一类的弹窗
 TRIANGLE_X = 1198  # 登录框号码右侧的下拉三角；展开后同一列往下是各条记录的删除按钮
 ROW_CLICK_MAX_X = 940  # 点记录行时不越过登录框中线
+# B 服（Bilibili SDK 登录窗）切换流程的坐标参考任务包，同样换算到 1920×1080 设计坐标。
+BILI_PHONE = (round(0.0395 * 1920), round(0.0745 * 1080))  # 标题页左上角手机图标
+BILI_EXIT_ACCOUNT = (round(0.9689 * 1920), round(0.9266 * 1080))  # 「退出账号」
+BILI_SELECT = (round(0.5099 * 1920), round(0.4097 * 1080))  # 「同意」后的账号入口
+# B 服「登录记录」弹窗（com.gsc.login_record.LoginRecordActivity）坐标，按 1280×720 虚拟屏换算到 1920×1080。
+BILI_TRIANGLE_X = 1209  # 账号行右侧下拉三角
+BILI_RECORD_Y = 444  # 账号行高度
+BILI_LOGIN_BUTTON = (960, 605)  # 蓝色「登录」按钮中心
+BILI_ACCOUNT_AREA = (640, 390, 620, 420)  # 展开后的账号列表区域
+BILI_LOGIN_AREA = (890, 520, 190, 140)  # B 服「登录」按钮区域
+# B 服账号列表只占登录记录卡片中间一块，不能沿用官服整屏的滑动位置；
+# 在 B 服账号区域内部从列表底部滑到顶部。
+BILI_SCROLL_PATH = (
+    BILI_ACCOUNT_AREA[0] + BILI_ACCOUNT_AREA[2] // 2,
+    BILI_ACCOUNT_AREA[1] + BILI_ACCOUNT_AREA[3] - 30,
+    BILI_ACCOUNT_AREA[0] + BILI_ACCOUNT_AREA[2] // 2,
+    BILI_ACCOUNT_AREA[1] + 30,
+)  # 账号列表下滑路径
+# 官服「游戏内切换账号」入口，按实机 1280×720 虚拟屏截图换算到 1920×1080 设计坐标。
+# 正确路径：主界面左上角手机图标 → 手机菜单右侧栏最下角的电源/退出按钮 →
+# 「提示 是否返回登录页面？」的「确认」→ 标题页右侧「登出」→「确认切换账号？」的「确认」→
+# 未登录标题页右侧「登入」展开登录框。
+# 手机菜单的退出按钮是没有文字的电源图标，实机 1280×720 中心约 (1237, 650)，OCR 读不到文字。
+CN_IN_GAME_PHONE = BILI_PHONE  # (76, 80) 左上角手机图标
+CN_IN_GAME_EXIT_AREA = (1660, 560, 260, 520)  # 右侧栏，读到「退出」文字时优先按文字位置点
+CN_IN_GAME_EXIT = (1856, 975)
+CN_IN_GAME_CONFIRM_AREA = (960, 520, 560, 280)  # 「是否返回登录页面？」与「确认切换账号？」弹窗的确认按钮
+CN_IN_GAME_RETURN_CONFIRM = (1220, 704)  # 「是否返回登录页面？」弹窗的「确认」
+CN_IN_GAME_CONFIRM = (1162, 601)  # 「确认切换账号？」弹窗的「确认」
+CN_IN_GAME_LOGOUT_AREA = (1700, 100, 220, 500)  # 标题页右侧「登出/登入」
+CN_IN_GAME_LOGOUT = (1805, 260)  # 未登录标题页右侧「登入」
+CN_IN_GAME_TITLE_LOGOUT = (1806, 381)  # 已登录标题页右侧「登出」
 # 原尺寸识别时，星号旁边的数字偶尔被吞掉（155******22 认成 155*****2），这两块有号码时放大重认一次。
 ZOOM_AREAS = (DIALOG, BANNER)
 
@@ -33,11 +65,25 @@ STARS = str.maketrans({c: "*" for c in "＊∗⁎✱✲✳※٭"})
 LOOKALIKES = str.maketrans({"o": "0", "i": "1", "l": "1", "|": "1", ",": ".", "。": "."})
 VERIFY_WORDS = ("安全验证", "滑块", "拼图", "图形验证", "人机验证", "完成验证", "依次点击", "拖动")
 CREDENTIAL_WORDS = ("手机号", "验证码", "密码", "扫码", "二维码", "注册")
+# 源代码进入游戏状态机处理的异常状态：这些画面出现时切号状态机只等待，
+# 不能按登录记录坐标下滑或误报「登录记录里没有这个账号」。
+STARTUP_EXCEPTION_WORDS = (
+    "隐私政策", "隐私协议", "登录异常", "登入異常", "网络异常", "網路異常",
+    "确认退出游戏", "確認退出遊戲", "是否退出游戏", "资源更新", "正在下载",
+    "校验资源", "选择要使用的应用", "1001_3",
+)
+# 启动 logo、健康游戏忠告、游戏前详阅等启动画面，不能当登录记录或标题页处理。
+BOOT_WORDS = ("游戏前详阅", "抵制不良游戏", "健康游戏忠告", "拒绝盗版游戏", "适宜年龄")
 TIME_PATTERN = re.compile(r"刚刚|昨天|前天|\d+\s*(秒|分钟|小时|天|周|个月|月|年)前")
 PHONE = re.compile(r"(?:\+?86)?(1\d{10})")
 PHONE_WITH_EXTRA_MARK = re.compile(r"""(1[0-9]{2})\*+([0-9])[.,'":;。、“”‘’·]([0-9])""")
 EMAIL = re.compile(r"([^@\s]+)@([^@\s]+\.[^@\s]+)")
-EDGE = re.compile(r"^[^0-9a-z*]+|[^0-9a-z*]+$")
+EDGE = re.compile(r"^[^\w*]+|[^\w*]+$")
+# 登录记录里除了手机号、邮箱，还有米游社登录产生的中文昵称；这些是界面用语，不是账号。
+CJK = re.compile(r"[\u4e00-\u9fff]")
+UI_WORDS = ("登录", "进入", "退出", "取消", "账号", "验证", "手机", "密码", "扫码", "二维码", "注册", "欢迎",
+            "开始", "游戏", "星穹", "列车", "登出", "登入", "确认", "关闭", "点击", "公告", "设置",
+            "bilibili", "哔哩哔哩", "mihoyo", "hoyoverse", "米哈游", "崩坏", "星穹铁道")
 SWITCH_TIMEOUT = 180
 
 
@@ -56,8 +102,12 @@ def mask_hint(value):
         raise ValueError("账号太长，请照游戏登录框里显示的样子填写")
     if "*" in text:
         parts = [part for part in re.split(r"\*+", text) if part]
-        if text.startswith("*") or text.endswith("*") or len(parts) < 2 or sum(map(len, parts)) < 3:
-            raise ValueError("请照游戏登录框里显示的样子填写，星号前后都要有字，合起来至少 3 个，例如 138******66")
+        visible = sum(map(len, parts))
+        # 手机号至少露出 3 位；中文昵称本身短，露出 2 个汉字也算有效。
+        if text.startswith("*") or text.endswith("*") or len(parts) < 2 or not (
+            visible >= 3 or (visible >= 2 and _has_letter(text))
+        ):
+            raise ValueError("请照游戏登录框里显示的样子填写，星号前后都要有字，合起来至少 3 个字，例如 138******66")
         return text
     phone = PHONE.fullmatch(text.replace("-", ""))
     if phone:
@@ -67,7 +117,14 @@ def mask_hint(value):
     if email:
         local, domain = email.groups()
         return f"{local[:1]}***@{domain}"
-    raise ValueError("请照游戏登录框里显示的样子填写，例如 138******66")
+    if len(text) >= 2 and _has_letter(text):
+        # 米游社登录的账号可能直接显示中文昵称，照原样保存。
+        return text
+    raise ValueError("请照游戏登录框里显示的样子填写，例如 138******66、邮箱或米游社昵称")
+
+
+def _has_letter(text):
+    return any(c.isalpha() for c in text)
 
 
 def _key(text):
@@ -103,6 +160,12 @@ def banner_account(text):
     """「137******20，欢迎进入游戏」里的账号部分。按「欢迎」切开，邮箱里的点被认成逗号也不会截断。"""
     head = unicodedata.normalize("NFKC", str(text or "")).split("欢迎", 1)[0]
     return head.strip().rstrip(",.、。").strip()
+
+
+def _banner_verifiable(hint):
+    """横幅显示的是游戏内昵称，只有手机号、邮箱与登录记录一致，能用来核对。"""
+    text = clean(hint)
+    return "@" in text or bool(re.fullmatch(r"\+?(?:86)?1[\d*]*\d", text))
 
 
 @dataclass(frozen=True)
@@ -145,24 +208,38 @@ def find(lines, text, area=None, *, exact=False):
     return None
 
 
-def _looks_like_account(text):
+def is_startup_exception(lines):
+    """这一帧是否属于进入游戏状态机处理的异常画面（隐私政策、网络异常、资源更新等）。"""
+    return any(any(word in _plain(line.text) for word in STARTUP_EXCEPTION_WORDS) for line in lines)
+
+
+def _looks_like_account(text, hint=None):
     text = clean(text)
-    return ("*" in text or "@" in text) and any(c.isalnum() for c in text)
+    if ("*" in text or "@" in text) and any(c.isalnum() for c in text):
+        return True
+    if hint and same_account(hint, text):
+        return True
+    # 中文昵称、纯英文/数字昵称（如 B 服的 gddydd）都算账号；排除时间、界面按钮一类文字。
+    if len(text) < 2 or not (CJK.search(text) or any(c.isalpha() for c in text)):
+        return False
+    return not TIME_PATTERN.search(text) and not any(word in text for word in UI_WORDS)
 
 
-def accounts_in(lines):
-    """登录框里像脱敏账号的行，从上到下。第一行是当前选中的账号。"""
-    found = [line for line in lines if line.inside(DIALOG) and _looks_like_account(line.text) and "欢迎" not in line.text]
+def accounts_in(lines, hint=None):
+    """登录框里像账号的行，从上到下。第一行是当前选中的账号。"""
+    found = [line for line in lines if line.inside(DIALOG) and _looks_like_account(line.text, hint)
+             and "欢迎" not in line.text]
     return sorted(found, key=lambda line: line.cy)
 
 
-def zoom_areas(lines):
-    """这一帧里有号码、要放大重认的区域。"""
-    return [area for area in ZOOM_AREAS if any(line.inside(area) and _looks_like_account(line.text) for line in lines)]
+def zoom_areas(lines, hint=None):
+    """这一帧里有账号、要放大重认的区域。"""
+    return [area for area in ZOOM_AREAS
+            if any(line.inside(area) and _looks_like_account(line.text, hint) for line in lines)]
 
 
-def with_zoomed(lines, area, zoomed):
-    """把放大重认的读法记到区域里的号码行上，坐标仍用原来的。放大后一行可能拆成几段，同一行的从左到右拼起来。"""
+def with_zoomed(lines, area, zoomed, hint=None):
+    """把放大重认的读法记到区域里的账号行上，坐标仍用原来的。放大后一行可能拆成几段，同一行的从左到右拼起来。"""
 
     def same_row(line, piece):
         return (abs(piece.cy - line.cy) <= max(line.h, piece.h) / 2
@@ -170,9 +247,9 @@ def with_zoomed(lines, area, zoomed):
 
     merged = []
     for line in lines:
-        if line.inside(area) and _looks_like_account(line.text):
+        if line.inside(area) and _looks_like_account(line.text, hint):
             text = "".join(piece.text for piece in sorted(zoomed, key=lambda piece: piece.x) if same_row(line, piece))
-            if _looks_like_account(text):
+            if _looks_like_account(text, hint):
                 line = replace(line, zoomed=text)
         merged.append(line)
     return merged
@@ -183,30 +260,52 @@ def shows_account(hint, line, match=same_account):
     return any(match(hint, text) for text in line.readings)
 
 
-def classify(lines):
+def classify(lines, bilibili=False):
     """按这一帧的文字判断在哪个画面。几个画面同时出现时，弹窗优先。"""
+    if any(any(word in _plain(line.text) for word in BOOT_WORDS) for line in lines):
+        return "boot"
     central = [clean(line.text) for line in lines if line.inside(CENTER)]
     if any(word in text for text in central for word in VERIFY_WORDS):
         return "verification"
-    if any("bilibili" in clean(line.text) or "哔哩哔哩" in line.text for line in lines):
+    if bilibili:
+        # B 服「登录记录」弹窗与官服登录框一样走「下拉三角→选账号→登录」流程。
+        title = find(lines, "登录记录") or find(lines, "登入記錄") or find(lines, "登錄記錄")
+        if title:
+            rows = accounts_in(lines, None)
+            action = (find(lines, "切换其他账号") or find(lines, "切換其他帳號")
+                      or find(lines, "登录", BILI_LOGIN_AREA, exact=True)
+                      or find(lines, "登入", BILI_LOGIN_AREA, exact=True))
+            if action:
+                return "record_list" if len(rows) >= 2 else "record_box"
+            # 下拉展开后「登录」「切换其他账号」被账号列表替换，只剩标题和账号行。
+            return "record_list" if rows else "record_box"
+    elif any("bilibili" in clean(line.text) or "哔哩哔哩" in line.text for line in lines):
         return "bilibili"
+    # 手机菜单点「退出」后先弹「提示 是否返回登录页面？」（取消在左、确认在右）。
+    if (find(lines, "返回登录页面") and find(lines, "取消", exact=True)
+            and (find(lines, "确认", exact=True) or find(lines, "确定", exact=True))):
+        return "return_login"
+    # 点「登出」后游戏会先弹「确认切换账号？」（取消在左、确认在右），确认后才进登录记录。
+    if (find(lines, "确认切换账号") and find(lines, "取消", exact=True)
+            and (find(lines, "确认", exact=True) or find(lines, "确定", exact=True))):
+        return "confirm_switch"
     dialog = [line for line in lines if line.inside(DIALOG)]
     if find(dialog, "退出登录") and find(dialog, "保留登录记录"):
         return "logout_dialog"
     if any(word in clean(line.text) for line in dialog for word in CREDENTIAL_WORDS):
         return "credentials"
     others = find(dialog, "登录其他账号")
-    if others and any(TIME_PATTERN.search(_plain(line.text)) for line in dialog):
+    # 下拉列表展开后会出现多行账号；时间字样和「登录其他账号」都可能被下拉框遮挡或漏读。
+    if (others and any(TIME_PATTERN.search(_plain(line.text)) for line in dialog)) or len(accounts_in(lines, None)) >= 2:
         return "record_list"
     if others and find(dialog, "进入游戏", exact=True):
         return "record_box"
     if find(lines, "欢迎进入游戏", BANNER):
         return "welcome"
-    if find(lines, "登出", RIGHT_BUTTONS, exact=True) and (
-        find(lines, "点击进入", BOTTOM) or find(lines, "开始游戏", BOTTOM)
-    ):
+    # 手机版右侧按钮的安全边距与电脑版不同，标题页只认唯一文字，不限制固定区域。
+    if find(lines, "登出", exact=True) and (find(lines, "点击进入") or find(lines, "开始游戏")):
         return "title"
-    if find(lines, "登入", RIGHT_BUTTONS, exact=True):
+    if find(lines, "登入", exact=True):
         return "logged_out"
     return "other"
 
@@ -222,28 +321,61 @@ class LoginSwitch:
     """
 
     def __init__(self, hint, *, logout, frame, click, checked, allow_password=False, on_expired=None,
-                 trace=None, clock=time.monotonic, timeout=SWITCH_TIMEOUT):
+                 bilibili=False, in_game=False, triangle_x=TRIANGLE_X, swipe=None,
+                 scroll_path=(960, 820, 960, 480), trace=None, clock=time.monotonic, timeout=SWITCH_TIMEOUT,
+                 in_game_main=None, in_game_menu=None, page_error_after=None):
         self.hint = hint or ""
         self.need_logout = bool(logout)
         self.allow_password = allow_password
-        self.entered = False  # 已对目标账号点过「进入游戏」
+        self.bilibili = bilibili
+        self.in_game = in_game and not bilibili
+        self._cn_entry = "phone" if self.in_game else None
+        self.triangle_x = triangle_x
+        self._scroll_path = scroll_path
+        self._swipe = swipe
+        self._scroll_stalls = 0
+        self._last_scroll_rows = None
+        self._other_since = None
+        # 仅 Android 多账号传入：见过登录框/记录列表后在未知画面停留过久就报错，
+        # 让上层触发杀后台重启切号；桌面端为 None，沿用原来的等待逻辑。
+        self._page_error_after = page_error_after
+        self.entered = False  # 已对目标账号点过「进入游戏」或「登录」
         self.saw_records = False
         self.password_fallback = False
+        self.bili_started = False
+        self.bili_stage = None
+        self._bili_at = 0.0
+        self._bili_select_at = 0.0
+        self._bili_opened = False
+        self._bili_picked = False
         self._frame, self._click, self._checked = frame, click, checked
         self._on_expired, self._trace, self._traced = on_expired, trace, None
+        self._in_game_main = in_game_main or (lambda: False)
+        self._in_game_menu = in_game_menu or (lambda: False)
+        self._cn_phone_at = None
         self._clock, self._timeout = clock, timeout
         self._deadline = None
         self._tries, self._last = {}, {}
 
     def step(self):
         lines = self._frame()
-        screen = classify(lines)
+        if self._cn_entry not in (None, "done"):
+            result = self._step_cn_in_game(lines)
+            if result is not None:
+                return result
+            self._cn_entry = "done"
+        screen = classify(lines, bilibili=self.bilibili)
+        if screen != "other":
+            self._other_since = None
         if self._trace is not None and screen != self._traced:
             self._traced = screen
             self._trace(screen)
         if screen == "welcome":
             return self._on_welcome(lines)
         if (self.entered or not self.need_logout) and screen in ("other", "title"):
+            # B 服点「登录」后先等欢迎横幅核对账号，避免登错号；横幅不来时短暂等待后交回原流程。
+            if self.bilibili and self.entered and self._clock() - self._last.get("bili_login", 0) < 15:
+                return "acted"
             # 不需要切号，或者已经对目标账号点过「进入游戏」：交回原来的启动流程。
             return "done"
         if screen != "other" and self._deadline is None:
@@ -270,6 +402,27 @@ class LoginSwitch:
             )
 
     def _on_other(self, lines):
+        if is_startup_exception(lines):
+            return "waiting"
+        # 已见过登录框/记录列表但下拉展开后的画面 OCR 认不出时，继续下滑找目标账号。
+        if self.saw_records and self._scroll_records(lines):
+            self._other_since = None
+            return "acted"
+        if self._page_error_after is not None and self.saw_records:
+            # 流程已经深入到登录界面却长时间停在识别不了的画面：多半是偶发弹窗盖住了页面，
+            # 按固定坐标继续点只会白点，报错交回上层触发杀后台重启切号。
+            now = self._clock()
+            if self._other_since is None:
+                self._other_since = now
+            elif now - self._other_since >= self._page_error_after:
+                raise AccountError(
+                    "account_page_unknown",
+                    "切换账号时画面长时间无法识别，可能被异常页面挡住，已保留游戏现场",
+                )
+        return "waiting"
+
+    def _on_boot(self, lines):
+        # 启动 logo、健康游戏忠告、游戏前详阅、加载画面：还没到登录界面，继续等。
         return "waiting"
 
     def _on_verification(self, lines):
@@ -277,6 +430,239 @@ class LoginSwitch:
 
     def _on_bilibili(self, lines):
         raise AccountError("account_unsupported", "B 服客户端不支持游戏内切换账号，请在账号页改用登录快照", 2)
+
+    def _trace_stage(self, stage):
+        if self._trace is not None:
+            self._trace(stage)
+
+    def _step_cn_in_game(self, lines):
+        """官服游戏内切换入口（不杀进程）：手机图标→右侧「退出」→「确认」→标题页「登入」展开登录框。
+
+        每一步都先确认画面真的到了对应的游戏界面再点，读不到时也只用上一个已确认画面的固定坐标兜底：
+        - 游戏还在启动、加载或停在标题页时不点任何东西，返回 "idle" 让原启动流程点「点击进入」，
+          等真正进入游戏主界面后再开始局内切号；不会在启动画面或登录页上盲点手机菜单。
+        - 已经出现登录框、确认弹窗、未登录标题页等登录界面时直接交回常规登录记录流程。
+        """
+        if is_startup_exception(lines):
+            return "waiting"
+        screen = classify(lines)
+        if self._deadline is not None and self._clock() > self._deadline:
+            raise AccountError("account_switch_failed", "游戏内切换账号超时，已保留游戏现场")
+        stage = self._cn_entry
+        if stage == "phone":
+            if self._in_game_main():
+                self._require_hint()
+                if self._deadline is None:
+                    self._deadline = self._clock() + self._timeout
+                self._trace_stage("cn_phone")
+                result = self._act("cn_phone", 3, 10, *CN_IN_GAME_PHONE)
+                if result == "acted":
+                    self._cn_phone_at = self._clock()
+                    self._cn_entry = "exit"
+                return result
+            if screen in ("return_login", "confirm_switch", "logout_dialog", "credentials", "logged_out",
+                          "record_box", "record_list", "welcome", "verification", "bilibili"):
+                return None
+            return "idle"
+        if stage == "exit":
+            exit_line = self._exit_line(lines)
+            if exit_line is not None:
+                self._trace_stage("cn_exit")
+                result = self._act("cn_exit", 4, 6, exit_line.cx, exit_line.cy)
+                if result == "acted":
+                    self._cn_entry = "confirm"
+                return result
+            if self._in_game_menu() and self._clock() - (self._cn_phone_at or 0) >= 2:
+                # 手机菜单已经展开但没读到「退出」文字，按实机量出的按钮坐标兜底。
+                self._trace_stage("cn_exit")
+                result = self._act("cn_exit_btn", 3, 8, *CN_IN_GAME_EXIT)
+                if result == "acted":
+                    self._cn_entry = "confirm"
+                return result
+            if self._in_game_main():
+                # 手机图标没点开菜单：同一入口再点。
+                result = self._act("cn_phone", 3, 10, *CN_IN_GAME_PHONE)
+                if result == "acted":
+                    self._cn_phone_at = self._clock()
+                return result
+            if screen in ("return_login", "confirm_switch", "logout_dialog", "credentials", "logged_out",
+                          "record_box", "record_list", "welcome", "verification", "bilibili"):
+                return None
+            return "waiting"
+        if stage == "confirm":
+            confirm = (find(lines, "确认", CN_IN_GAME_CONFIRM_AREA, exact=True)
+                       or find(lines, "确定", CN_IN_GAME_CONFIRM_AREA, exact=True))
+            has_cancel = find(lines, "取消", exact=True) is not None
+            return_login = find(lines, "返回登录页面")
+            if screen in ("return_login", "confirm_switch") or return_login or (confirm is not None and has_cancel):
+                self._trace_stage("cn_confirm")
+                if confirm is not None:
+                    result = self._act("cn_confirm", 4, 6, confirm.cx, confirm.cy)
+                else:
+                    point = CN_IN_GAME_RETURN_CONFIRM if return_login or screen == "return_login" else CN_IN_GAME_CONFIRM
+                    result = self._act("cn_confirm_btn", 4, 6, *point)
+                if result == "acted":
+                    self._cn_entry = "logout"
+                return result
+            if self._in_game_menu():
+                exit_line = self._exit_line(lines)
+                if exit_line is not None:
+                    result = self._act("cn_exit", 4, 6, exit_line.cx, exit_line.cy)
+                else:
+                    result = self._act("cn_exit_btn", 3, 8, *CN_IN_GAME_EXIT)
+                return result
+            if screen in ("logged_out", "title", "record_box", "record_list"):
+                return None
+            return "waiting"
+        if stage == "logout":
+            if screen in ("record_box", "record_list", "welcome", "credentials", "verification", "bilibili"):
+                return None
+            if screen in ("logged_out", "title"):
+                button = (find(lines, "登出", CN_IN_GAME_LOGOUT_AREA, exact=True)
+                          or find(lines, "登入", CN_IN_GAME_LOGOUT_AREA, exact=True))
+                self._trace_stage("cn_logout")
+                if button is not None:
+                    result = self._act("cn_logout", 4, 6, button.cx, button.cy)
+                else:
+                    point = CN_IN_GAME_LOGOUT if screen == "logged_out" else CN_IN_GAME_TITLE_LOGOUT
+                    result = self._act("cn_logout_btn", 3, 6, *point)
+                if result == "acted":
+                    self._cn_entry = "done"
+                return result
+            return "waiting"
+        return None
+
+    @staticmethod
+    def _exit_line(lines):
+        for line in lines:
+            if line.inside(CN_IN_GAME_EXIT_AREA) and "退出" in _plain(line.text):
+                return line
+        return None
+
+    def _step_bilibili(self, lines):
+        """B 服登录窗：按参考流程「手机图标→退出账号→确认→同意→选账号→登录」，仍用同一套 OCR 与点按规则。"""
+        if any(word in clean(line.text) for line in lines if line.inside(CENTER) for word in VERIFY_WORDS):
+            raise AccountError("account_verification", "游戏要求安全验证，请本人完成后再运行，已保留游戏现场")
+        welcome = find(lines, "欢迎进入游戏", BANNER)
+        if welcome:
+            readings = [banner_account(text) for text in welcome.readings]
+            if self.hint and _banner_verifiable(self.hint):
+                same = any(same_account(self.hint, text) for text in readings)
+                if same and not self.entered:
+                    return "done"
+                if self.entered and not same:
+                    shown = next((text for text in readings if text), "")
+                    raise AccountError("account_mismatch", f"进入的是「{shown}」，不是「{self.hint}」，已停止本账号任务")
+            if self.entered:
+                return "done"
+            return "acted" if self.bili_started else "waiting"
+        if self._bili_title(lines):
+            if self.entered:
+                return "done"
+            if not self.bili_started:
+                self._require_hint()
+                self.bili_started = True
+                self._deadline = self._clock() + self._timeout
+                self._bili_trace("bili_phone")
+                return self._bili_do("bili_phone", 2, 4, *BILI_PHONE, stage="phone")
+        if not self.bili_started:
+            if any("退出账号" in _plain(line.text) or "退出帐号" in _plain(line.text)
+                   or "同意" in _plain(line.text) and "账号" in _plain(line.text)
+                   or "bilibili" in clean(line.text) or "哔哩哔哩" in line.text for line in lines):
+                self._require_hint()
+                self.bili_started = True
+                self.bili_stage = "phone"
+                self._deadline = self._clock() + self._timeout
+            else:
+                return "waiting"
+        now = self._clock()
+        if self._deadline is not None and now > self._deadline:
+            raise AccountError("account_switch_failed", "游戏内切换账号超时，已保留游戏现场")
+        if self.entered:
+            return "acted"  # 已点登录，等游戏进入标题页或欢迎横幅
+
+        # 明确写出的界面文字优先；重复点按由 _act 的冷却与次数上限兜底。
+        exit_line = find(lines, "退出账号") or find(lines, "退出帐号")
+        confirm = next((line for line in lines if _plain(line.text) in ("确认", "确定")), None)
+        agree = find(lines, "同意")
+        if exit_line and self.bili_stage in (None, "phone", "menu"):
+            self._bili_trace("bili_exit")
+            return self._bili_do("bili_exit", 3, 3, exit_line.cx, exit_line.cy, stage="exit")
+        if confirm and self.bili_stage in (None, "phone", "exit"):
+            self._bili_trace("bili_confirm")
+            return self._bili_do("bili_confirm", 3, 3, confirm.cx, confirm.cy, stage="confirm")
+        if agree and self.bili_stage in (None, "phone", "exit", "confirm"):
+            self._bili_trace("bili_agree")
+            result = self._bili_do("bili_agree", 3, 3, agree.cx, agree.cy, stage="agree")
+            if result == "acted":
+                self._bili_select_at = self._clock() + 6
+            return result
+        if self.bili_stage == "phone" and now - self._bili_at >= 10:
+            # OCR 没认出按钮时按参考任务包的固定坐标兜底点「退出账号」。
+            return self._bili_do("bili_exit_btn", 2, 10, *BILI_EXIT_ACCOUNT, stage="exit")
+        if self.bili_stage == "agree" and self._bili_select_at and now >= self._bili_select_at:
+            self._bili_select_at = 0.0
+            self._bili_trace("bili_select")
+            return self._bili_do("bili_select", 2, 4, *BILI_SELECT, stage="select")
+        if self.bili_stage in ("phone", "exit", "confirm", "agree", "select") or self.bili_stage is None:
+            account = self._bili_account_line(lines)
+            if account is not None:
+                self._bili_trace("bili_account")
+                return self._bili_do("bili_account", 3, 3, min(account.cx, BILI_ACCOUNT_AREA[0] + BILI_ACCOUNT_AREA[2]),
+                                     account.cy, stage="picked")
+            if self.bili_stage == "select" and self._scroll_records(lines, path=BILI_SCROLL_PATH):
+                # B 服账号列表也可能一屏显示不完，目标不在可见行时先下滑。
+                return "acted"
+        if self.bili_stage == "picked":
+            login = self._bili_login_line(lines)
+            if login is not None:
+                self._bili_trace("bili_login")
+                result = self._bili_do("bili_login", 3, 3, login.cx, login.cy, stage="entered")
+                if result == "acted":
+                    self.entered = True
+                return result
+        if self.bili_stage == "phone" and now - self._bili_at >= 16:
+            # 还在原画面：再点一次手机图标，让面板重新展开。
+            return self._bili_do("bili_phone", 2, 6, *BILI_PHONE, stage="phone")
+        return "acted"
+
+    def _bili_title(self, lines):
+        return bool(find(lines, "点击进入") or find(lines, "开始游戏"))
+
+    def _bili_account_line(self, lines):
+        for line in lines:
+            if not line.inside(BILI_ACCOUNT_AREA):
+                continue
+            text = clean(line.text)
+            if not text or any(word in text for word in UI_WORDS):
+                continue
+            if shows_account(self.hint, line):
+                return line
+            hint = clean(self.hint)
+            if len(hint) >= 2 and "*" not in hint and hint in text:
+                return line
+        return None
+
+    def _bili_login_line(self, lines):
+        line = find(lines, "登录", BILI_LOGIN_AREA)
+        if line and "其他" not in line.text:
+            return line
+        for candidate in lines:
+            if _plain(candidate.text) == "登录":
+                return candidate
+        return None
+
+    def _bili_trace(self, stage):
+        if self._trace is not None and stage != self._traced:
+            self._traced = stage
+            self._trace(stage)
+
+    def _bili_do(self, key, limit, cooldown, x, y, *, stage):
+        result = self._act(key, limit, cooldown, x, y)
+        if result == "acted":
+            self.bili_stage = stage
+            self._bili_at = self._clock()
+        return result
 
     def _on_credentials(self, lines):
         if self.allow_password:
@@ -296,13 +682,12 @@ class LoginSwitch:
         )
 
     def _on_logout_dialog(self, lines):
-        keep = find(lines, "退出并保留登录记录", DIALOG)
-        clear = find(lines, "退出并清除登录记录", DIALOG)
-        cancel = find(lines, "取消", DIALOG, exact=True)
+        keep = find(lines, "退出并保留登录记录")
+        clear = find(lines, "退出并清除登录记录")
+        cancel = find(lines, "取消", exact=True)
         confirm = None
         if keep:
-            confirm = next((line for line in lines if line.inside(DIALOG) and _plain(line.text) == "退出"
-                            and line.cy > keep.cy), None)
+            confirm = next((line for line in lines if _plain(line.text) == "退出" and line.cy > keep.cy), None)
         if not (keep and clear and confirm):
             return "waiting"
         if self.entered or not self.need_logout:
@@ -322,13 +707,81 @@ class LoginSwitch:
             "account_switch_failed", "没能确认选中「退出并保留登录记录」，已停止切换，没有点「退出」"
         )
 
-    def _on_record_list(self, lines):
+    def _on_return_login(self, lines):
+        """「提示 是否返回登录页面？」弹窗：只点右边的「确认」，取消在左。"""
+        title = find(lines, "返回登录页面")
+        cancel = find(lines, "取消", exact=True)
+        confirm = find(lines, "确认", exact=True) or find(lines, "确定", exact=True)
+        if not (title and cancel):
+            return "waiting"
+        x, y = (confirm.cx, confirm.cy) if confirm else CN_IN_GAME_RETURN_CONFIRM
+        return self._act("confirm_return_login", 3, 2, x, y)
+
+    def _on_confirm_switch(self, lines):
+        """「确认切换账号？」弹窗：只点右边的「确认」，取消在左、标题居中作为布局校验。"""
+        title = find(lines, "确认切换账号")
+        cancel = find(lines, "取消", exact=True)
+        confirm = find(lines, "确认", exact=True) or find(lines, "确定", exact=True)
+        if not (title and cancel and confirm):
+            return "waiting"
+        if not (cancel.cx < title.cx < confirm.cx and abs(cancel.cy - confirm.cy) <= 24):
+            return "waiting"
+        return self._act("confirm_switch", 3, 2, confirm.cx, confirm.cy)
+
+    def _bili_click_login(self, lines, *, require_visible=False):
+        login = (find(lines, "登录", BILI_LOGIN_AREA, exact=True)
+                 or find(lines, "登入", BILI_LOGIN_AREA, exact=True))
+        if login is None and require_visible:
+            # 账号列表还展开着（没有「登录」按钮）：先等列表收起，不能盲点固定坐标。
+            return "waiting"
+        x, y = (login.cx, login.cy) if login else BILI_LOGIN_BUTTON
+        result = self._act("bili_login", 3, 3, x, y)
+        if result == "acted":
+            self.entered = True
+        return result
+
+    def _on_bili_record_list(self, lines):
+        """B 服登录记录下拉列表：按账号名找目标行，找不到继续下滑；只有完全读不到账号行时才按坐标兜底。"""
+        if is_startup_exception(lines):
+            return "waiting"
         self.saw_records = True
         self._require_hint()
-        shown = accounts_in(lines)
-        if not shown:
+        if self._bili_picked:
+            return self._bili_click_login(lines, require_visible=True)
+        shown = accounts_in(lines, self.hint)
+        # 展开后的列表里第一行也可以选，不能像官服折叠框那样跳过当前选中行。
+        rows = shown
+        hits = [line for line in rows if shows_account(self.hint, line)]
+        if not hits:
+            hits = [line for line in rows if shows_account(self.hint, line, _matches_account)]
+        if hits:
+            row = hits[0]
+            self._bili_picked = True
+            return self._act("bili_pick", 3, 2, min(row.x + min(40, row.w / 2), ROW_CLICK_MAX_X), row.cy)
+        if self._scroll_records(lines, path=BILI_SCROLL_PATH):
+            return "acted"
+        if not rows and self._tries.get("bili_pick_fallback", 0) < 1:
+            # 展开列表的文字一行都没读出来时才按 B 服坐标点列表首行一次，再由登录后横幅核对账号。
+            self._bili_picked = True
+            return self._act(
+                "bili_pick_fallback", 1, 2,
+                BILI_ACCOUNT_AREA[0] + min(80, BILI_ACCOUNT_AREA[2] / 2),
+                BILI_ACCOUNT_AREA[1] + 60,
+            )
+        raise AccountError(
+            "account_record_missing",
+            f"登录记录里没有「{self.hint}」，请在游戏里登录一次这个账号，退出时选「退出并保留登录记录」",
+        )
+
+    def _on_record_list(self, lines):
+        if is_startup_exception(lines):
             return "waiting"
-        rows = [line for line in shown[1:] if line.cy > shown[0].cy + 30]
+        self.saw_records = True
+        if self.bilibili:
+            return self._on_bili_record_list(lines)
+        self._require_hint()
+        shown = accounts_in(lines, self.hint)
+        rows = [line for line in shown[1:] if line.cy > shown[0].cy + 30] if shown else []
         # 先检查所有行的原图和放大结果，全部未命中时才尝试标点容错。
         hits = [line for line in rows if shows_account(self.hint, line, _matches_account)]
         if not hits:
@@ -338,8 +791,11 @@ class LoginSwitch:
                 "account_record_ambiguous",
                 f"登录记录里有 {len(hits)} 个账号都像「{self.hint}」，请在账号页补全开头和结尾",
             )
+        if not hits and self._scroll_records(lines):
+            # 目标账号可能落在列表下方，OCR 没认出当前几行时也先向下滑一屏再找。
+            return "acted"
         if not hits:
-            if not rows or self._tries.get("search", 0) < 2:
+            if self._tries.get("search", 0) < 2:
                 # OCR 偶尔读错一帧，换一帧再找。
                 self._tries["search"] = self._tries.get("search", 0) + 1
                 return "waiting"
@@ -350,11 +806,46 @@ class LoginSwitch:
         row = hits[0]
         return self._act("pick", 3, 2, min(row.x + min(40, row.w / 2), ROW_CLICK_MAX_X), row.cy)
 
+    def _scroll_records(self, lines, path=None):
+        """记录列表下滑；连续两次滑动后可见行没变化就认为到底了。"""
+        if self._swipe is None:
+            return False
+        now = self._clock()
+        if now - self._last.get("scroll", 0) < 1.0 or self._tries.get("scroll", 0) >= 6:
+            return False
+        signature = tuple((line.text, round(line.cy)) for line in lines if line.inside(DIALOG))
+        if self._page_error_after is not None and not signature:
+            # 弹窗区域一行文字都读不出来：多半不是记录列表（加载、异常页面），
+            # 不按固定坐标盲滑，让上层尽快发现页面不对。
+            return False
+        if signature == self._last_scroll_rows:
+            self._scroll_stalls += 1
+            if self._scroll_stalls >= 2:
+                return False
+        else:
+            self._scroll_stalls = 0
+            self._last_scroll_rows = signature
+        self._tries["scroll"] = self._tries.get("scroll", 0) + 1
+        self._last["scroll"] = now
+        self._swipe(*(path or self._scroll_path))
+        return True
+
     def _on_record_box(self, lines):
         self.saw_records = True
         self._require_hint()
-        shown = accounts_in(lines)
-        enter = find(lines, "进入游戏", DIALOG, exact=True)
+        if self.bilibili:
+            if self._bili_opened:
+                return self._on_bili_record_list(lines)
+            shown = accounts_in(lines, self.hint)
+            if self._bili_picked or (shown and shows_account(self.hint, shown[0])):
+                return self._bili_click_login(lines)
+            y = shown[0].cy if shown else BILI_RECORD_Y
+            result = self._act("bili_open", 3, 2, BILI_TRIANGLE_X, y)
+            if result == "acted":
+                self._bili_opened = True
+            return result
+        shown = accounts_in(lines, self.hint)
+        enter = find(lines, "进入游戏", exact=True)
         if not shown or not enter:
             return "waiting"
         if shows_account(self.hint, shown[0]):
@@ -362,14 +853,15 @@ class LoginSwitch:
             if result == "acted":
                 self.entered = True
             return result
-        return self._act("open", 3, 2, TRIANGLE_X, shown[0].cy)
+        return self._act("open", 3, 2, self.triangle_x, shown[0].cy)
 
     def _on_welcome(self, lines):
         banner = find(lines, "欢迎进入游戏", BANNER)
         readings = [banner_account(text) for text in banner.readings] if banner else []
         shown = next((text for text in readings if text), "")
         if self.hint and shown:
-            same = any(same_account(self.hint, text) for text in readings)
+            # 米游社昵称可能与游戏内昵称不同，昵称账号不拿横幅核对，只认登录记录选中结果。
+            same = any(same_account(self.hint, text) for text in readings) if _banner_verifiable(self.hint) else self.entered
             if self.entered and not same:
                 raise AccountError("account_mismatch", f"进入的是「{shown}」，不是「{self.hint}」，已停止本账号任务")
             if not self.entered:
@@ -381,9 +873,13 @@ class LoginSwitch:
     def _on_title(self, lines):
         if self.entered or not self.need_logout:
             return "done"
-        button = find(lines, "登出", RIGHT_BUTTONS, exact=True)
+        button = find(lines, "登出", exact=True)
         return self._act("logout", 4, 3, button.cx, button.cy)
 
     def _on_logged_out(self, lines):
-        button = find(lines, "登入", RIGHT_BUTTONS, exact=True)
+        if self.entered:
+            # 已对目标账号点过「进入游戏」：游戏还在进场，过渡画面偶尔被认成未登录标题页，
+            # 这时再点「登入」就是乱点别的按钮，只等待标题页或登录框出现。
+            return "waiting"
+        button = find(lines, "登入", exact=True)
         return self._act("login", 3, 3, button.cx, button.cy)

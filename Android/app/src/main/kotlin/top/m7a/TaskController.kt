@@ -139,6 +139,12 @@ data class TaskState(
     val webLogin: WebLoginState = WebLoginState.UNKNOWN,
     /** WebView 渲染进程是否存活（onRenderProcessGone 时置 false）。 */
     val webRenderAlive: Boolean = true,
+    /** 多账号轮流进度；单账号运行时为空。 */
+    val rotation: RotationState? = null,
+    /** 多账号轮转中是否正在切换账号（启动游戏后、进入任务前的切号阶段）。 */
+    val switchingAccount: Boolean = false,
+    /** 本轮是否展示「切换账号」阶段；只有多账号轮转才有。 */
+    val accountSwitchStage: Boolean = false,
     /** 当前暂停原因；非 PAUSED 阶段为 NONE。 */
     val pauseReason: PauseReason = PauseReason.NONE,
     /** 网页版运行时的「调暗」状态，任务结束时复位。 */
@@ -255,6 +261,38 @@ internal class TaskCleanup(private val onUnconfirmed: (Throwable) -> Unit) {
     }
 }
 
+/** 一次多账号轮转的执行队列。单个账号失败时继续下一个，主动停止时中止后续账号。 */
+private class AccountRotation(
+    val entries: List<MobileAccount>,
+) {
+    var index: Int = 0
+    var stopped: Boolean = false
+    /** 已经降级为杀后台重试过的账号下标，避免同一个账号无限重试。 */
+    var restartRetryIndex: Int = -1
+    /** 这轮日志是否已经开始累积；降级重试同一账号时不清掉之前的失败日志。 */
+    var logStarted: Boolean = false
+    val results: MutableList<RotationResult> = mutableListOf()
+    val current: MobileAccount get() = entries[index]
+    val finished: Boolean get() = index >= entries.size
+}
+
+/**
+ * 游戏内切换账号跨账号保留的设备端会话：同一个设备服务、同一条连接和虚拟屏。
+ * 上一轮结束时只要不关闭它，游戏进程就留在虚拟屏主界面上，下一个账号直接在游戏内切号，不再杀后台重启。
+ */
+internal class CarriedDevice(val lease: DeviceLease, val token: String, val port: Int)
+
+/** 官服「游戏内切换账号」的账号才在游戏内退出登录切号，其他服/模式照旧每轮结束会话。 */
+internal fun keepsGameAlive(account: MobileAccount?, switchMode: (GameClient) -> SwitchMode): Boolean =
+    account != null && account.client == GameClient.CN && switchMode(account.client) == SwitchMode.IN_GAME
+
+/** 官服连续两个账号都选了「游戏内切换账号」：本轮结束后保留设备端会话和游戏进程给下一个账号。 */
+internal fun keepsGameSession(
+    account: MobileAccount?,
+    next: MobileAccount?,
+    switchMode: (GameClient) -> SwitchMode,
+): Boolean = keepsGameAlive(account, switchMode) && keepsGameAlive(next, switchMode)
+
 /** 界面操作在主线程调用，任务和设备 I/O 串行执行。 */
 class TaskController private constructor(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
@@ -263,6 +301,52 @@ class TaskController private constructor(private val context: Context) {
         Thread(runnable, "m7a-webcloud-ctl").apply { isDaemon = true }
     }
     private val prefs = context.getSharedPreferences("task-options", Context.MODE_PRIVATE)
+    internal val accountStore: AccountStore = AccountStore(context)
+    private var rotation: AccountRotation? = null
+    // 游戏内切换账号时，上一个账号的收尾会把设备端会话交到这里，下一个账号继续沿用。
+    private val carriedLock = Any()
+    private var carriedDevice: CarriedDevice? = null
+
+    private fun carryDevice(lease: DeviceLease, token: String, port: Int) {
+        synchronized(carriedLock) {
+            val previous = carriedDevice
+            carriedDevice = CarriedDevice(lease, token, port)
+            if (previous != null) runCatching { previous.lease.close() }
+        }
+    }
+
+    private fun takeCarriedDevice(): CarriedDevice? = synchronized(carriedLock) {
+        carriedDevice.also { carriedDevice = null }
+    }
+
+    /** 结束没有交给下一个账号的会话：关闭租约会让设备端服务退出、虚拟屏移除、游戏进程随之结束。 */
+    private fun closeCarriedDevice(afterClose: ((Boolean) -> Unit)? = null) {
+        val carried = takeCarriedDevice()
+        if (carried == null) {
+            afterClose?.invoke(true)
+            return
+        }
+        // 等设备端服务退出要等进程收尾，放到后台线程关，别卡住主线程。
+        Thread({
+            val closed = runCatching { carried.lease.close() }.isSuccess
+            afterClose?.invoke(closed)
+        }, "m7a-close-carried").start()
+    }
+
+    /** 轮转结束后只清理残留游戏进程，不拉起任何区服 App；设备端会话关闭后才执行，避免与 Watchdog 抢进程。 */
+    private fun cleanupAfterRotation(
+        privilege: Privilege,
+        lastClient: GameClient? = null,
+        residualSession: Boolean = false,
+    ) {
+        if (cleanupResidualClient(lastClient, privilege, residualSession)) {
+            RotationRestore.clear(context)
+            appLog(LogLevel.INFO, "多账号轮转结束，已清理残留游戏进程")
+        } else {
+            appLog(LogLevel.WARNING, "清理残留游戏进程失败，请手动退出游戏")
+        }
+    }
+
     private val usage = UsageTelemetry.get(context)
     private val access = DeviceAccess(context) { detail ->
         Log.d("M7ADevice", detail)
@@ -370,6 +454,7 @@ class TaskController private constructor(private val context: Context) {
             stateData.update { it.copy(task = TaskId.ROUTINE) }
         }
         worker.execute(usage::recoverInterrupted)
+        worker.execute { RotationRestore.recover(context) }
         refreshPermission()
         recover(onStartup = true)
         if (state.value.config.runMode == RunMode.WEBVIEW_CLOUD) {
@@ -385,6 +470,7 @@ class TaskController private constructor(private val context: Context) {
         Shizuku.addBinderReceivedListenerSticky {
             refreshPermission()
             recover()
+            worker.execute { RotationRestore.recover(context) }
         }
         Shizuku.addBinderDeadListener {
             active?.shizukuBinderDead()
@@ -399,6 +485,7 @@ class TaskController private constructor(private val context: Context) {
                 stateData.update { it.copy(shizukuPrompt = prompt) }
                 refreshPermission()
                 recover()
+                worker.execute { RotationRestore.recover(context) }
                 if (waited && prompt == ShizukuPrompt.NOT_SHOWN) reportPromptMiss(PromptMiss.SILENT_DENIAL)
             }
         }
@@ -1024,20 +1111,37 @@ class TaskController private constructor(private val context: Context) {
         if (steps.idle) return false
         val installed = installedClients()
         stateData.update { it.copy(installedClients = installed) }
+        if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            return failToStart("keyguard_locked")
+        }
+        // 多账号总开关开启后按「官服 → B 服 → 云游戏 App → 国际服」依次运行用户已填账号，
+        // 首页当前客户端插队优先；没填账号的服自动跳过。只处理手机上安装的本地客户端（ADB）。
+        val rotationEntries = if (snapshot.config.runMode == RunMode.ADB && accountStore.multiAccountEnabled()) {
+            AccountStore.rotationEntries(accountStore.load(), installed, snapshot.config.gameClient)
+        } else emptyList()
+        if (rotationEntries.isNotEmpty()) {
+            if (rotationEntries.any { !supportsAccountSwitch(it.client, snapshot.config.runMode) }) {
+                return failToStart("account_unsupported")
+            }
+            rotation = AccountRotation(rotationEntries)
+            RotationRestore.mark(context, snapshot.config.gameClient, snapshot.privilege)
+            return startRotationRun()
+        }
         val client = snapshot.config.gameClient
         if (client !in installed) {
             // 装的是另一个客户端时，首页错误卡提供「改用」按钮。
             return failToStart(if (installed.any { it != client }) "game_client_other" else "game_not_installed")
         }
-        if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
-            return failToStart("keyguard_locked")
-        }
+        rotation = null
         active = TaskRun(snapshot)
         // 这一轮已接管日志目录，较早的启动失败回调不再更新界面。
         recordData.value = null
         logData.value = emptyList()
         stateData.update {
             it.copy(
+                // 界面显示的配置跟随真实运行的客户端；单账号回到全局设置里的区服。
+                config = decodeTaskConfig(prefs.getString(KEY_CONFIG, null)),
+                accountSwitchStage = false, switchingAccount = false,
                 phase = TaskPhase.PREPARING, game = GameState.OFF, errorCode = null, summary = null, steps = steps,
                 cleanupUnconfirmed = false, resultTask = null,
                 cloudStage = null, cloudProgress = null, waitingForGameSince = null,
@@ -1057,10 +1161,74 @@ class TaskController private constructor(private val context: Context) {
         }
     }
 
+    /** 启动轮转里的下一个账号，沿用前台服务与已有的权限、客户端、锁屏校验结果。 */
+    private fun startRotationRun(): Boolean {
+        val current = rotation ?: return false
+        val account = current.current
+        val base = state.value
+        val config = accountStore.configFor(account, base.config).copy(gameClient = account.client)
+        RotationRestore.markCurrent(context, config.gameClient)
+        val progress = RotationState(
+            current = current.index + 1,
+            total = current.entries.size,
+            name = account.name,
+            results = current.results.toList(),
+            // 完整轮转名单供运行状态页展示，还没执行到的账号也保留占位。
+            planned = current.entries.map { RotationResult(it.id, it.name, "not_run", it.client) },
+        )
+        // 勾选「游戏内切换账号」的账号任务出错后，降级为杀后台重启重新切号重试一次。
+        val forceRestartSwitch = current.restartRetryIndex == current.index
+        // 官服游戏内切换：本轮成功后保留设备端会话与虚拟屏给下一个账号，游戏不杀后台。
+        val next = current.entries.getOrNull(current.index + 1)
+        // 降级重试轮强制重启切号，Python 侧按 restart 处理，不会保留会话；这里必须同步为 false，
+        // 否则下一轮会沿用已 shutdown 的设备端服务和虚拟屏。
+        val keepDeviceForNext = !forceRestartSwitch && keepsGameSession(account, next, accountStore::switchMode)
+        val carried = takeCarriedDevice()
+        val resumed = carried?.takeIf { keepsGameAlive(account, accountStore::switchMode) }
+        if (carried != null && resumed == null) runCatching { carried.lease.close() }
+        active = TaskRun(base.copy(config = config, rotation = progress), account, forceRestartSwitch,
+            resumedDevice = resumed, keepDeviceForNext = keepDeviceForNext)
+        recordData.value = null
+        stateData.update {
+            it.copy(
+                rotation = progress,
+                // 首页「用哪个游戏」、云游戏文案与阶段展示都跟随当前真实运行的账号区服，而不是首页选中的区服。
+                config = config,
+                accountSwitchStage = true, switchingAccount = false,
+                phase = TaskPhase.PREPARING, game = GameState.OFF, errorCode = null, summary = null,
+                steps = plannedSteps(base.task, config, LocalDate.now().dayOfWeek.value),
+                cleanupUnconfirmed = false, resultTask = null,
+                // 上一轮结束时的整体收尾在轮转里被跳过，这里把上一轮占用的虚拟屏和连接状态清掉。
+                service = ServiceState.IDLE, displayId = null, gameDisplayId = null, panelOff = false,
+                cloudStage = null, cloudProgress = null, waitingForGameSince = null,
+                panelStateReported = false, keepAwakeUnavailable = false, muteUnavailable = false,
+                startupInputUnresponsive = false, startupDisplayDegraded = false, loginNetworkRetrying = false,
+                honorSmartResolutionPrompt = false, oplusPermissionMonitoringPrompt = false,
+                displayScalePrompt = false, displayScaleDetails = null, gameExitDetails = null,
+                shizukuStopped = false, pauseReason = PauseReason.NONE, webStreamDimmed = false,
+            )
+        }
+        return try {
+            context.startForegroundService(Intent(context, TaskRunnerService::class.java))
+            true
+        } catch (_: RuntimeException) {
+            rotation = null
+            active = null
+            // 这一轮没跑起来：交到手里的设备端会话也要关掉，避免占着虚拟屏和游戏进程。
+            resumed?.let { runCatching { it.lease.close() } }
+            failToStart("foreground_start")
+        }
+    }
+
     /** 网页云游戏启动流：跳过 Shizuku/Root 与客户端安装检查，校验任务白名单、WebView 版本、锁屏与移动数据策略。 */
     private fun startWebCloud(): Boolean {
         val initial = state.value
         if (initial.busy) return false
+        if (accountStore.multiAccountEnabled() &&
+            AccountStore.rotationEntries(accountStore.load(), installedClients()).isNotEmpty()
+        ) {
+            return failToStart("account_unsupported")
+        }
         if (!initial.task.isSupportedIn(RunMode.WEBVIEW_CLOUD)) return false
         val steps = plannedSteps(initial.task, initial.config, LocalDate.now().dayOfWeek.value)
         if (steps.idle) return false
@@ -1117,6 +1285,9 @@ class TaskController private constructor(private val context: Context) {
     fun stop() {
         val run = active ?: return
         if (!run.cancelled.compareAndSet(false, true)) return
+        rotation?.stopped = true
+        // 停止时不留跨账号的设备端会话：虚拟屏和游戏进程随租约一起结束。
+        closeCarriedDevice()
         run.stoppedAt = SystemClock.elapsedRealtime()
         cancelPauseAutoStop(run)
         if (run.runMode == RunMode.WEBVIEW_CLOUD) {
@@ -1132,6 +1303,19 @@ class TaskController private constructor(private val context: Context) {
             stateData.update { it.copy(phase = TaskPhase.STOPPING, pauseReason = PauseReason.NONE) }
         }
         // Python 和 native OCR 无法安全地从别的线程终止。超时结束整个宿主，租约随宿主一起关闭。
+        main.postDelayed(run.stopTimeout, 60_000)
+    }
+
+    /** 多账号轮转中主动停止：只结束当前账号的任务，继续跑下一个账号。 */
+    fun stopCurrentAccount() {
+        val run = active ?: return
+        if (!run.cancelled.compareAndSet(false, true)) return
+        run.stopCurrentAccountOnly = true
+        run.stoppedAt = SystemClock.elapsedRealtime()
+        cancelPauseAutoStop(run)
+        if (state.value.phase != TaskPhase.CLEANING) {
+            stateData.update { it.copy(phase = TaskPhase.STOPPING, pauseReason = PauseReason.NONE) }
+        }
         main.postDelayed(run.stopTimeout, 60_000)
     }
 
@@ -1167,13 +1351,15 @@ class TaskController private constructor(private val context: Context) {
         val initialRecord = recordData.value
         val expectedId = initialRecord?.id
         val snapshot = state.value
+        val effectiveClient = initialRecord?.takeIf { it.id == expectedId }?.client ?: snapshot.config.gameClient
         val effectiveMode = initialRecord?.runMode ?: snapshot.config.runMode
         val webViewDiag = if (effectiveMode == RunMode.WEBVIEW_CLOUD) {
             val current = currentWebViewDiagnostics(snapshot)
             initialRecord?.webViewDiagnostics(snapshot.webViewMinVersion)?.fallbackTo(current) ?: current
         } else null
         val environment = context.environmentSnapshot(
-            snapshot.privilege, snapshot.permission, snapshot.config.gameClient,
+            snapshot.privilege, snapshot.permission,
+            effectiveClient,
             honorSmartResolutionConfirmed = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else honorSmartResolutionConfirmedOrNull(),
             oplusPermissionMonitoringConfirmed = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else oplusPermissionMonitoringConfirmedOrNull(),
             displayScaleDiagnosis = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else parseDisplayScaleMap(snapshot.displayScaleDetails),
@@ -1187,7 +1373,7 @@ class TaskController private constructor(private val context: Context) {
             val attachments = readFeedbackAttachments(framesDir)
             val sources = FeedbackSources(
                 record, logFile, diagnostics.files(), attachments.frames,
-                environment, snapshot.config.feedbackSettings(),
+                environment, snapshot.config.copy(gameClient = effectiveClient).feedbackSettings(),
             )
             writeFeedbackZip(output, sources, includeFrames)
             return attachments.status
@@ -1205,13 +1391,15 @@ class TaskController private constructor(private val context: Context) {
     internal fun prepareReport(directory: File, runId: String, expectedId: String, includeFrames: Boolean, note: String): ReportPackage {
         val initialRecord = recordData.value
         val snapshot = state.value
+        val effectiveClient = initialRecord?.takeIf { it.id == expectedId }?.client ?: snapshot.config.gameClient
         val effectiveMode = initialRecord?.takeIf { it.id == expectedId }?.runMode ?: snapshot.config.runMode
         val webViewDiag = if (effectiveMode == RunMode.WEBVIEW_CLOUD) {
             val current = currentWebViewDiagnostics(snapshot)
             initialRecord?.takeIf { it.id == expectedId }?.webViewDiagnostics(snapshot.webViewMinVersion)?.fallbackTo(current) ?: current
         } else null
         val environment = context.environmentSnapshot(
-            snapshot.privilege, snapshot.permission, snapshot.config.gameClient,
+            snapshot.privilege, snapshot.permission,
+            effectiveClient,
             honorSmartResolutionConfirmed = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else honorSmartResolutionConfirmedOrNull(),
             oplusPermissionMonitoringConfirmed = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else oplusPermissionMonitoringConfirmedOrNull(),
             displayScaleDiagnosis = if (effectiveMode == RunMode.WEBVIEW_CLOUD) null else parseDisplayScaleMap(snapshot.displayScaleDetails),
@@ -1224,7 +1412,7 @@ class TaskController private constructor(private val context: Context) {
             val record = recordData.value.forFeedback(expectedId)
             val sources = FeedbackSources(
                 record, logFile, diagnostics.files(), readFeedbackFrames(framesDir),
-                environment, snapshot.config.feedbackSettings(),
+                environment, snapshot.config.copy(gameClient = effectiveClient).feedbackSettings(),
             )
             // 没有正常结束的一轮记录里没有结果，错误码看界面上的（比如 interrupted）。
             val code = record?.result?.takeUnless { it == "success" || it == "stopped" }
@@ -1268,6 +1456,66 @@ class TaskController private constructor(private val context: Context) {
                 main.removeCallbacks(run.stopTimeout)
                 cancelPauseAutoStop(run)
                 active = null
+                val pendingRotation = rotation
+                if (pendingRotation != null) {
+                    // 只有任务执行阶段出错才降级；切号阶段失败直接不执行、不重做。
+                    // 例外：切号画面长时间无法识别（偶发异常页面挡住）时，杀后台重启切号重试一次。
+                    val canDowngrade = shouldDowngradeToRestart(
+                        result,
+                        accountStore.switchMode(pendingRotation.current.client),
+                        pendingRotation.stopped,
+                        pendingRotation.restartRetryIndex == pendingRotation.index,
+                        failedDuringAccountSwitch = run.failedDuringAccountSwitch,
+                    ) || shouldRetryAccountPageError(
+                        result,
+                        accountStore.switchMode(pendingRotation.current.client),
+                        pendingRotation.stopped,
+                        pendingRotation.restartRetryIndex == pendingRotation.index,
+                    )
+                    if (canDowngrade) {
+                        pendingRotation.restartRetryIndex = pendingRotation.index
+                        Log.i("M7ATask", "多账号轮转：${pendingRotation.current.name} 任务出错（$result），降级为杀后台重新切号重试")
+                        startRotationRun()
+                        return@post
+                    }
+                    val finishedAccount = pendingRotation.current
+                    pendingRotation.results.add(
+                        RotationResult(finishedAccount.id, finishedAccount.name, result, finishedAccount.client)
+                    )
+                    val stopRotation = (result == "stopped" && !run.stopCurrentAccountOnly) || pendingRotation.stopped
+                    if (!stopRotation) {
+                        pendingRotation.index += 1
+                        if (!pendingRotation.finished) {
+                            Log.i("M7ATask", "多账号轮转：已完成 ${finishedAccount.name}（$result），自动继续下一个账号")
+                            startRotationRun()
+                            return@post
+                        }
+                    }
+                    rotation = null
+                    // 轮转结束（全部跑完或全部停止）：关掉没被接手的会话后，清理可能残留的游戏进程。
+                    // 不主动拉起任何区服 App，避免手机前台自动跳转到游戏。
+                    closeCarriedDevice { closed ->
+                        cleanupAfterRotation(
+                            run.privilege,
+                            lastClient = finishedAccount.client.takeUnless { closed },
+                            residualSession = !closed,
+                        )
+                    }
+                }
+                val rotationResult = pendingRotation?.let { rotationSummary(it.results, it.stopped) } ?: result
+                // 「本轮结果」展示多账号页所有已勾选账号，未执行到的保留「没有执行」占位。
+                val visibleResults = pendingRotation?.let {
+                    rotationDisplayResults(it.entries, it.results)
+                }
+                val rotationSteps = visibleResults?.let(::rotationResultSteps)
+                val rotationSummaryText = visibleResults?.joinToString("；") { row ->
+                    val label = when (row.result) {
+                        "success" -> "完成"
+                        "not_run" -> context.getString(R.string.step_pending)
+                        else -> row.result
+                    }
+                    "${row.name}：$label"
+                }
                 val isWebCloud = run.runMode == RunMode.WEBVIEW_CLOUD
                 val honorConfirmed = if (isWebCloud) null else honorSmartResolutionConfirmedOrNull()
                 val oplusConfirmed = if (isWebCloud) null else oplusPermissionMonitoringConfirmedOrNull()
@@ -1307,6 +1555,9 @@ class TaskController private constructor(private val context: Context) {
                 val shizukuStopped = !isWebCloud && run.shizukuLost && result == "disconnected"
                 stateData.update {
                     checkedPermission(it).copy(
+                        // 轮转结束回到首页选中的全局区服，避免停留在最后一个账号的客户端。
+                        config = if (pendingRotation != null) decodeTaskConfig(prefs.getString(KEY_CONFIG, null)) else it.config,
+                        accountSwitchStage = false, switchingAccount = false,
                         service = ServiceState.IDLE,
                         displayId = null,
                         gameDisplayId = null,
@@ -1322,13 +1573,17 @@ class TaskController private constructor(private val context: Context) {
                         gameExitDetails = run.gameExitDetails.takeIf { result == "game_exited" },
                         shizukuStopped = shizukuStopped,
                         webRenderAlive = if (webHostLazy.isInitialized()) webHost.isRenderAlive else it.webRenderAlive,
-                    ).withRunResult(result, run.cleanupError != null, run.summary)
+                        rotation = null,
+                    ).withRunResult(rotationResult, run.cleanupError != null, rotationSummaryText ?: run.summary).let { updated ->
+                        if (rotationSteps != null) updated.copy(steps = rotationSteps) else updated
+                    }
                 }
                 run.record?.let { started ->
                     val finalWv = run.finalWebViewDiagnostics
                     val finished = started.copy(
-                        finishedAt = System.currentTimeMillis(), result = result,
-                        summary = run.summary, steps = state.value.steps,
+                        finishedAt = System.currentTimeMillis(), result = rotationResult,
+                        summary = rotationSummaryText ?: run.summary, steps = rotationSteps ?: state.value.steps,
+                        rotationClients = pendingRotation?.entries?.map { it.client.id }?.distinct().orEmpty(),
                         // 记录会原样进反馈文件和上报的 meta，只留去标识后的一行。
                         failure = run.failure?.let { scrubPrivateText(errorLine(it)).take(FAILURE_LIMIT) },
                         disconnect = run.firstDisconnect?.let(::scrubPrivateText),
@@ -1404,24 +1659,42 @@ class TaskController private constructor(private val context: Context) {
         }
     }
 
-    private fun appLog(level: LogLevel, message: String) =
-        appendLog(logEntry(System.currentTimeMillis(), level, LogCategory.APP, message))
+    private fun appLog(
+        level: LogLevel,
+        message: String,
+        heading: Boolean = false,
+        clientTag: Boolean = true,
+    ) = appendLog(logEntry(System.currentTimeMillis(), level, LogCategory.APP, message, heading), clientTag)
 
-    private fun appendLog(entry: LogEntry) {
+    private fun appendLog(entry: LogEntry, clientTag: Boolean = true) {
+        // 跨服轮转时每条日志都标明当前区服；环境信息本身已含区服，由调用方显式跳过。
+        val logClient = if (active?.runMode == RunMode.WEBVIEW_CLOUD) GameClient.CLOUD
+        else active?.account?.client ?: state.value.config.gameClient
+        val tagged = if (!clientTag || entry.level == LogLevel.DEBUG) entry
+        else entry.copy(message = "[${context.getString(logClient.label)}] ${entry.message}")
         synchronized(logLock) {
             runCatching {
-                if (entry.level == LogLevel.DEBUG) diagnostics.append(entry)
-                else logFile.appendText(entry.toLogText(), Charsets.UTF_8)
+                if (tagged.level == LogLevel.DEBUG) diagnostics.append(tagged)
+                else logFile.appendText(tagged.toLogText(), Charsets.UTF_8)
             }.onFailure {
                 Log.w("M7ATask", "Cannot write task log", it)
             }
-            if (entry.level != LogLevel.DEBUG) {
-                logData.update { (it + entry.forDisplay(tracebackFallback)).takeLast(LOG_LINES) }
+            if (tagged.level != LogLevel.DEBUG) {
+                logData.update { (it + tagged.forDisplay(tracebackFallback)).takeLast(LOG_LINES) }
             }
         }
     }
 
-    inner class TaskRun internal constructor(private val snapshot: TaskState) {
+    inner class TaskRun internal constructor(
+        private val snapshot: TaskState,
+        internal val account: MobileAccount? = null,
+        /** 任务出错后强制改用杀后台重启切号，覆盖该服的「游戏内切换账号」设置。 */
+        internal val forceRestartSwitch: Boolean = false,
+        /** 沿用上一个账号保留的设备端会话和虚拟屏：同一个设备服务、游戏进程不重启，直接在游戏内切号。 */
+        private val resumedDevice: CarriedDevice? = null,
+        /** 本轮成功后把设备端会话和虚拟屏留给下一个账号，不关闭游戏进程。 */
+        private val keepDeviceForNext: Boolean = false,
+    ) {
         internal val privilege: Privilege get() = snapshot.privilege
         internal val runMode: RunMode get() = snapshot.config.runMode
         internal val config: TaskConfig get() = snapshot.config
@@ -1442,6 +1715,10 @@ class TaskController private constructor(private val context: Context) {
         @Volatile internal var waitingForGameStartedAt: Long? = null
         @Volatile internal var startupInputUnresponsive = false
         @Volatile internal var startupDisplayDegraded = false
+        /** 切号阶段失败标记：只要是在切号过程中报错，就不降级为杀后台重做任务。 */
+        @Volatile internal var failedDuringAccountSwitch = false
+        /** 主动停止时只结束当前账号的任务，轮转继续下一个账号。 */
+        @Volatile internal var stopCurrentAccountOnly = false
         @Volatile internal var displayScaleDetails: String? = null
         @Volatile internal var gameExitDetails: String? = null
         @Volatile internal var manualLoginSeen = false
@@ -1462,7 +1739,8 @@ class TaskController private constructor(private val context: Context) {
         @Volatile private var binderDeathLogged = false
         internal val stopTimeout = Runnable { if (active === this) Process.killProcess(Process.myPid()) }
         internal val pauseAutoStop = Runnable { onPauseAutoStopTimeout(this) }
-        private var device: DeviceLease? = null
+        private var device: DeviceLease? = resumedDevice?.lease
+        private var devicePort: Int? = resumedDevice?.port
         private var deviceError: String? = null
         private var disconnectReported = false
         private val cleanup = TaskCleanup { error ->
@@ -1478,7 +1756,8 @@ class TaskController private constructor(private val context: Context) {
             private set
         internal var record: RunRecord? = null
             private set
-        private val token = newToken()
+        // 沿用上一轮会话时设备端服务还是用同一个令牌起的，这里必须继续用同一个令牌连接。
+        private val token = resumedDevice?.token ?: newToken()
 
         internal fun execute(): String {
             val wake = context.getSystemService(PowerManager::class.java)
@@ -1504,11 +1783,17 @@ class TaskController private constructor(private val context: Context) {
                     snapshot.task, snapshot.privilege, snapshot.config.panelOff, snapshot.config.gameClient,
                     runMode = runMode, webView = initialWebView,
                 )
+                // 多账号轮转时保留前面账号的运行日志，避免每切一个账号就把运行日志清掉；
+                // 同一账号降级重试时也不清日志，保留触发重试的失败现场。
+                val keepRotationLogs = account != null && rotation?.logStarted == true
                 synchronized(logLock) {
-                    logFile.writeText("")
+                    if (!keepRotationLogs) {
+                        logFile.writeText("")
+                        logData.value = emptyList()
+                        framesDir.deleteRecursively()
+                        if (account != null) rotation?.logStarted = true
+                    }
                     diagnostics.clear()
-                    framesDir.deleteRecursively()
-                    logData.value = emptyList()
                 }
                 val client = if (isWebCloud) GameClient.CLOUD else snapshot.config.gameClient
                 val runId = UUID.randomUUID().toString()
@@ -1534,7 +1819,11 @@ class TaskController private constructor(private val context: Context) {
                     // 先记下开始时间，中途被系统结束时也知道上次没跑完。
                     recordSpecial(it.task, it.startedAt, result = null, summary = null)
                     // 日志开头写一行手机和版本，只截日志页的反馈也带着它。
-                    appLog(LogLevel.INFO, it.environment)
+                    appLog(LogLevel.INFO, it.environment, clientTag = false)
+                    account?.let { acc ->
+                        // 区服由 appendLog 统一加在行首；多账号轮转时用分节标题隔开每个账号的日志。
+                        appLog(LogLevel.INFO, "当前账号：${acc.name}（${acc.loginHint}）", heading = true)
+                    }
                 }
                 val appSignature = context.checkAppSignature()
                 if (appSignature.status == AppSignatureStatus.UNOFFICIAL) {
@@ -1626,6 +1915,14 @@ class TaskController private constructor(private val context: Context) {
                                 }
                             } else {
                                 var closeFailed = false
+                                // 官服游戏内切换：本轮成功后把设备端会话和虚拟屏交给下一个账号，
+                                // 不再关闭租约，游戏进程留在后台虚拟屏上不杀后台。
+                                val keep = keepDeviceForNext && taskResult == "success" && !isCancelled()
+                                    && !disconnectReported && device != null && devicePort != null
+                                if (keep) {
+                                    carryDevice(device!!, token, devicePort!!)
+                                    device = null
+                                }
                                 try {
                                     device?.close()
                                 } catch (error: Exception) {
@@ -1636,6 +1933,7 @@ class TaskController private constructor(private val context: Context) {
                                         reportDeviceDiagnostic("收尾后的状态", LogLevel.DEBUG)
                                     }
                                 }
+                                if (keep) appLog(LogLevel.INFO, "游戏内切换账号：保留设备端会话和游戏进程，下一个账号直接在游戏内切号")
                             }
                         }
                     }
@@ -1736,11 +2034,25 @@ class TaskController private constructor(private val context: Context) {
                     language, this, framesDir.path, config.runMode.name, webHost,
                 ).toString()
             } else {
-                module.callAttr(
-                    "run", workspace.path, token, Build.VERSION.SDK_INT, Build.VERSION.RELEASE, Build.MODEL,
+                val args = mutableListOf<Any?>(
+                    workspace.path, token, Build.VERSION.SDK_INT, Build.VERSION.RELEASE, Build.MODEL,
                     "x86_64" in Build.SUPPORTED_ABIS, snapshot.task.name, settings, config.panelOff, config.muteGame,
                     language, this, framesDir.path,
-                ).toString()
+                )
+                if (account != null) {
+                    // run() 的后面三个参数依次是 run_mode、web_host、account；轮转时要一起传，避免账号落到 run_mode 上。
+                    args.add(config.runMode.name)
+                    args.add(null)
+                    args.add(Json.encode(mapOf(
+                        "login_hint" to account.loginHint,
+                        "uid" to account.uid,
+                        "switch_mode" to if (forceRestartSwitch) SwitchMode.RESTART.wire else accountStore.switchMode(account.client).wire,
+                        // 游戏内切换账号跨账号沿用设备端会话：本轮沿用上一轮的连接，成功后也留给下一个账号。
+                        "resume_session" to (resumedDevice != null),
+                        "keep_session" to keepDeviceForNext,
+                    )))
+                }
+                module.callAttr("run", *args.toTypedArray()).toString()
             }
             return if (result == "runtime_error") deviceError ?: result else result
         }
@@ -1856,6 +2168,7 @@ class TaskController private constructor(private val context: Context) {
         }
 
         fun log(timeMs: Long, level: String, category: String, message: String, heading: Boolean) {
+            // 区服前缀统一在 appendLog 里加，避免和它重复。
             val entry = logEntry(timeMs, LogLevel.valueOf(level), LogCategory.valueOf(category), message, heading)
             if (entry.level == LogLevel.ERROR) noteFailure(message)
             appendLog(entry)
@@ -1906,10 +2219,18 @@ class TaskController private constructor(private val context: Context) {
         fun openDevice(): Int {
             observeStage(UsageStage.DEVICE_SERVICE)
             stateData.update { it.copy(service = ServiceState.STARTING) }
+            resumedDevice?.let { carried ->
+                // 游戏内切换账号：沿用上一轮保留的设备端会话，同一个服务、同一个虚拟屏，游戏进程没有关闭。
+                device = carried.lease
+                devicePort = carried.port
+                appLog(LogLevel.INFO, "沿用设备端会话，游戏保持运行，不关闭游戏进程")
+                return carried.port
+            }
             try {
                 val boot = SystemClock.elapsedRealtime()
                 val opened = access.open(snapshot.privilege, token, ::isCancelled)
                 device = opened
+                devicePort = opened.port
                 val elapsed = SystemClock.elapsedRealtime() - boot
                 timings["device_service_seconds"] = elapsed
                 appLog(LogLevel.INFO, "设备端服务启动耗时 ${elapsed} ms")
@@ -1986,12 +2307,16 @@ class TaskController private constructor(private val context: Context) {
                 "move_back_started" -> movingBack = true
                 "move_back_succeeded", "move_back_failed", "move_back_retrying", "game_exited" -> movingBack = false
                 "manual_action_required" -> manualLoginSeen = true
+                "account_switch_start" -> failedDuringAccountSwitch = true
+                "account_switch_done" -> failedDuringAccountSwitch = false
             }
             val location = display.takeIf { it >= 0 }
             stateData.update {
                 when (event) {
                     "watchdog_started", "sdk_window_shown" -> if (location != null) it.withGameDisplay(location) else it
                     "task_display_changed" -> it.withGameDisplay(location)
+                    // 切号阶段从 start 起保持高亮到 gameReady，避免 done 到 gameReady 之间进度条回退。
+                    "account_switch_start" -> it.copy(switchingAccount = true)
                     "keep_awake_unavailable" -> it.copy(keepAwakeUnavailable = true)
                     "mute_unavailable" -> it.copy(muteUnavailable = true)
                     "login_network_retrying" -> it.copy(loginNetworkRetrying = true)
@@ -2081,7 +2406,7 @@ class TaskController private constructor(private val context: Context) {
             phaseBeforePause = TaskPhase.RUNNING
             stateData.update {
                 it.copy(
-                    game = GameState.READY, gameDisplayId = it.displayId,
+                    game = GameState.READY, gameDisplayId = it.displayId, switchingAccount = false,
                     phase = if (isCancelled() || it.phase == TaskPhase.PAUSED) it.phase else TaskPhase.RUNNING,
                     waitingForGameSince = null,
                     startupInputUnresponsive = false, loginNetworkRetrying = false,

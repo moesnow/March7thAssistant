@@ -137,6 +137,7 @@ def stage = tasks.register('stageProjectAssets', Zip) {
         include 'module/config/__init__.py', 'module/config/config.py', 'module/config/platform.py', 'module/config/game_hotkeys.py'
         include 'module/connection_values.py', 'module/accounts/__init__.py', 'module/accounts/errors.py'
         include 'module/accounts/messages.py', 'module/accounts/reasons.py'
+        include 'module/accounts/android_switch.py', 'module/accounts/cloud_switch.py', 'module/accounts/login_records.py'
         include 'module/channel_catalog.py', 'module/channel_tutorials.py'
         include 'module/instance_limits.py'
         include 'module/overview/__init__.py', 'module/overview/plan.py'
