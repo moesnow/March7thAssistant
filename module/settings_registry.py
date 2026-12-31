@@ -289,6 +289,8 @@ SETTINGS = (
     _global('codeFontCard', '代码字体', 'appearance', 'appearance', ('code_font',)),
     _global('closeWindowActionCard', '关闭窗口时', 'appearance', 'window', ('close_window_action',)),
     _global('windowMemoryCard', '窗口记忆', 'appearance', 'window', ('window_memory',)),
+    _global('logOverlayTransparencyCard', '日志浮窗背景透明度（%）', 'appearance', 'window',
+        ('log_overlay_transparency',), keywords=('悬浮窗',)),
 
     # 游戏连接
     _global('', '游戏运行位置', 'run_mode', 'header',

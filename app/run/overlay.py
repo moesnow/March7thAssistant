@@ -12,6 +12,7 @@ from qfluentwidgets import qconfig
 
 from app.common.accent import accent_html
 from app.common.fonts import mono_font_families
+from app.content.settings_state import config_events
 from module.config import cfg
 from module.localization import tr
 
@@ -61,7 +62,7 @@ class GameLogOverlay(QWidget):
         self.panel.setObjectName('gameLogOverlayPanel')
         self._panel_style = """
             QFrame#gameLogOverlayPanel {
-                background-color: rgba(16, 20, 28, 186);
+                background-color: rgba(16, 20, 28, BACKGROUND_ALPHA);
                 border: 1px solid rgba(255, 255, 255, 38);
                 border-radius: 16px;
             }
@@ -108,6 +109,7 @@ class GameLogOverlay(QWidget):
         self._updateAccent()
         qconfig.themeColorChanged.connect(self._updateAccent)
         qconfig.themeChanged.connect(self._updateAccent)
+        config_events().changed.connect(self._onConfigChanged)
 
         panelLayout = QVBoxLayout(self.panel)
         panelLayout.setContentsMargins(16, 14, 16, 14)
@@ -175,7 +177,18 @@ class GameLogOverlay(QWidget):
 
     def _updateAccent(self):
         # 浮窗底板恒为深色，普通模式下固定用深色柔和粉，长夜模式切换长夜红。
-        self.panel.setStyleSheet(accent_html(self._panel_style, dark=True))
+        value = cfg.get_value('log_overlay_transparency', 27)
+        try:
+            transparency = int(value) if not isinstance(value, bool) else 27
+        except (TypeError, ValueError, OverflowError):
+            transparency = 27
+        alpha = round(255 * (100 - max(0, min(100, transparency))) / 100)
+        style = self._panel_style.replace('BACKGROUND_ALPHA', str(alpha))
+        self.panel.setStyleSheet(accent_html(style, dark=True))
+
+    def _onConfigChanged(self, keys):
+        if 'log_overlay_transparency' in keys:
+            self._updateAccent()
 
     def retranslateUi(self):
         """刷新现有浮窗的文案，不重建窗口或清空任务日志。"""

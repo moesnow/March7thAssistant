@@ -10,6 +10,7 @@ from app.card.comboboxsettingcard2 import (
 from app.card.switchsettingcard1 import SwitchSettingCard1
 from app.card.pushsettingcard1 import DualPushSettingCard
 from app.card.fontsettingcard import FontSettingCard
+from app.card.rangesettingcard1 import RangeSettingCard1
 from app.pages.common import elide_label
 from module.config import cfg
 from module.localization import tr
@@ -64,6 +65,11 @@ def build(host):
         tr('窗口记忆'),
         tr('选择启动时恢复的窗口状态'),
         texts={tr('记忆窗口大小'): 'size', tr('记忆窗口位置'): 'position', tr('记忆窗口大小和位置'): 'size_and_position', tr('都不记忆'): 'none'},
+        parent=host.card_parent,
+    )
+    host.logOverlayTransparencyCard = RangeSettingCard1(
+        'log_overlay_transparency', (0, 100), FIF.PALETTE,
+        tr('日志浮窗背景透明度（%）'), tr('数值越大，背景越透明；文字保持清晰'),
         parent=host.card_parent,
     )
     host.languageCard = ComboBoxSettingCardLanguage(

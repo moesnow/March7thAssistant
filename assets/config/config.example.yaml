@@ -20,6 +20,7 @@ code_font: auto
 log_level: INFO # 日志等级，可选值：INFO, DEBUG。INFO 仅记录重要信息，DEBUG 记录详细调试信息。
 log_retention_days: 14 # 日常日志保留天数。托管日志和截图合计超过 5 GiB 时会提前回收旧文件。
 log_overlay_enable: true # 是否在游戏界面上显示实时日志浮窗（仅 Windows）。
+log_overlay_transparency: 27 # 日志浮窗背景透明度（0–100%），不影响文字清晰度。
 
 # 自动对话设置
 autoplot_remember_enable: false # 是否记住自动对话开关状态，开启后下次启动恢复，可能增加后台资源占用。

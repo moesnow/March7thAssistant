@@ -15167,3 +15167,11 @@ msgstr "끄기"
 #: utils/christmas.py:8
 msgid "圣诞节"
 msgstr "크리스마스"
+
+#: app/content/settings/appearance.py:72
+msgid "日志浮窗背景透明度（%）"
+msgstr "로그 오버레이 배경 투명도 (%)"
+
+#: app/content/settings/appearance.py:72
+msgid "数值越大，背景越透明；文字保持清晰"
+msgstr "값이 클수록 배경이 투명해집니다. 글자는 선명하게 유지됩니다."

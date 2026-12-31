@@ -14981,3 +14981,11 @@ msgstr "關閉"
 #: utils/christmas.py:8
 msgid "圣诞节"
 msgstr "聖誕節"
+
+#: app/content/settings/appearance.py:72
+msgid "日志浮窗背景透明度（%）"
+msgstr "日誌浮窗背景透明度（%）"
+
+#: app/content/settings/appearance.py:72
+msgid "数值越大，背景越透明；文字保持清晰"
+msgstr "數值越大，背景越透明；文字保持清晰"

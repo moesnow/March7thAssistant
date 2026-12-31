@@ -14792,3 +14792,11 @@ msgstr ""
 #: utils/christmas.py:8
 msgid "圣诞节"
 msgstr ""
+
+#: app/content/settings/appearance.py:72
+msgid "日志浮窗背景透明度（%）"
+msgstr ""
+
+#: app/content/settings/appearance.py:72
+msgid "数值越大，背景越透明；文字保持清晰"
+msgstr ""

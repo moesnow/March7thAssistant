@@ -71,7 +71,7 @@ class Visibility:
             return self.backend == "local" and self.windows
         if item.id in {
             "autostart_open_gui", "uacFreeCard", "debug_mode_enable", "notify_winotify_enable",
-            "update_full_enable",
+            "update_full_enable", "log_overlay_transparency",
         }:
             return self.windows
         if item.id == "mirrorchyan_cdk":

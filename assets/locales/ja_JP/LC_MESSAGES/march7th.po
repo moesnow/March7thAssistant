@@ -15138,3 +15138,11 @@ msgstr "オフ"
 #: utils/christmas.py:8
 msgid "圣诞节"
 msgstr "クリスマス"
+
+#: app/content/settings/appearance.py:72
+msgid "日志浮窗背景透明度（%）"
+msgstr "ログフロートウィンドウの背景透過率（%）"
+
+#: app/content/settings/appearance.py:72
+msgid "数值越大，背景越透明；文字保持清晰"
+msgstr "値を大きくすると背景が透明になります。文字の見やすさは変わりません"
