@@ -1,0 +1,24 @@
+# 从当前源码构建。先按 assets/docs/NeteaseCloud.md 完成登录准备和配置。
+services:
+  netease:
+    build: .
+    image: march7thassistant-netease:local
+    init: true
+    shm_size: 1g
+    volumes:
+      - ./userdata:/m7a/userdata
+      - type: bind
+        source: ./netease-state.json
+        target: /run/secrets/netease-state.json
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      M7A_DATA_DIR: /m7a/userdata
+      MARCH7TH_CONTROL_BACKEND: netease
+      MARCH7TH_UI_PROFILE: touch_720
+      MARCH7TH_BROWSER_HEADLESS_ENABLE: "true"
+      MARCH7TH_NETEASE_CLOUD_STATE_PATH: /run/secrets/netease-state.json
+      MARCH7TH_AFTER_FINISH: "None"
+    command: ["python", "main.py", "main", "--non-interactive", "--after-finish", "None"]
+    restart: "no"

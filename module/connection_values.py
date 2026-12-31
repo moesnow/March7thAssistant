@@ -3,8 +3,8 @@
 import os
 
 # 由控制器直接取帧、发送触摸的设备后端，界面固定为 touch_720，共用触屏任务流。
-# 设备端服务、云 App、剪贴板等安卓专有逻辑仍判断 backend == "adb"。
-TOUCH_DEVICE_BACKENDS = frozenset({"adb", "playcover"})
+# 设备端服务、云 App 等安卓专有逻辑仍判断 backend == "adb"。
+TOUCH_DEVICE_BACKENDS = frozenset({"adb", "playcover", "netease"})
 
 
 def is_touch_device(backend):
@@ -12,10 +12,17 @@ def is_touch_device(backend):
     return isinstance(backend, str) and backend in TOUCH_DEVICE_BACKENDS
 
 
+def supports_touch_redemption(backend):
+    """触屏兑换依赖设备剪贴板，ADB 和网易云手机均提供写入能力。"""
+    return backend in ("adb", "netease")
+
+
 def resolve_effective_backend(control_backend, cloud_game_enable, *, include_desktop_twin=True):
-    """按统一优先级解析运行方式：桌面分身（可选）> 显式 control_backend > 云游戏环境变量 > 文件值。"""
+    """优先级：桌面分身（可选）> 后端环境变量 > 显式后端 > 云游戏环境变量 > 文件值。"""
     if include_desktop_twin and os.environ.get("MARCH7TH_DESKTOP_TWIN"):
         return "local"
+    if (backend := os.environ.get("MARCH7TH_CONTROL_BACKEND")) is not None:
+        return backend
     if control_backend is not None:
         return control_backend
     env_value = os.environ.get("MARCH7TH_CLOUD_GAME_ENABLE")

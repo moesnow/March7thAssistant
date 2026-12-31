@@ -190,7 +190,7 @@ class RedemptionCodeCard(ToolCard):
             if backend == "adb":
                 from module.game_clients import get_game_client_server
                 return get_game_client_server(cfg)
-            if backend == "cloud":
+            if backend in ("cloud", "netease"):
                 return 'cn'
             if sys.platform == 'win32':
                 from utils.registry.star_rail_setting import get_server_by_registry

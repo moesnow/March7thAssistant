@@ -172,12 +172,13 @@ def test_search_document_anchors_reach_the_reader_protocol():
 
 
 def test_every_settings_link_respects_visibility_and_highlights(host, qtbot):
-    """三种运行方式依次切换，共用一个主窗口，与用户在设置里改运行方式时一样。"""
+    """依次切换运行方式，共用一个主窗口，与用户在设置里改运行方式时一样。"""
     from app.content.visibility import setting_visible
     from module.config import cfg
     from module.settings_registry import SETTINGS
     for backend, profile, strategy in (
         ("local", "pc_1080", "retired"), ("cloud", "pc_1080", "default"), ("adb", "touch_720", "default"),
+        ("netease", "touch_720", "default"),
     ):
         old = cfg.config.copy()
         cfg.config.update(control_backend=backend, ui_profile=profile, currencywars_strategy=strategy)

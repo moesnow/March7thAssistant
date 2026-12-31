@@ -27,6 +27,8 @@ PAGES = (
         Group("adb", "安卓设备"),
         # 安卓设备选了云·星穹铁道时，这一组接在安卓设备下面，只显示云 App 也用的几项。
         Group("cloud", "云·星穹铁道"),
+        Group("netease", "网易云游戏"),
+        Group("browser", "浏览器运行"),
     )),
     Page("game", "游戏与启动", "setting", "FIF.GAME", "", (
         Group("launch", "启动游戏"),

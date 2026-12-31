@@ -6,6 +6,7 @@ from PIL import Image
 from module.automation import auto
 from module.automation.automation import screenshot_retry_timeout
 from module.config import cfg
+from module.config.platform import get_control_backend
 from module.game.adb_transport import AdbError
 from module.overview.plan import support_query_enabled
 from module.localization import tr
@@ -155,10 +156,23 @@ def scan_cards(activity, collect, *, read_tasks=True):
     return activity, available, claimed, TrainingCards(tasks.daily_tasks, sum(tasks.claimable.values()))
 
 
+def item_reward_visible(automation, *, max_retries=1, retry_delay=0.25):
+    if get_control_backend(cfg) != "netease":
+        return automation.find_element(REWARD_POPUP, "image", 0.9, crop=REWARD_POPUP_CROP,
+                                       max_retries=max_retries, retry_delay=retry_delay)
+    # 网易视频压缩会损失图标的细线。与导航、收起弹窗共用同帧的标题和关闭提示核对。
+    for attempt in range(max_retries):
+        if screen.check_screen("item_reward"):
+            return True
+        if attempt + 1 < max_retries:
+            time.sleep(retry_delay)
+    return False
+
+
 def click_milestone(button):
     if not auto.click_element_with_pos(button):
         raise DailyTrainingError("实训档位礼盒无法点击")
-    if not auto.find_element(REWARD_POPUP, "image", 0.9, max_retries=8, retry_delay=0.3, crop=REWARD_POPUP_CROP):
+    if not item_reward_visible(auto, max_retries=8, retry_delay=0.3):
         raise DailyTrainingError("点击实训档位礼盒后，未找到「获得物品」弹窗")
     log.info("已领取实训档位奖励")
     with optional_reward("实训档位奖励到账后的弹窗收尾"):

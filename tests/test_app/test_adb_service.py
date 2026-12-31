@@ -56,15 +56,17 @@ def test_local_and_cloud_only_touch_legacy_switch():
     assert service.backend_changes("local", FakeConfig(cloud_game_enable=True)) == {"cloud_game_enable": False}
 
 
-def test_adb_sets_explicit_backend_and_touch_profile():
+@pytest.mark.parametrize("backend", ["adb", "netease"])
+def test_touch_backend_sets_explicit_backend_and_profile(backend):
     config = FakeConfig(cloud_game_enable=True)
-    assert service.backend_changes("adb", config) == {"control_backend": "adb", "ui_profile": "touch_720"}
+    assert service.backend_changes(backend, config) == {"control_backend": backend, "ui_profile": "touch_720"}
 
 
 @pytest.mark.parametrize("backend, legacy", [("local", True), ("cloud", False)])
-def test_leaving_adb_restores_legacy_switch_and_pc_profile(backend, legacy):
+@pytest.mark.parametrize("before", ["adb", "netease"])
+def test_leaving_touch_backend_restores_legacy_switch_and_pc_profile(backend, legacy, before):
     """旧开关在 YAML 里的值可能与目标相反，离开 ADB 时必须写明。"""
-    config = FakeConfig(control_backend="adb", ui_profile="touch_720", cloud_game_enable=legacy)
+    config = FakeConfig(control_backend=before, ui_profile="touch_720", cloud_game_enable=legacy)
     changes = service.backend_changes(backend, config)
     assert changes == {"control_backend": None, "cloud_game_enable": backend == "cloud", "ui_profile": "pc_1080"}
     config.set_values(changes)

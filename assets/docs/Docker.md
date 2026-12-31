@@ -2,6 +2,8 @@
 
 本教程介绍如何使用 Docker 部署 March7th Assistant（云崩铁模式）。
 
+网易云游戏使用独立后端和 Compose 文件，请按 [网易云游戏部署说明](NeteaseCloud.md) 操作。下文的米游社扫码流程用于官方云游戏。
+
 > **注意**：
 > - Docker 部署仅支持**云游戏模式**，不支持本地游戏客户端。
 > - 支持 **linux/amd64** 和 **linux/arm64**（如 Apple Silicon Mac、树莓派等） 架构

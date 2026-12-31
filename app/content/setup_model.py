@@ -106,6 +106,7 @@ class SetupModel(QObject):
         self._recommend = self._first and state.untouched(self.config)
         self._before_tasks = self._before_instance = None
         self._game_before = self._cloud_before = None
+        self._netease_before = None
         self._backend_before = self.backend()
         self._planner = RunPlanner(self.config, self.window.runController._saveScheduledTasks, autostart)
         self.close_result = Outcome(True)
@@ -287,6 +288,20 @@ class SetupModel(QObject):
             self._cloud_before = self.cloud()
         return result
 
+    def netease_headless(self):
+        value = bool(self.config.get_value("browser_headless_enable"))
+        if getattr(self, "_netease_before", None) is None:
+            self._netease_before = value
+        return value
+
+    def set_netease_headless(self, headless):
+        current = self.netease_headless()
+        values = {} if headless in (self._netease_before, current) else {"browser_headless_enable": bool(headless)}
+        result = self._save(values)
+        if result.ok:
+            self._netease_before = self.netease_headless()
+        return result
+
     def device_text(self):
         serial = self.config.get_value("adb_serial")
         for device in self._devices:
@@ -407,6 +422,8 @@ class SetupModel(QObject):
                 cloud = self.cloud()
                 mode = tr("无窗口") if cloud.headless else tr("有窗口")
                 return " · ".join((dict(cloud.browsers).get(cloud.browser, cloud.browser), mode)), "success"
+            if self.backend() == "netease":
+                return " · ".join((tr("网易普通区"), tr("无窗口") if self.netease_headless() else tr("有窗口"))), "neutral"
             game = self.game()
             if game:
                 return " · ".join(filter(None, (game.server_text, game.source_text))), "success"

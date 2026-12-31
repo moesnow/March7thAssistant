@@ -1,7 +1,7 @@
-"""设置 › 运行方式 顶部的三选一大卡片。切换逻辑来自 app.content.backend。"""
+"""设置 › 运行方式 的选择卡片。切换逻辑来自 app.content.backend。"""
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QLinearGradient, QPainter, QPen
-from PySide6.QtWidgets import QGraphicsOpacityEffect, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel, IconWidget, StrongBodyLabel, isDarkTheme, qconfig
 
 from app.content import backend
@@ -14,11 +14,13 @@ from .style import solid
 from .common import border_color, icon_of, is_evernight, secondary, surface_color
 
 TAGS = {"local": ("仅 Windows", "可后台"), "cloud": ("Windows / macOS / Linux", "无窗口"),
-        "adb": ("ADB", "部分任务"), "playcover": ("实验性", "仅 Apple Silicon")}
+        "adb": ("ADB", "部分任务"), "playcover": ("实验性", "仅 Apple Silicon"),
+        "netease": ("实验性", "触屏日常", "无窗口")}
 DETAILS = {"local": "在这台电脑上运行 PC 版游戏，支持全部任务。",
            "cloud": "在浏览器中运行云游戏，可以无窗口运行，也能用 Docker 部署。",
            "adb": "通过 ADB 连接手机或模拟器，支持清体力、每日实训、领奖和历战余响。",
-           "playcover": "通过 PlayCover 在 Mac 上运行 iOS 版游戏，支持清体力、每日实训、领奖和历战余响。"}
+           "playcover": "通过 PlayCover 在 Mac 上运行 iOS 版游戏，支持清体力、每日实训、领奖和历战余响。",
+           "netease": "通过网易云游戏普通区运行安卓版，支持清体力、每日实训、领奖、历战余响和兑换码。"}
 CONNECTION_KEYS = {"control_backend", "cloud_game_enable", "ui_profile"}
 
 
@@ -124,13 +126,15 @@ class RunModeChooser(QWidget):
         self.window_ = window
         self.cards = {}
         self.setDisabled(in_desktop_twin())
-        row = QHBoxLayout()
+        row = QGridLayout()
         row.setSpacing(10)
-        for option in backend.options():
+        for index, option in enumerate(backend.options()):
             card = ChoiceCard(option, self)
             card.clicked.connect(self._choose)
-            row.addWidget(card, 1)
+            row.addWidget(card, index // 2, index % 2)
             self.cards[option.value] = card
+        row.setColumnStretch(0, 1)
+        row.setColumnStretch(1, 1)
         self.errorLabel = CaptionLabel(self)
         self.errorLabel.setWordWrap(True)
         self.errorLabel.hide()

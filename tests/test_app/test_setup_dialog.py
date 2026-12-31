@@ -48,7 +48,7 @@ class FakeSetupModel(setup.SetupModel):
         self.calls = []
 
     def backends(self):
-        # 默认按 Windows 的三张卡片布局测试；windows=False 时本地客户端置灰，相当于 Linux。
+        # 默认按 Windows 的运行方式布局测试；windows=False 时本地客户端置灰，相当于 Linux。
         return tuple(replace(o, available=self.windows) if o.value == "local" else o for o in options(self.platform))
 
     def backend(self):
@@ -80,7 +80,7 @@ class FakeSetupModel(setup.SetupModel):
         return Outcome(True)
 
     def _available(self):
-        return ("power", "daily", "reward", "echo") if self.mode == "adb" else tasks.TASK_IDS
+        return ("power", "daily", "reward", "echo") if self.mode in ("adb", "netease") else tasks.TASK_IDS
 
     def tasks(self):
         return tasks.tasks(self._available().__contains__)
@@ -579,7 +579,7 @@ def test_mac_wizard_offers_playcover_without_choosing_it(panel, qtbot, monkeypat
                         lambda report: checks.append(report(CheckResult("chip", PASS, "Apple Silicon"))))
     model, dialog = panel("local", windows=False, platform="darwin")
     step = dialog.currentStep()
-    assert list(step.cards) == ["playcover", "cloud", "adb"]
+    assert list(step.cards) == ["playcover", "cloud", "adb", "netease"]
     # 配置里的本地客户端在 Mac 上不能用，默认选云游戏，不替用户选实验性的 PlayCover。
     assert step.value() == "cloud" and step.cards["playcover"].option.available is apple
     click(qtbot, step.cards["playcover"])
@@ -604,3 +604,25 @@ def test_run_mode_summary_names_backends_hidden_on_this_platform():
     assert setup.SetupModel.step_text(model, "run_mode") == (tr("本地客户端"), "success")
     model = SimpleNamespace(backend=lambda: "playcover")
     assert setup.SetupModel.step_text(model, "run_mode") == ("PlayCover", "success")
+
+
+@pytest.mark.parametrize("lang", ["zh_CN", "zh_TW", "en_US", "ja_JP", "ko_KR"])
+def test_netease_wizard_uses_own_login_controls_and_touch_tasks(panel, qtbot, compiled_locales, lang, monkeypatch, request):
+    original = localization.get_current_language()
+    monkeypatch.setattr(localization, "_locale_dir", str(compiled_locales))
+    request.addfinalizer(lambda: localization.load_language(original))
+    localization.load_language(lang)
+    _, dialog = panel("netease")
+    assert dialog.currentStep().cards["netease"].isSelected()
+    click(qtbot, dialog.nextButton)
+    game = dialog.currentStep()
+    assert game.titleLabel.text() == tr("准备网易云游戏")
+    QApplication.processEvents()
+    for card in (game.page().loginCard, game.page().stateCard):
+        assert card.width() <= game.scroll.viewport().width()
+        assert card.contentLabel.height() >= card.contentLabel.heightForWidth(card.contentLabel.width())
+        for button in card.findChildren(QPushButton):
+            assert button.isVisible() and button.width() >= button.sizeHint().width()
+    assert not hasattr(game.page(), "browserCombo")
+    click(qtbot, dialog.nextButton)
+    assert set(dialog.currentStep().tiles) == {"power", "daily", "reward", "echo"}

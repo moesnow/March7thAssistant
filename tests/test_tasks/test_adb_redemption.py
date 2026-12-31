@@ -105,6 +105,11 @@ def install(monkeypatch, backend, outcomes, **options):
     config.set_value = lambda key, value: setattr(config, key, list(value))
     ui = ExchangeUI(outcomes, **options)
     game = Mock()
+    if backend == "netease":
+        game.copy.return_value = True
+        ui.screenshot = Mock()
+        from module.ocr import ocr
+        monkeypatch.setattr(ocr, "recognize_multi_lines", lambda _: [(None, (game.copy.call_args.args[0], 1.0))])
     mail = Mock(side_effect=RuntimeError("邮件暂时不可用"))
     monkeypatch.setattr(redemption, "cfg", config)
     monkeypatch.setattr(redemption, "auto", ui)
@@ -121,7 +126,7 @@ def install(monkeypatch, backend, outcomes, **options):
     return config, ui, game, mail
 
 
-@pytest.mark.parametrize("backend", ["local", "cloud", "adb"])
+@pytest.mark.parametrize("backend", ["local", "cloud", "adb", "netease"])
 @pytest.mark.parametrize("outcome", ["兑换成功", "兑换码已过期", "无效的兑换码", "兑换码已被使用", "已使用过同类型兑换码", None])
 def test_shared_batch_keeps_confirmed_outcomes_and_never_resubmits(monkeypatch, backend, outcome):
     cfg, ui, game, mail = install(monkeypatch, backend, [outcome, "兑换成功"], input_delay=3, result_delay=4)
@@ -130,7 +135,7 @@ def test_shared_batch_keeps_confirmed_outcomes_and_never_resubmits(monkeypatch, 
     assert ui.pastes == ui.submits == [0, 1]
     assert game.copy.call_count == 2
     mail.assert_called_once()
-    if backend == "adb":
+    if backend in ("adb", "netease"):
         assert ui.keys == []
 
 
@@ -141,23 +146,25 @@ def test_batch_reports_how_many_codes_got_each_result(monkeypatch):
     summary.assert_called_once_with("兑换成功 1 个，兑换码已被使用 1 个")
 
 
-def test_adb_accepts_first_clipboard_prompt_without_pasting_twice(monkeypatch):
-    cfg, ui, _, _ = install(monkeypatch, "adb", ["兑换成功"], permission=True)
+@pytest.mark.parametrize("backend", ["adb", "netease"])
+def test_touch_accepts_first_clipboard_prompt_without_pasting_twice(monkeypatch, backend):
+    cfg, ui, _, _ = install(monkeypatch, backend, ["兑换成功"], permission=True)
     assert redemption.Redemption.start(["中文兑换码"])
     assert ui.permission_clicks == 1
     assert ui.pastes == ui.submits == [0]
     assert cfg.already_used_codes == ["中文兑换码"]
 
 
-def test_failed_clipboard_does_not_paste_the_previous_code(monkeypatch):
-    cfg, ui, game, _ = install(monkeypatch, "adb", [None, "兑换成功"])
+@pytest.mark.parametrize("backend", ["adb", "netease"])
+def test_failed_clipboard_does_not_paste_the_previous_code(monkeypatch, backend):
+    cfg, ui, game, _ = install(monkeypatch, backend, [None, "兑换成功"])
     game.copy.side_effect = [False, True]
     assert redemption.Redemption.start() is False
     assert ui.pastes == ui.submits == [1]
     assert cfg.already_used_codes == ["CODE2"]
 
 
-@pytest.mark.parametrize("backend", ["local", "cloud", "adb"])
+@pytest.mark.parametrize("backend", ["local", "cloud", "adb", "netease"])
 @pytest.mark.parametrize("outcomes, expected", [
     (["兑换码已过期"] * 3, True),
     (["兑换码已被使用"] * 3, True),
@@ -180,7 +187,7 @@ def test_batch_completion_depends_on_confirmed_results_not_new_rewards(monkeypat
     assert mail.call_count == (1 if "兑换成功" in outcomes else 0)
 
 
-@pytest.mark.parametrize("backend", ["local", "cloud", "adb"])
+@pytest.mark.parametrize("backend", ["local", "cloud", "adb", "netease"])
 def test_previous_history_does_not_hide_this_runs_unconfirmed_results(monkeypatch, backend):
     cfg, _, _, _ = install(monkeypatch, backend, [None, None])
     cfg.already_used_codes = cfg.redemption_code.copy()
@@ -194,15 +201,17 @@ def test_unavailable_clipboard_fails_only_the_redemption_step(monkeypatch):
     assert not cfg.already_used_codes and not ui.pastes
 
 
-def test_persistent_input_failure_is_bounded_and_the_next_code_continues(monkeypatch):
-    cfg, ui, _, _ = install(monkeypatch, "adb", [None, None], input_delay=100)
+@pytest.mark.parametrize("backend", ["adb", "netease"])
+def test_persistent_input_failure_is_bounded_and_the_next_code_continues(monkeypatch, backend):
+    cfg, ui, _, _ = install(monkeypatch, backend, [None, None], input_delay=100)
     assert redemption.Redemption.start() is False
     assert ui.pastes == [0, 1] and not ui.submits and ui.input_polls == 6
     assert not cfg.already_used_codes and not ui.keys
 
 
-def test_user_stop_propagates_without_dismiss_or_next_code(monkeypatch):
-    cfg, ui, game, mail = install(monkeypatch, "adb", [None, "兑换成功"], stop=True)
+@pytest.mark.parametrize("backend", ["adb", "netease"])
+def test_user_stop_propagates_without_dismiss_or_next_code(monkeypatch, backend):
+    cfg, ui, game, mail = install(monkeypatch, backend, [None, "兑换成功"], stop=True)
     with pytest.raises(RunStopRequested):
         redemption.Redemption.start()
     assert ui.submits == [0] and ui.page == "result"
@@ -210,13 +219,51 @@ def test_user_stop_propagates_without_dismiss_or_next_code(monkeypatch):
     assert not cfg.already_used_codes and not mail.called
 
 
-def test_adb_automatic_fetch_uses_cn_server_and_leaves_unknown_codes_for_next_time(monkeypatch):
-    cfg, _, _, _ = install(monkeypatch, "adb", ["兑换码已过期", None])
+@pytest.mark.parametrize("backend", ["adb", "netease"])
+def test_touch_automatic_fetch_uses_cn_server_and_leaves_unknown_codes_for_next_time(monkeypatch, backend):
+    cfg, _, _, _ = install(monkeypatch, backend, ["兑换码已过期", None])
     fetch = Mock(return_value=["CODE1", "CODE2"])
     monkeypatch.setattr(redemption, "valid_codes_for_server", fetch)
     assert redemption.Redemption.get() is False
     fetch.assert_called_once_with("cn")
     assert cfg.already_used_codes == ["CODE1"]
+
+
+@pytest.mark.parametrize("lines", [[], [(None, ("OLD", 1))], [(None, ("中文", 1)), (None, ("码", 1))]])
+def test_netease_unknown_or_stale_text_is_never_submitted(monkeypatch, lines):
+    from module.ocr import ocr
+    cfg, ui, _, mail = install(monkeypatch, "netease", ["兑换成功"])
+    read = Mock(return_value=lines)
+    monkeypatch.setattr(ocr, "recognize_multi_lines", read)
+    assert redemption.Redemption.start(["中文码"]) is False
+    assert read.call_count == 3
+    assert not ui.submits and ui.pastes == [0] and not mail.called
+    assert ui.page == "menu" and not cfg.already_used_codes
+
+
+def test_netease_lost_ack_does_not_submit_again_or_mark_as_used(monkeypatch):
+    cfg, ui, _, _ = install(monkeypatch, "netease", ["兑换成功"])
+    ui.click_element_with_pos = Mock(return_value=False)
+    assert redemption.Redemption.start(["中文码"]) is False
+    assert ui.pastes == [0] and not cfg.already_used_codes
+    ui.click_element_with_pos.assert_called_once()
+
+
+def test_netease_missing_clipboard_confirmation_never_pastes(monkeypatch):
+    cfg, ui, game, _ = install(monkeypatch, "netease", ["兑换成功"])
+    game.copy.return_value = None
+    assert redemption.Redemption.start(["CODE1"]) is False
+    assert not ui.pastes and not cfg.already_used_codes
+
+
+def test_netease_expired_session_propagates(monkeypatch):
+    from module.game.cloud_errors import WebCloudError
+    cfg, ui, game, _ = install(monkeypatch, "netease", ["兑换成功"])
+    game.copy.side_effect = WebCloudError("time_exhausted", "体验结束")
+    with pytest.raises(WebCloudError, match="体验结束"):
+        redemption.Redemption.start()
+    game.copy.assert_called_once()
+    assert not ui.pastes and not cfg.already_used_codes
 
 
 def test_adb_global_client_fetches_global_server_codes(monkeypatch):
@@ -242,10 +289,11 @@ def test_adb_global_start_stores_prefixed_keys_and_notifies_raw_codes(monkeypatc
     assert "global:" not in notify.call_args.kwargs["content"]
 
 
-def test_adb_catalog_opens_manual_and_automatic_redemption():
+@pytest.mark.parametrize("backend", ["adb", "netease"])
+def test_touch_catalog_opens_manual_and_automatic_redemption(backend):
     from module.content_samples import SampleConfig
     cfg = SampleConfig()
-    cfg.set_values({"control_backend": "adb", "ui_profile": "touch_720"})
+    cfg.set_values({"control_backend": backend, "ui_profile": "touch_720"})
     assert task_is_supported("redemption", cfg)
     visibility = Visibility.read(cfg)
     assert visibility.tool("redemption")
@@ -261,12 +309,13 @@ def test_touch_navigation_reaches_redemption_and_returns_to_mail():
     assert navigator.find_shortest_path("redemption", "mail") == ["redemption", "menu", "mail"]
 
 
-def test_automatic_redemption_failure_keeps_later_independent_tasks(monkeypatch):
+@pytest.mark.parametrize("backend", ["adb", "netease"])
+def test_automatic_redemption_failure_keeps_later_independent_tasks(monkeypatch, backend):
     from module.content_samples import SampleConfig
     from tasks.base import task_steps
     from tasks.touch import rewards
     cfg = SampleConfig()
-    cfg.set_values({"control_backend": "adb", "reward_enable": True, "reward_redemption_code_enable": True,
+    cfg.set_values({"control_backend": backend, "reward_enable": True, "reward_redemption_code_enable": True,
                     "power_enable": False})
     monkeypatch.setattr(rewards, "cfg", cfg)
     monkeypatch.setattr(redemption.Redemption, "get", Mock(return_value=False))
@@ -282,7 +331,7 @@ def test_automatic_redemption_failure_keeps_later_independent_tasks(monkeypatch)
     recover.change_to.assert_called_once_with("main", max_recursion=1)
 
 
-@pytest.mark.parametrize("backend", ["local", "cloud", "adb"])
+@pytest.mark.parametrize("backend", ["local", "cloud", "adb", "netease"])
 def test_same_type_redemption_code_is_confirmed_and_separated_from_timeouts(monkeypatch, backend):
     cfg, ui, _, mail = install(monkeypatch, backend, ["已使用过同类型兑换码", None])
     logger = Mock()

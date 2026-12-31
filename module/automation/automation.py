@@ -336,6 +336,9 @@ class Automation(metaclass=SingletonMeta):
                 if backend == "playcover":
                     from module.game.playcover_transport import PlayCoverError
                     raise PlayCoverError("frame_timeout", tr("PlayCover 截图超时，未取得可用的游戏画面"))
+                if backend == "netease":
+                    from module.game.netease_cloud import NeteaseCloudError
+                    raise NeteaseCloudError("frame_timeout", tr("网易云游戏截图超时，请检查播放器、登录态和网络"))
                 if touch_device:
                     raise AdbError("frame_timeout", tr("ADB 截图超时，未取得可用的游戏画面"))
                 raise RuntimeError("截图超时")

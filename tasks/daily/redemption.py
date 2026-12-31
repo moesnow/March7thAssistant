@@ -4,6 +4,7 @@ from module.automation.automation import screenshot_retry_timeout
 from module.automation.input_base import input_deadline, input_deadline_reached, limit_input_deadline
 from module.config import cfg
 from module.config.platform import get_control_backend
+from module.connection_values import supports_touch_redemption
 from module.logger import log
 from module.game import get_game_controller
 from module.game.adb_transport import AdbError
@@ -63,9 +64,19 @@ def _dismiss(touch):
     return auto.click_element("取消", "text", crop=TOUCH_BUTTONS)
 
 
-def _submit_touch_code():
-    """只在新画面仍为已填入的兑换框时重试提交，不重贴兑换码。"""
+def _matches_cloud_code(frame, expected):
+    """只读当前帧中兑换框的文字，排除右侧清除图标。旧码、截断及识别失败均不提交。"""
+    from module.ocr import ocr
+
+    lines = ocr.recognize_multi_lines(frame.crop((245, 325, 980, 377))) or []
+    return len(lines) == 1 and lines[0][1][0] == expected
+
+
+def _submit_touch_code(expected_code=None):
+    """网易须在提交帧核对云端粘贴的内容，只发一次确认。ADB 保留原有重试。"""
     attempts, retry_after = 0, 0.0
+    max_attempts = 1 if expected_code is not None else 3
+    mismatches = 0
     with limit_input_deadline(time.monotonic() + 45), screenshot_retry_timeout(2):
         deadline = input_deadline.get()
         while True:
@@ -73,13 +84,13 @@ def _submit_touch_code():
             if time.monotonic() >= deadline:
                 return None
             try:
-                if _find_result(True):
+                if (attempts or expected_code is None) and _find_result(True):
                     result = auto.matched_text
                     pause_ctl.checkpoint()
                     if time.monotonic() < deadline:
                         return result
                     return None
-                if attempts < 3 and time.monotonic() >= retry_after and screen.check_screen("redemption"):
+                if attempts < max_attempts and time.monotonic() >= retry_after and screen.check_screen("redemption"):
                     # 页面、非空输入框和按钮取自同一张完整帧，避免点到结果弹窗的“确认”。
                     populated = auto.find_element("./assets/images/share/redemption/clear.png", "image", 0.9,
                                                   take_screenshot=False)
@@ -91,10 +102,19 @@ def _submit_touch_code():
                             and button and 300 <= button[0][0] < button[1][0] <= 980
                             and 440 <= button[0][1] < button[1][1] <= 530
                             and time.monotonic() < deadline):
+                        if expected_code is not None and not _matches_cloud_code(auto.screenshot, expected_code):
+                            mismatches += 1
+                            if mismatches >= 3:
+                                return False
+                            time.sleep(0.3)
+                            continue
+                        pause_ctl.checkpoint()
+                        if time.monotonic() >= deadline:
+                            return None
                         attempts += 1
                         try:
                             delivered = auto.click_element_with_pos(button)
-                            log.debug(f"提交兑换码 {attempts}/3：按钮={button}，点按回执={delivered}")
+                            log.debug(f"提交兑换码 {attempts}/{max_attempts}：按钮={button}，点按回执={delivered}")
                         finally:
                             # 回执缺失也先留出响应时间；只有新画面仍为输入页才允许再次提交。
                             retry_after = time.monotonic() + 15
@@ -316,7 +336,7 @@ def _resolve_redemption_server() -> str | None:
     if backend == "adb":
         from module.game_clients import get_game_client_server
         return get_game_client_server(cfg)
-    if backend == "cloud":
+    if backend in ("cloud", "netease"):
         return "cn"
     if sys.platform == "win32":
         from utils.registry.star_rail_setting import get_server_by_registry
@@ -387,7 +407,8 @@ class Redemption:
         successful_codes = []
         confirmed_count = 0
         outcomes = {}
-        touch = get_control_backend(cfg) == "adb"
+        backend = get_control_backend(cfg)
+        touch = supports_touch_redemption(backend)
         confirm_options = {"crop": TOUCH_BUTTONS} if touch else {}
         paste_options = {"crop": TOUCH_INPUT, "max_retries": 3, "retry_delay": 0.5} if touch else {}
 
@@ -406,7 +427,7 @@ class Redemption:
                     raise
                 log.error(f"设备剪贴板不可用，跳过兑换码任务：{error}")
                 return False
-            if copied is False:
+            if copied is False or (backend == "netease" and copied is not True):
                 log.error(f"复制兑换码失败，未执行粘贴: {red(code)} ({idx}/{len(codes_to_use)})")
                 continue
             if auto.click_element("./assets/images/share/redemption/paste.png", "image", 0.9, **paste_options):
@@ -415,7 +436,7 @@ class Redemption:
                 if _wait_for_paste(touch):
                     time.sleep(0.5)
                     if touch:
-                        result = _submit_touch_code()
+                        result = _submit_touch_code(code if backend == "netease" else None)
                         if input_deadline_reached(time.monotonic()):
                             log.error("兑换操作已超时，未确认的兑换码留待下次重试")
                             return False
@@ -449,7 +470,10 @@ class Redemption:
                             cfg.set_value("already_used_codes", used)
                         _dismiss(touch)
                     else:
-                        log.warning(f"兑换结果检测超时: {yellow(code)} ({idx}/{len(codes_to_use)})")
+                        if result is False:
+                            log.warning("网易云手机输入框内容与兑换码不符或无法识别，未提交，留待下次重试")
+                        else:
+                            log.warning(f"兑换结果检测超时: {yellow(code)} ({idx}/{len(codes_to_use)})")
                         _dismiss(touch)
                     if touch and result == "兑换成功":
                         if not _close_success_dialog():

@@ -876,6 +876,8 @@ class Screen(metaclass=SingletonMeta):
 
         try:
             for region in regions:
+                if "backend" in region and region["backend"] != get_control_backend(cfg):
+                    return False
                 crop_key = tuple(region["crop"])
                 if ocr_cache is not None and crop_key in ocr_cache:
                     lines = ocr_cache[crop_key]

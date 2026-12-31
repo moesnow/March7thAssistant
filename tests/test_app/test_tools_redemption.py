@@ -12,7 +12,7 @@ from app.toolbox import redemption
 from tests.test_app.mascot_assertions import assert_pose
 
 
-@pytest.mark.parametrize("backend", ["adb", "cloud"])
+@pytest.mark.parametrize("backend", ["adb", "cloud", "netease"])
 def test_remote_backend_fetches_cn_codes_without_desktop_registry(qtbot, monkeypatch, page_config, backend):
     page_config(f"control_backend: {backend}\n")
     card = redemption.RedemptionCodeCard(UiIcon.TICKET)
@@ -20,6 +20,7 @@ def test_remote_backend_fetches_cn_codes_without_desktop_registry(qtbot, monkeyp
     if redemption.sys.platform == "win32":
         monkeypatch.setattr("utils.registry.star_rail_setting.get_server_by_registry",
                             lambda: pytest.fail("读取了无关的桌面服务器配置"))
+    monkeypatch.setattr(redemption, "sys", Mock(platform="win32"))
     assert card._get_server() == "cn"
 
 

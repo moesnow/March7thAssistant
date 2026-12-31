@@ -289,6 +289,46 @@ def test_mail_close_verifies_returned_page_before_navigation(receipt_game, fault
     rewards.notify_reward.assert_called_once()
 
 
+@pytest.mark.parametrize("backend, title, close, matched", [
+    ("netease", "获得物品", "点击空白处关闭", True),
+    ("netease", "获得物品", "", False),
+    ("netease", "", "点击空白处关闭", False),
+    ("netease", "获得物品预览", "点击空白处关闭", False),
+    ("adb", "获得物品", "点击空白处关闭", False),
+    ("playcover", "获得物品", "点击空白处关闭", False),
+])
+def test_compressed_reward_requires_both_labels_on_one_netease_frame(
+        monkeypatch, receipt_game, backend, title, close, matched):
+    game = receipt_game("mail", "unreadable")
+    game.cfg.control_backend = backend
+    game.page = "item_reward"
+    monkeypatch.setattr(daily, "cfg", game.cfg)
+    monkeypatch.setattr(daily, "screen", game.nav)
+
+    def read_label(pixels):
+        if game.page != "item_reward":
+            return []
+        label = {(36, 145): title, (67, 238): close}.get(pixels.shape[:2])
+        return [([], (label, 0.99))] if label else []
+
+    recognize = Mock(side_effect=read_label)
+    monkeypatch.setattr(daily.ocr, "recognize_multi_lines", recognize)
+    game.engine.take_screenshot = Mock(wraps=game.capture)
+
+    assert game.nav.check_screen("item_reward") is matched
+    assert game.engine.take_screenshot.call_count == 1
+    if backend != "netease":
+        recognize.assert_not_called()
+    else:
+        assert daily.item_reward_visible(game.engine) is matched
+    assert not game.inputs
+    if matched:
+        rewards._confirm_item_reward()
+        assert game.nav.close_item_reward()
+        assert game.page == "mail"
+        assert [action for action, _ in game.inputs] == ["mail"]
+
+
 @pytest.mark.parametrize("returned", ["mail", "dispatch", "guide2", "main"])
 def test_navigation_from_reward_popup_uses_the_actual_underlying_page(receipt_game, returned):
     game = receipt_game("mail", returned=returned)

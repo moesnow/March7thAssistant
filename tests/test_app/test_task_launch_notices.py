@@ -34,6 +34,7 @@ def launcher(monkeypatch):
 @pytest.mark.parametrize(("backend", "problem", "running", "level"), [
     ("adb", None, False, NoticeLevel.INFO),
     ("playcover", None, False, NoticeLevel.INFO),
+    ("netease", None, False, NoticeLevel.INFO),
     ("local", "启动失败", False, NoticeLevel.WARNING),
     ("cloud", None, True, NoticeLevel.INFO),
 ])

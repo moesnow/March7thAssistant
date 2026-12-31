@@ -76,6 +76,7 @@ UNSUPPORTED_TASK = "当前后端不支持，未执行"
 def task_is_supported(task_id, config=None):
     import sys
     from module.config.platform import get_control_backend, get_ui_profile
+    from module.connection_values import is_touch_device, supports_touch_redemption
 
     backend = get_control_backend(config)
     if sys.platform == "android" and backend == "cloud":
@@ -94,11 +95,8 @@ def task_is_supported(task_id, config=None):
         return supports_in_app_update() and not in_desktop_twin()
     if task_id in HOST_TASKS:
         return True
-    if backend == "adb":
-        return task_id in TOUCH_ROUTINE_TASKS or task_id == "redemption"
-    if backend == "playcover":
-        # 兑换码依赖安卓设备端服务写入剪贴板，PlayCover 暂不支持。
-        return task_id in TOUCH_ROUTINE_TASKS
+    if is_touch_device(backend):
+        return task_id in TOUCH_ROUTINE_TASKS or (task_id == "redemption" and supports_touch_redemption(backend))
     if get_ui_profile(config).name == "touch_720":
         if backend == "cloud":
             return task_id == "mobileui_update"

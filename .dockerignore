@@ -29,6 +29,8 @@ dist/
 
 # Local assistant data (including backups and secrets)
 /userdata
+**/netease_cloud/
+**/netease-state*.json
 **/gacha/[0-9]*.json
 **/gacha/*.bak
 **/gacha/.*.tmp

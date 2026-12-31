@@ -140,17 +140,19 @@ def values(platform):
     return [option.value for option in backend.options(platform)]
 
 
-def test_windows_and_linux_keep_their_three_cards():
-    assert values("win32") == values("linux") == ["local", "cloud", "adb"]
-    assert [o.available for o in backend.options("win32")] == [True, True, True]
-    assert [o.available for o in backend.options("linux")] == [False, True, True]
-    assert not any(o.experimental for o in backend.options("win32"))
+def test_windows_and_linux_offer_netease_alongside_existing_backends():
+    assert values("win32") == values("linux") == ["local", "cloud", "adb", "netease"]
+    assert [o.available for o in backend.options("win32")] == [True, True, True, True]
+    assert [o.available for o in backend.options("linux")] == [False, True, True, True]
+    for platform in ("win32", "linux"):
+        assert [o.value for o in backend.options(platform) if o.experimental] == ["netease"]
 
 
 @pytest.mark.parametrize("apple", [True, False])
 def test_mac_replaces_local_client_with_playcover(monkeypatch, apple):
     monkeypatch.setattr(backend, "supported_platform", lambda: apple)
-    playcover, cloud, adb = backend.options("darwin")
+    playcover, cloud, adb, netease = backend.options("darwin")
+    assert netease.value == "netease" and netease.available and netease.experimental
     assert (playcover.value, cloud.value, adb.value) == ("playcover", "cloud", "adb")
     assert playcover.experimental and playcover.available is apple
     assert "Apple Silicon" in playcover.unavailable_reason

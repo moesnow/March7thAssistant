@@ -381,6 +381,10 @@
         "name": "获得物品",
         "id": "item_reward",
         "image_path": "./assets/touch_720/images/screen/item_reward.png",
+        "text_fallback": [
+            {"backend": "netease", "text": "获得物品", "crop": [567, 128, 712, 164]},
+            {"text": "点击空白处关闭", "crop": [521, 535, 759, 602]}
+        ],
         "actions": []
     },
     {

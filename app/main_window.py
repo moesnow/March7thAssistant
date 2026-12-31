@@ -2180,6 +2180,12 @@ class MainWindow(FluentWindow):
                 title=tr('PlayCover 不需要单独启动游戏'), position=InfoBarPosition.TOP, duration=5000, parent=self,
             )
             return
+        if connection.control_backend == "netease":
+            show_notice(
+                NoticeLevel.INFO, tr('运行任务时会自动进入网易云游戏；首次使用请到“设置 → 运行方式 → 网易云游戏”完成登录准备'),
+                title=tr('网易云游戏随任务启动'), position=InfoBarPosition.TOP, duration=5000, parent=self,
+            )
+            return
         self._starting_game = True
         MainWindow._sync_start_game_button(self)
         started = False

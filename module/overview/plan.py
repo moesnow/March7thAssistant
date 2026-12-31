@@ -5,7 +5,7 @@ from datetime import date
 import sys
 
 from utils.date import Date
-from module.connection_values import build_target_supported, configured_backend, is_touch_device
+from module.connection_values import build_target_supported, configured_backend, is_touch_device, supports_touch_redemption
 
 
 @dataclass(frozen=True)
@@ -176,7 +176,7 @@ def retry_step_supported(key, cfg):
     if get_ui_profile(cfg).name == "touch_720":
         if key == "build_target":
             return is_touch_device(backend)
-        return key in TOUCH and (key != "redemption" or backend == "adb")
+        return key in TOUCH and (key != "redemption" or supports_touch_redemption(backend))
     if key in ("fight", "universe"):
         return desktop_extra_supported(lambda: backend, lambda: cfg.browser_headless_enable)
     return True
@@ -190,7 +190,7 @@ def entry_state(key, cfg, *, touch=False, full_run=True, now=None):
             return "unsupported"
         return "pending" if training_collect(cfg) else "disabled"
     step = STEPS[key]
-    if key == "redemption" and touch and configured_backend(cfg) != "adb":
+    if key == "redemption" and touch and not supports_touch_redemption(configured_backend(cfg)):
         return "unsupported"
     if key == "build_target" and not build_target_supported(cfg, touch=touch):
         return "unsupported"

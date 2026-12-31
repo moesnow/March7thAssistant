@@ -18,6 +18,7 @@ from utils.console import pause_on_success
 from tasks.power.power import Power
 from module.game import cloud_game, get_game_controller
 from module.game.adb_transport import AdbError
+from module.game.cloud_errors import WebCloudError
 from module.game.cloud import (
     CloudGameDisconnectedError, CloudGameLoginTimeoutError, CloudGamePageNotReadyError, CloudGameProbeUnready,
     CloudGameQueueTimeoutError, CloudGameZeroDurationError,
@@ -250,12 +251,14 @@ def start_game(headless=None, *, optimize_graphics=True, screen_ready=None, pres
                 log.debug(f"ADB 启动恢复：{error}")
             except TouchProfileInputError:
                 raise
+            except WebCloudError:
+                raise
             except RuntimeError as error:
                 log.debug(f"ADB 启动恢复：{error}")
 
         controller.start_game_process()
         # PlayCover 复用安卓的标题页、月卡和登录弹窗识别，只替换针对安卓设备的排查说明。
-        options = {"describe_error": controller.describe_startup_error} if backend == "playcover" else {}
+        options = {"describe_error": controller.describe_startup_error} if backend in ("playcover", "netease") else {}
         wait_for_adb_game(controller, timeout, recover=recover, **options)
         return
     if backend == "local" and get_ui_profile(cfg).name == "touch_720":
