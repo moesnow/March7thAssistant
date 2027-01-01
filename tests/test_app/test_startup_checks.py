@@ -1,4 +1,5 @@
 import json
+from functools import partial
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -19,7 +20,12 @@ def test_quit_during_network_check(qtbot, monkeypatch, pending):
     owner.setDetectedUpdateVersion = Mock()
     dialog = Mock()
     monkeypatch.setattr(announcement, "MessageBoxAnnouncement", dialog)
-    monkeypatch.setattr(announcement, "ANNOUNCEMENT_URLS", ("https://m7a.top/assets/config/announcements.json",))
+    # fetch_announcements 的默认参数已绑定原始源列表；显式传参才能限制为单源，
+    # 避免并发备用源中已启动的 HTTP 线程在取消后才进入 mock，造成误报。
+    monkeypatch.setattr(announcement, "fetch_announcements", partial(
+        announcement.fetch_announcements,
+        urls=("https://m7a.top/assets/config/announcements.json",),
+    ))
     monkeypatch.setattr(announcement, "load_dismissed_announcements", lambda: {})
     monkeypatch.setattr(announcement, "mark_announcement_dismissed", Mock())
     monkeypatch.setattr(check_update, "cfg", SimpleNamespace(
