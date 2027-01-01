@@ -23,6 +23,7 @@ from utils.tasks import task_is_supported
 from .common.icon import UiIcon
 from .common.mascot import Mascot
 from .common.notice import NoticeEvent
+from .common.scroll_area import enable_touch_scroll
 from .components.mascot_dialog import add_mascot
 from .overview.widgets import Pill
 from .pages.common import is_evernight, secondary
@@ -88,6 +89,7 @@ class ToolsInterface(ScrollArea):
         self.refreshBackendTasks()
         qconfig.themeChanged.connect(self._restyle)
         qconfig.themeColorChanged.connect(self._restyle)
+        enable_touch_scroll(self)
 
         if sys.platform == 'win32' and not self.automaticPlotCard.isHidden() and self.automaticPlotCard.getSwitchState():
             self.__startAutoPlot()

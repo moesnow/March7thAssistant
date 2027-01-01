@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWi
 from qfluentwidgets import CaptionLabel, ScrollArea, SimpleCardWidget, StrongBodyLabel, setFont
 
 from app.common.design_tokens import CARD_SPACING, PAGE_MARGIN
+from app.common.scroll_area import enable_touch_scroll
 from app.overview.widgets import ElidedLabel, LinkButton, Pill
 from app.pages.common import NoticeStrip, secondary
 from module.localization import tr
@@ -282,6 +283,7 @@ class Dashboard(ScrollArea):
         layout.addLayout(figures)
         layout.addLayout(lower)
         layout.addStretch(1)
+        enable_touch_scroll(self)
 
     def setStats(self, stats, now=None, *, refetch=False):
         """refetch：能从游戏重新获取全部记录时，提示里给出入口。"""

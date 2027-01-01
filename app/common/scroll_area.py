@@ -1,7 +1,26 @@
 """主页面的滚动区域。"""
 from PySide6.QtCore import QEasingCurve, QEvent, Qt, QVariantAnimation
-from PySide6.QtWidgets import QApplication, QStyle
+from PySide6.QtWidgets import QApplication, QScroller, QScrollerProperties, QStyle
 from qfluentwidgets import ScrollArea, SmoothMode
+
+
+def enable_touch_scroll(area):
+    """让 area 的视口支持触屏拖动滚动。
+
+    只用 TouchGesture：LeftMouseButtonGesture 会把页面内已有的左键拖拽
+    （如总览页的小三月）一并抢走，令其收不到 mouseMove。
+    参数沿用 PR #799：较小的回弹距离和较慢的减速。
+    """
+    viewport = area.viewport()
+    QScroller.grabGesture(viewport, QScroller.ScrollerGestureType.TouchGesture)
+    scroller = QScroller.scroller(viewport)
+    properties = scroller.scrollerProperties()
+    # 去掉默认 250ms 的按下延迟，让触屏按下立即响应。
+    properties.setScrollMetric(QScrollerProperties.ScrollMetric.MousePressEventDelay, 0.0)
+    properties.setScrollMetric(QScrollerProperties.ScrollMetric.OvershootDragDistanceFactor, 0.05)
+    properties.setScrollMetric(QScrollerProperties.ScrollMetric.OvershootScrollDistanceFactor, 0.05)
+    properties.setScrollMetric(QScrollerProperties.ScrollMetric.DecelerationFactor, 0.5)
+    scroller.setScrollerProperties(properties)
 
 
 class PageScrollArea(ScrollArea):
@@ -9,6 +28,7 @@ class PageScrollArea(ScrollArea):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        enable_touch_scroll(self)
         # 离散滚轮由本页处理，其余竖向输入交还 Qt。
         self.setSmoothMode(SmoothMode.NO_SMOOTH, Qt.Orientation.Vertical)
         self._wheel_start = self._wheel_target = self._wheel_frame = 0
