@@ -2252,3 +2252,136 @@ def test_capture_frame_supports_macos_webkit_cloud_session_without_selenium_driv
 
 
 
+
+
+def test_run_battle_enters_guide_battle_instead_of_returning_event(monkeypatch):
+    # 复刻选完邦布/关闭教学弹窗后的压暗布阵引导画面：顶部 HUD 按钮被遮罩压暗导致 in_battle=False，
+    # 但卡槽底条压暗 + 青色引导格仍在。旧逻辑空转 30 步后返回 event；修复后应进入主循环处理教学引导。
+    bgr = _blank_bgr((35, 35, 35))
+    for cell in ((0, 6), (1, 6)):
+        rx, ry = vision.cell_xy(*cell)
+        cv2.circle(bgr, (rx, ry - 6), 86, (215, 205, 45), 6)
+    frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=bgr, region=(0, 0, 1920, 1080), scale=1.0)
+    assert not vision.in_battle(bgr)
+    assert battle._battle_with_guide_visible(frame)
+
+    clock = {"now": 0.0}
+    drags, logs = [], []
+    lines = [dream_io.OcrLine("按住并拖动邦布到高亮位置", 0.99, 960, 260, (700, 245, 1220, 275))]
+    monkeypatch.setattr(battle, "work_clock", lambda: clock["now"])
+    monkeypatch.setattr(battle, "sleep_work", lambda sec: clock.__setitem__("now", clock["now"] + sec))
+    monkeypatch.setattr(battle, "wait_for_frame", lambda _t=30.0: frame)
+    monkeypatch.setattr(battle, "ocr_frame", lambda _f: lines)
+    monkeypatch.setattr(battle, "drag_xy", lambda _f, *a, **_kw: drags.append(a) or True)
+    monkeypatch.setattr(battle, "click_xy", lambda *_a, **_kw: True)
+    monkeypatch.setattr(battle, "is_story_dialogue_active", lambda: False)
+
+    outcome = battle.run_battle(max_seconds=3.0, allow_4star=True, echo=logs.append)
+    assert outcome.status == "timeout"
+    assert drags
+    assert any("执行双圆环引导拖拽" in msg for msg in logs)
+
+
+def _story_flow_fixture(monkeypatch):
+    dd_bgr = _blank_bgr((40, 40, 40))
+    for name, _al, rx, ry, _tot in flow.CHAPTER_REGIONS:
+        if name != "绘世学院":
+            cv2.circle(dd_bgr, (rx, ry - 184), 16, (50, 215, 70), -1)
+    dd_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=dd_bgr, region=(0, 0, 1920, 1080), scale=1.0)
+    sig_frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=_blank_bgr((30, 30, 30)), region=(0, 0, 1920, 1080), scale=1.0)
+
+    def _line(text, cx, cy):
+        return dream_io.OcrLine(text, 0.99, cx, cy, (cx - 50, cy - 15, cx + 50, cy + 15))
+
+    dd_lines = [
+        _line("深潜探索", 120, 40),
+        _line("剧情模式", 802, 130),
+        _line("无尽模式", 1120, 130),
+        _line("二维市区", 411, 640),
+        _line("绘世学院", 987, 454),
+        _line("千星沙滩", 1510, 742),
+    ]
+    sig_lines = [_line("信号追踪", 120, 40), _line("绘世学院", 320, 120), _line("开始深潜", 1600, 920)]
+    state = {"screen": "dd"}
+    clicks = []
+
+    def fake_click(_f, x, y):
+        pt = (round(x), round(y))
+        clicks.append(pt)
+        if pt == (987, 454):
+            state["screen"] = "sig"
+        return True
+
+    monkeypatch.setattr(flow, "_ensure_hub", lambda **_kw: dd_frame if state["screen"] == "dd" else sig_frame)
+    monkeypatch.setattr(flow, "click_xy", fake_click)
+    monkeypatch.setattr(flow, "sleep_work", lambda _s: None)
+    monkeypatch.setattr(flow, "wait_for_frame", lambda _t=20.0: sig_frame if state["screen"] == "sig" else dd_frame)
+    monkeypatch.setattr(flow, "ocr_frame", lambda f: sig_lines if f is sig_frame else dd_lines)
+    monkeypatch.setattr(flow, "skip_story", lambda **_kw: "event")
+    return clicks, dd_frame, sig_frame
+
+
+def test_run_story_chapters_stops_after_repeated_event_outcomes(monkeypatch):
+    # 复刻「绘世学院」剧情战每轮约 58s 后返回 event、外层反复重进区域的空转：
+    # 连续 3 次 event 必须抛出明确错误停止，而不是继续循环约 50 分钟。
+    _clicks, _dd, _sig = _story_flow_fixture(monkeypatch)
+    battles, logs = [], []
+    monkeypatch.setattr(flow, "inspect_screen", lambda _f, _l: "other")
+    monkeypatch.setattr(
+        flow,
+        "run_battle",
+        lambda **kw: battles.append(kw) or battle.BattleOutcome(status="event", elapsed=57.8),
+    )
+    with pytest.raises(RuntimeError, match="连续 3 次未进入战斗就返回 event"):
+        flow.run_story_chapters(max_stages=14, echo=logs.append)
+    assert len(battles) == 3
+
+
+def test_run_story_chapters_keeps_loadout_when_event_stays_in_briefing(monkeypatch):
+    # event 后仍停在选人/布阵界面：沿用刚识别的编队继续同一关，而不是清空编队回外层重进。
+    _clicks, _dd, _sig = _story_flow_fixture(monkeypatch)
+    calls = []
+
+    def fake_battle(**kw):
+        calls.append(kw)
+        if len(calls) == 1:
+            return battle.BattleOutcome(
+                status="event",
+                elapsed=1.0,
+                picked_combat=["dartboo", "avocaboo"],
+                picked_tactical=["bagboo", "resonaboo"],
+                is_pool=True,
+            )
+        raise StopIteration("captured")
+
+    monkeypatch.setattr(flow, "run_battle", fake_battle)
+    monkeypatch.setattr(flow, "inspect_screen", lambda _f, _l: "briefing")
+    with pytest.raises(StopIteration):
+        flow.run_story_chapters(max_stages=5)
+    assert len(calls) == 2
+    assert calls[1]["known_combat"] == ["dartboo", "avocaboo"]
+    assert calls[1]["known_tactical"] == ["bagboo", "resonaboo"]
+    assert calls[1]["known_pool"] is True
+
+
+def test_overworld_hud_with_nav_hint_and_quest_tracking_is_not_map_teleport():
+    # 实机大世界：右下角「导航」键提示 + 左侧「前往任务目标」曾被误判为 map_teleport，导致 enter_dreamland 原地死循环到超时。
+    frame = dream_io.Frame(image=Image.new("RGB", (1920, 1080)), bgr=_blank_bgr(), region=(0, 0, 1920, 1080), scale=1.0)
+    lines = [
+        dream_io.OcrLine("异容所", 0.99, 91, 28, (60, 15, 122, 41)),
+        dream_io.OcrLine("前往任务目标", 0.99, 182, 370, (120, 355, 244, 385)),
+        dream_io.OcrLine("神秘的电脑", 0.99, 1278, 614, (1160, 599, 1396, 629)),
+        dream_io.OcrLine("导航", 0.99, 1466, 1054, (1430, 1040, 1502, 1068)),
+    ]
+    assert entry.inspect_screen(frame, lines) == "near_computer"
+    tp_lines = lines + [dream_io.OcrLine("前往", 0.99, 1680, 960, (1640, 945, 1720, 975))]
+    assert entry.inspect_screen(frame, tp_lines) == "map_teleport"
+
+
+def test_in_battle_accepts_pool_dark_dock_strip():
+    # 实机千星沙滩泳池关：卡槽底条三通道均值约 21（旧下限 25 导致 in_battle 恒为 False，选完邦布后空转到 event）。
+    bgr = _make_battle_hud(speed_2x=True, boss_hp=False)
+    bgr[1025:1060, 500:1400] = (21, 21, 21)
+    assert vision.in_battle(bgr)
+    # 纯黑转场仍需排除。
+    assert not vision.in_battle(np.zeros_like(bgr))

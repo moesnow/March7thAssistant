@@ -1558,13 +1558,44 @@ def test_small_cursor_jitter_is_not_a_conflict_and_cursor_is_restored(backend, o
     assert b.api.cursor() == (7, 9)
 
 
+def test_logged_four_pixel_jitter_is_not_a_conflict(backend):
+    """复现日志 (1781,888)->(1782,892)：按下期间 4 像素抖动不中止手势，抖动消失后仍归还用户光标。"""
+    b = backend
+    def jitter(message, *_):
+        if message == 0x201:
+            b.api.point = (b.api.point[0] + 1, b.api.point[1] + 4)
+        elif message == 0x202:
+            b.api.point = (b.api.point[0] - 1, b.api.point[1] - 4)
+    b.api.on_post = jitter
+    assert b.input.mouse_click(300, 400) is True
+    assert len(posts(b.api, 0x201)) == len(posts(b.api, 0x202)) == 1
+    assert b.api.cursor() == (7, 9)
+
+
 def test_cursor_moved_beyond_tolerance_is_still_a_conflict(backend):
     b = backend
     def moved(message, *_):
         if message == 0x201:
-            b.api.point = (b.api.point[0] + 4, b.api.point[1])
+            b.api.point = (b.api.point[0] + module._CURSOR_JITTER_TOLERANCE + 1, b.api.point[1])
     b.api.on_post = moved
     assert b.input.mouse_click(300, 400) is False
+
+
+def test_transient_cursor_mismatch_is_resampled_without_aborting_click(backend):
+    """单次读回越界（拖动中光标短暂滞后）经重采样确认后不判定冲突，点击仍只发出一次。"""
+    b = backend
+    original_cursor = b.api.cursor
+    stale = {'n': 0}
+    def cursor():
+        actual = original_cursor()
+        if len(posts(b.api, 0x201)) == 1 and stale['n'] == 0:
+            stale['n'] += 1
+            return actual[0] + module._CURSOR_JITTER_TOLERANCE + 1, actual[1]
+        return actual
+    b.api.cursor = cursor
+    assert b.input.mouse_click(300, 400) is True
+    assert stale['n'] == 1
+    assert len(posts(b.api, 0x201)) == len(posts(b.api, 0x202)) == 1
 
 
 def test_gui_thread_idle_limit_gives_up_quickly_without_clicking(backend, monkeypatch):

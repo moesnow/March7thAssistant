@@ -119,7 +119,9 @@ def inspect_screen(frame: Frame, lines: list[OcrLine]) -> str:
         return "map_teleport"
     if "秘密基地" in text and "传送" in text:
         return "map_teleport"
-    if "导航" in text and ("传送" in text or "前往" in text):
+    if "导航" in text and find_line(lines, "传送", "前往", x_range=(1400, 1900), y_range=(880, 1040)) is not None:
+        # 大世界 HUD 同时有右下角「导航」键提示和左侧「前往任务目标」追踪，必须看到地图界面右下角的
+        # 「传送/前往」按钮才算传送界面，否则会被误判成 map_teleport 而在大世界原地死循环。
         return "map_teleport"
     if "全部任务" in text and ("前往" in text or "追踪" in text):
         return "quest_page"

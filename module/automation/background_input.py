@@ -75,14 +75,26 @@ def _position(point):
     return (int(point[0]) & 0xffff) | ((int(point[1]) & 0xffff) << 16)
 
 
-# 光标读回与写入位置的容差（像素）。实测游戏不回写光标，日志中的 1~4 像素偏差来自鼠标轻微抖动，
-# 不影响点击落点，不应视为冲突；超过容差才说明光标被移走。
+# 光标读回与写入位置的精度（像素），用于归还光标时判断用户是否接手移动，保持原有行为。
+# 实测游戏不回写光标，日志中的 1~4 像素偏差来自鼠标轻微抖动。
 _CURSOR_TOLERANCE = 3
+# 手势冲突与鼠标空闲判定额外允许的抖动（像素）：覆盖日志中的 4 像素偏差并留一倍余量，
+# 避免把轻微抖动误判为光标被移走、反复等待鼠标空闲或启用鼠标保护。
+_CURSOR_JITTER_TOLERANCE = 8
+# 首次读回越界时的重采样次数与间隔（秒）：过滤拖动中光标短暂滞后，连续越界才判定被移走。
+_CURSOR_RESAMPLE_ATTEMPTS = 3
+_CURSOR_RESAMPLE_INTERVAL = 0.01
 
 
 def _near(actual, expected):
     return (actual is not None and expected is not None
             and abs(actual[0] - expected[0]) <= _CURSOR_TOLERANCE and abs(actual[1] - expected[1]) <= _CURSOR_TOLERANCE)
+
+
+def _close_enough(actual, expected):
+    return (actual is not None and expected is not None
+            and abs(actual[0] - expected[0]) <= _CURSOR_JITTER_TOLERANCE
+            and abs(actual[1] - expected[1]) <= _CURSOR_JITTER_TOLERANCE)
 
 
 def _carried_cursor(user, written, current):
@@ -249,9 +261,21 @@ class BackgroundInput(InputBase):
                 if self._protection is not None and not self._protection.active:
                     raise _MouseConflict('鼠标保护已到期')
                 if self._written_cursor is not None:
-                    actual = self.api.cursor()
-                    if not _near(actual, self._written_cursor):
+                    matched, actual = self._cursor_matches(self._written_cursor)
+                    if not matched:
                         raise _MouseConflict(f'光标位置不同步（预期 {self._written_cursor}，实际 {actual}）')
+
+    def _cursor_matches(self, expected):
+        """读回光标，首次越界时短暂重采样；任一采样落在抖动容差内即视为未偏离，返回 (是否一致, 最后读数)。"""
+        actual = self.api.cursor()
+        if _close_enough(actual, expected):
+            return True, actual
+        for _ in range(_CURSOR_RESAMPLE_ATTEMPTS - 1):
+            time.sleep(_CURSOR_RESAMPLE_INTERVAL)
+            actual = self.api.cursor()
+            if _close_enough(actual, expected):
+                return True, actual
+        return False, actual
 
     def _geometry(self, target):
         return self.api.client_to_screen(target, (0, 0)), self.api.size(target)
@@ -464,7 +488,7 @@ class BackgroundInput(InputBase):
             self._check_mouse_context(context)
             now, current = time.monotonic(), self.api.cursor()
             # 与静止起点比较，抖动不算使用，缓慢拖动累计超出容差仍算。
-            if not _near(current, position) or self.api.mouse_buttons_down():
+            if not _close_enough(current, position) or self.api.mouse_buttons_down():
                 position, quiet_since = current, now
             if now - quiet_since >= .25:
                 return True
