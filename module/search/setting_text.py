@@ -205,6 +205,7 @@ DESCRIPTIONS = {
     'weekly_divergent_stable_mode': '建议仅在低性能设备开启，可以提高事件和随意门交互的成功率（云游戏强制使用此模式）',
     'weekly_relic_smart_discard_enable': '按不匹配推荐角色和副属性 0 次筛选，分解已弃置及四星以下遗器',
     'window_memory': '选择启动时恢复的窗口状态',
+    'log_overlay_transparency': '数值越大，背景越透明；文字保持清晰',
 }
 
 CHOICES = {
