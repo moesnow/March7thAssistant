@@ -96,13 +96,8 @@ class Apocalyptic(BaseChallenge):
             if not self.start_challenge(level):
                 log.error(f"第{level}层挑战失败")
                 return False
-            time.sleep(3)
-            if auto.find_element("3星通关所有", 'text', include=True):
-                auto.click_element("确认", 'text', max_retries=10, include=True)
-                auto.press_key("esc")
-            time.sleep(2)
-
             # 常规结算的首次点击可能只展开详细积分；需要再次点击返回并确认主页。
+            time.sleep(5)
             self.return_to_stage_list()
         return True
 
@@ -374,12 +369,14 @@ class Apocalyptic(BaseChallenge):
     def return_to_stage_list(self):
         '''点击结算返回按钮，回到末日幻影主页'''
         for _ in range(5):
+            self.dismiss_quick_clear_rewards()
             if screen.check_screen('apocalyptic'):
                 return
             if not auto.click_element("返回末日幻影", "text", crop=(0.5, 0.8, 0.3, 0.12), include=False):
                 # 失败结算的按钮位置可能不同，沿用星启失败时的“返回”识别范围。
                 auto.click_element("返回", "text", crop=(0.2, 0.75, 0.6, 0.25), include=True)
             time.sleep(2)
+        self.dismiss_quick_clear_rewards()
         if not screen.check_screen('apocalyptic'):
             raise RuntimeError("结算后返回末日幻影失败")
 

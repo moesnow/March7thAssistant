@@ -203,6 +203,45 @@ def test_regular_clear_confirms_return_from_expanded_settlement(apocalyptic):
     apocalyptic.return_to_stage_list.assert_called_once_with()
 
 
+@pytest.mark.parametrize('returns', [0, 2, 5])
+def test_level_three_quick_clear_can_appear_after_return(apocalyptic, challenge, returns):
+    auto = challenge.automation
+    apocalyptic.level_range = (3, 3)
+    apocalyptic.find_level = Mock(return_value=(100, 100))
+    apocalyptic.judge_stars = Mock(return_value=0)
+    apocalyptic.start_challenge = Mock(return_value=True)
+    page = '结算' if returns else '快速通关'
+    clicks = []
+
+    def find(target, kind, **kwargs):
+        assert kind == 'text'
+        return target == page or (page == '快速通关' and target == '3星通关所有')
+
+    def click(target, kind, **kwargs):
+        nonlocal page
+        assert kind == 'text'
+        clicks.append(target)
+        if page == '结算' and target == '返回末日幻影':
+            if len(clicks) == returns:
+                page = '快速通关'
+        elif page == '快速通关' and target == '确认':
+            assert kwargs['include'] is False and kwargs['crop'][1] >= 0.8
+            page = '获得物品'
+        elif page == '获得物品' and target == '点击空白处关闭':
+            page = '关卡'
+        else:
+            pytest.fail(f'{page} 不应点击 {target}')
+        return True
+
+    auto.find_element.side_effect = find
+    auto.click_element.side_effect = click
+    challenge.screen.check_screen.side_effect = lambda name: name == 'apocalyptic' and page == '关卡'
+    assert apocalyptic.start_challenges() is True
+    assert clicks == ['返回末日幻影'] * returns + ['确认', '点击空白处关闭']
+    assert page == '关卡'
+    auto.press_key.assert_not_called()
+
+
 def test_disabled_stellar_keeps_native_flow(apocalyptic):
     apocalyptic.stellar.enabled = False
     apocalyptic.prepare = Mock(return_value=True)

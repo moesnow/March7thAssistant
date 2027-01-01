@@ -41,6 +41,7 @@ def challenge():
             f'{package.__name__}.purefiction', path / 'purefiction.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        package.basechallenge.time = SimpleNamespace(sleep=Mock())
 
     clock = count()
     module.time = SimpleNamespace(sleep=Mock(), monotonic=lambda: next(clock))
@@ -118,6 +119,48 @@ def test_last_retry_is_verified(challenge):
     assert challenge.instance.check_fight(30) is True
     assert challenge.game.page == 'stages'
     assert challenge.game.clicks == 5
+
+
+@pytest.mark.parametrize('stuck', [None, '快速通关', '获得物品'])
+def test_quick_clear_confirm_requires_return_to_stages(challenge, stuck):
+    game, auto = challenge.game, challenge.automation
+
+    def find(target, kind, *args, **kwargs):
+        return kind == 'text' and target == game.page
+
+    def click(target, kind, *args, **kwargs):
+        assert kind == 'text'
+        if target == game.page == '返回虚构叙事':
+            game.page = '快速通关'
+        elif target == '确认' and game.page == '快速通关':
+            game.page = stuck or 'stages'
+        elif target == '点击空白处关闭' and game.page == '获得物品':
+            return False
+        else:
+            pytest.fail(f'{game.page} 不应点击 {target}')
+        return True
+
+    game.page = '返回虚构叙事'
+    auto.find_element.side_effect = find
+    auto.click_element.side_effect = click
+    if stuck:
+        button = '确认' if stuck == '快速通关' else '点击空白处关闭'
+        with pytest.raises(RuntimeError, match=f'快速通关.*{button}'):
+            challenge.instance.check_fight(30, final=True)
+        assert [c.args[0] for c in auto.click_element.call_args_list].count(button) == 3
+    else:
+        assert challenge.instance.check_fight(30, final=True) is True
+        assert game.page == 'stages'
+        assert [c.args[0] for c in auto.click_element.call_args_list] == ['返回虚构叙事', '确认']
+    auto.press_key.assert_not_called()
+
+
+def test_unrelated_confirmation_is_not_a_quick_clear_reward(challenge):
+    auto = challenge.automation
+    auto.find_element.side_effect = lambda target, *args, **kwargs: target in ('选择最高解锁关卡', '确认')
+    challenge.instance.dismiss_quick_clear_rewards()
+    auto.click_element.assert_not_called()
+    auto.press_key.assert_not_called()
 
 
 def test_next_room_does_not_trigger_settlement_return(challenge):

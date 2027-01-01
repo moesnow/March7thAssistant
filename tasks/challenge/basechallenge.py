@@ -57,6 +57,26 @@ class BaseChallenge(ABC):
         '''领取奖励'''
         raise NotImplementedError
 
+    def dismiss_quick_clear_rewards(self):
+        """处理快速通关及随后的获得物品页，实际返回关卡列表仍由调用方确认。"""
+        # 两页分别限次，每次点击后重新读标题，避免转场时误点其他页面的确认。
+        remaining = {"确认": 3, "点击空白处关闭": 3}
+        while True:
+            # 标题和前置关卡说明位于同一区域，复用本轮 OCR 结果。
+            if (auto.find_element("快速通关", "text", crop=(0.30, 0.04, 0.40, 0.25), include=False)
+                    or auto.find_element("视同3星通关所有前置", "text", need_ocr=False, include=True)):
+                button, crop = "确认", (0.35, 0.85, 0.30, 0.15)
+            elif auto.find_element("获得物品", "text", need_ocr=False, include=False):
+                button, crop = "点击空白处关闭", (0.30, 0.65, 0.40, 0.32)
+            else:
+                return
+            if not remaining[button]:
+                raise RuntimeError(f"未能关闭快速通关奖励弹窗，请检查「{button}」按钮")
+            remaining[button] -= 1
+            if auto.click_element(button, "text", crop=crop, include=False):
+                log.info(f"已在{self.name}快速通关奖励页点击「{button}」")
+            time.sleep(1)
+
     def check_star_in_ocr_results(self, ocr_results):
         '''根据星数判断是否刷新'''
         target_format = f"/{self.total_star}"
