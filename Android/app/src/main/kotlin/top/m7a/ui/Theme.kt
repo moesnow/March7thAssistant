@@ -199,11 +199,10 @@ private val AppShapes = Shapes(
 )
 
 @Composable
-internal fun M7ATheme(dark: Boolean, appearance: Appearance, content: @Composable () -> Unit) {
+internal fun M7ATheme(dark: Boolean, appearance: Appearance, holiday: HolidayKey?, content: @Composable () -> Unit) {
     val evernight = appearance.evernightActive
     val brand = brandColors(dark, evernight)
     val scheme = if (evernight) EvernightScheme else if (dark) DarkScheme else LightScheme
-    val holiday = rememberActiveHoliday(appearance.holidayTheme)
     CompositionLocalProvider(
         LocalAppearance provides appearance, LocalEvernight provides evernight, LocalBrand provides brand,
         LocalHoliday provides holiday,

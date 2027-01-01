@@ -8,6 +8,9 @@ ui_language: auto # 可选值 / 가능한 값: auto (自动判断), zh_CN (简�
 ui_theme: auto
 # 节日限定外观：auto（跟随节日）、off（关闭）、christmas（圣诞节）
 ui_holiday_theme: auto
+# 只同步已有的标准桌面快捷方式。两项都关闭时不查找快捷方式。
+desktop_shortcut_icon: false # 图标跟随角色和当前生效的节日外观。
+desktop_shortcut_name: false # 名称跟随角色，使用简体中文。
 evernight_unlocked: false # 长夜主题解锁状态，由应用保存。
 evernight_theme_button_used: false # 长夜主题下问候区的「界面主题」按钮点过一次后不再显示，由应用保存。
 

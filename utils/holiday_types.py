@@ -21,6 +21,8 @@ class HolidayDefinition:
     evernight_hat: str | None = None
     pivot: tuple[float, float] = (129.28, 32.55)
     variant: Callable[[date], str | None] | None = None
+    # 仅列出有独立 ICO 的变体，便于跨日或重启后准确识别旧快捷方式，避免匹配用户自选图标。
+    logo_variants: tuple[str, ...] = ()
 
     def image_name(self, role: str, selector: str) -> str | None:
         """按用途选择文件。头饰跟随最终原图，忆灵跟随姿势，其余装饰跟随显示模式。"""

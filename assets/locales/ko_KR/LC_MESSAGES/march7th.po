@@ -15155,6 +15155,22 @@ msgstr "기념일 한정 모양"
 msgid "按日期自动切换节日外观，也可手动指定或关闭"
 msgstr "날짜에 따라 자동으로 전환하거나 직접 선택 또는 끌 수 있습니다"
 
+#: app/content/settings/appearance.py:78
+msgid "同步桌面快捷方式图标"
+msgstr "바탕 화면 바로가기 아이콘 동기화"
+
+#: app/content/settings/appearance.py:78
+msgid "查找已有快捷方式，图标跟随角色和节日外观"
+msgstr "기존 바로가기를 찾아 캐릭터와 기념일에 맞게 아이콘 변경"
+
+#: app/content/settings/appearance.py:82
+msgid "同步桌面快捷方式名称"
+msgstr "바탕 화면 바로가기 이름 동기화"
+
+#: app/content/settings/appearance.py:82
+msgid "查找已有快捷方式，按角色切换中文名称"
+msgstr "기존 바로가기를 찾아 캐릭터에 맞게 중국어 이름으로 변경"
+
 #: utils/holiday.py:19
 msgid "跟随节日"
 msgstr "기념일 따르기"

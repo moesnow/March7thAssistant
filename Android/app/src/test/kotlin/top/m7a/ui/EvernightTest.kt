@@ -1,9 +1,17 @@
 package top.m7a.ui
 
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 import top.m7a.R
+import top.m7a.systemBrand
 
 class EvernightTest {
     private var now = 0L
@@ -17,6 +25,35 @@ class EvernightTest {
     }, { used = true }, { now })
     private var appearance = restore()
     private fun taps(source: TapSource, count: Int) = repeat(count) { appearance.tap(source) }
+
+    @Test fun recentTaskUpdatesNameAndIconEvenWhenIntroEndsInBackgroundWithoutAnotherFrame() = runBlocking {
+        for (christmas in listOf(false, true)) {
+            val march = R.string.app_name to if (christmas) R.drawable.christmas_brand_logo else R.drawable.brand_logo
+            val night = R.string.evernight_app_name to if (christmas) R.drawable.christmas_evernight_logo else R.drawable.evernight_logo
+            val seen = mutableListOf<Pair<Int, Int>>()
+            val observer = launch(start = CoroutineStart.UNDISPATCHED) {
+                val holiday = mutableStateOf(if (christmas) HolidayKey(HOLIDAY_CHRISTMAS) else null)
+                appearance.systemBrand(holiday).collect { seen.add(it.label to it.logo) }
+            }
+            if (!unlocked) {
+                taps(TapSource.LOGO, 10)
+                Snapshot.sendApplyNotifications()
+                yield()
+                assertEquals(listOf(march), seen)
+                appearance.visible = false
+                appearance.finishIntro()
+            } else {
+                appearance.select(ThemeMode.EVERNIGHT)
+            }
+            Snapshot.sendApplyNotifications()
+            yield()
+            appearance.select(ThemeMode.DARK)
+            Snapshot.sendApplyNotifications()
+            yield()
+            observer.cancelAndJoin()
+            assertEquals(listOf(march, night, march), seen)
+        }
+    }
 
     @Test fun christmasArtworkFollowsTheVisibleThemeAtTheIntroMidpoint() {
         val artwork = HolidayKey("christmas").artwork

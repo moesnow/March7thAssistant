@@ -32,6 +32,8 @@ DESCRIPTIONS = {
     'aboutCard': '检查更新',
     'ui_language': '切换后即时生效',
     'ui_holiday_theme': '按日期自动切换节日外观，也可手动指定或关闭',
+    'desktop_shortcut_icon': '查找已有快捷方式，图标跟随角色和节日外观',
+    'desktop_shortcut_name': '查找已有快捷方式，按角色切换中文名称',
     'ui_font': '选择界面显示使用的字体，重启后生效',
     'code_font': '用于日志、帮助代码块和运行提示，重启后生效',
     'activity_dailycheckin_enable': '自动领取「星轨专票」或「星琼」，包含巡星之礼、巡光之礼和庆典祝礼活动',

@@ -332,6 +332,7 @@ def build_info_plist(raw_version: str, *, icon_filename: str = ICON_FILENAME) ->
         "CFBundlePackageType": "APPL",
         "LSHasLocalizedDisplayName": True,
         "LSMinimumSystemVersion": MIN_MACOS_VERSION,
+        "NSDesktopFolderUsageDescription": "Sync the icon or name of this app’s existing Desktop aliases according to your appearance settings.",
         "NSHighResolutionCapable": True,
     }
 
@@ -368,7 +369,12 @@ def stage_bundle_localizations(app_path: Path) -> int:
         lproj_dir = resources_dir / f"{lang}.lproj"
         lproj_dir.mkdir(parents=True, exist_ok=True)
         strings_path = lproj_dir / "InfoPlist.strings"
-        strings_path.write_text(format_infoplist_strings(localized_name), encoding="utf-8")
+        strings = format_infoplist_strings(localized_name)
+        if lang == "zh-Hans":
+            strings += '"NSDesktopFolderUsageDescription" = "按你的外观设置，同步桌面上已有的小助手替身图标或名称。";\n'
+        elif lang == "zh-Hant":
+            strings += '"NSDesktopFolderUsageDescription" = "依照你的外觀設定，同步桌面上已有的小助手替身圖示或名稱。";\n'
+        strings_path.write_text(strings, encoding="utf-8")
         written += 1
     return written
 

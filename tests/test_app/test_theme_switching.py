@@ -42,6 +42,66 @@ def test_startup_restores_saved_theme_or_defaults_to_system(startup_theme, windo
 
 
 @pytest.fixture
+def shortcut_sync(monkeypatch):
+    sync = Mock()
+    monkeypatch.setattr('app.main_window.sync_desktop_shortcuts', sync)
+    return sync
+
+
+@pytest.mark.parametrize('window', [{'ui_theme': 'evernight', 'evernight_unlocked': True}], indirect=True)
+def test_shortcut_options_apply_only_after_save_and_follow_effective_holiday(
+        shortcut_sync, window, christmas_day, monkeypatch):
+    from app.common.theme_assets import application_icon_path
+    from app.content.settings_state import restore_default
+    from module.settings_registry import find_setting
+
+    cfg.save_config()
+    monkeypatch.setattr(cfg, 'set_value', type(cfg).set_value.__get__(cfg))
+    settings = window.settingInterface
+    settings.showCategory('appearance')
+    host = settings.pages['appearance'].host
+    icon = host.desktopShortcutIconCard.switchButton
+    name = host.desktopShortcutNameCard.switchButton
+    holiday = host.holidayThemeCard.comboBox
+    assert not icon.isChecked() and not name.isChecked()
+    assert icon.label.text() == name.label.text() == '关'
+    christmas_day(24)
+    christmas_day(28)
+    shortcut_sync.assert_not_called()
+
+    with monkeypatch.context() as blocked:
+        blocked.setattr(cfg, 'save_config', Mock(side_effect=OSError('disk full')))
+        icon.setChecked(True)
+    assert not icon.isChecked() and not cfg.get_value('desktop_shortcut_icon')
+    shortcut_sync.assert_not_called()
+
+    icon.setChecked(True)
+    assert icon.label.text() == '开' and name.label.text() == '关'
+    shortcut_sync.assert_called_once_with(True, application_icon_path(True), sync_icon=True, sync_name=False)
+    holiday.setCurrentIndex(holiday.findData('christmas'))
+    assert Path(shortcut_sync.call_args.args[1]) == Path('assets/logo/evernight/christmas.ico')
+    christmas_day(24)
+    holiday.setCurrentIndex(holiday.findData('off'))
+    shortcut_sync.assert_called_with(True, application_icon_path(True), sync_icon=True, sync_name=False)
+    name.setChecked(True)
+    shortcut_sync.assert_called_with(True, application_icon_path(True), sync_icon=True, sync_name=True)
+    icon.setChecked(False)
+    shortcut_sync.assert_called_with(True, application_icon_path(True), sync_icon=False, sync_name=True)
+    shortcut_sync.reset_mock()
+    holiday.setCurrentIndex(holiday.findData('auto'))
+    shortcut_sync.assert_not_called()
+    assert window.set_ui_theme('light')
+    shortcut_sync.assert_called_once_with(False, window._window_icon_path, sync_icon=False, sync_name=True)
+    assert restore_default(find_setting('desktop_shortcut_name'), host)
+    assert not name.isChecked()
+    shortcut_sync.assert_called_with(False, window._window_icon_path, sync_icon=False, sync_name=False)
+    shortcut_sync.reset_mock()
+    christmas_day(28)
+    assert window.set_ui_theme('evernight')
+    shortcut_sync.assert_not_called()
+
+
+@pytest.fixture
 def christmas_with_regular_system_icon(christmas_day, monkeypatch):
     from app.common.theme_assets import application_icon_path
 
@@ -83,6 +143,7 @@ def test_standalone_theme_card_saves_and_applies_regular_themes(qtbot, monkeypat
         setTheme(previous)
 
 
+@pytest.mark.macos
 @pytest.mark.parametrize('window', [
     {'test_tray': True, 'ui_theme': 'light'},
     {'test_tray': True, 'ui_theme': 'evernight', 'evernight_unlocked': True},
@@ -102,7 +163,7 @@ def test_christmas_icons_roll_over_while_hidden(window, christmas_day):
     for day in (23, 24, 25, 26, 27, 28):
         christmas_day(day)
         holiday = 24 <= day <= 27
-        expected_path = path if holiday and sys.platform == 'win32' else original
+        expected_path = path if holiday else original
         expected = QIcon(str(expected_path)).pixmap(32, 32).toImage()
         for icon in window.windowIcon(), QApplication.windowIcon(), tray.icon():
             assert icon.pixmap(32, 32).toImage() == expected
@@ -136,7 +197,7 @@ def test_holiday_icon_falls_back_for_missing_and_broken_ico(qtbot, evernight, tm
 
     def check(expected):
         assert window_icon.in_app_icon_path(evernight) == expected
-        assert window_icon.runtime_icon_path(evernight) == (expected if sys.platform == 'win32' else original)
+        assert window_icon.runtime_icon_path(evernight) == expected
 
     check(original)
     variant.write_bytes(b'broken')

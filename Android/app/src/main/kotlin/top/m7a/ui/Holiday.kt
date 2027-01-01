@@ -8,11 +8,11 @@ import android.os.Handler
 import android.os.Looper
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -96,11 +96,16 @@ internal fun millisToNextMidnight(now: ZonedDateTime): Long {
     return (next.toInstant().toEpochMilli() - now.toInstant().toEpochMilli()).coerceAtLeast(1L)
 }
 
+/** 系统入口和界面共享同一份生效值。保存后立即退到后台，也不需要等下一帧重组。 */
+internal fun Appearance.activeHoliday(today: State<LocalDate>) = derivedStateOf {
+    resolveHoliday(holidayTheme, today.value)
+}
+
 /** 外观按设备的本地日历与用户偏好实时更新，独立于游戏日、任务调度与深浅色主题。 */
 @Composable
-internal fun rememberActiveHoliday(preference: String): HolidayKey? {
+internal fun rememberHolidayDay(): State<LocalDate> {
     val context = LocalContext.current
-    var today by remember { mutableStateOf(LocalDate.now()) }
+    val today = remember { mutableStateOf(LocalDate.now()) }
     val clock = remember {
         object : BroadcastReceiver(), Runnable {
             val handler = Handler(Looper.getMainLooper())
@@ -110,7 +115,7 @@ internal fun rememberActiveHoliday(preference: String): HolidayKey? {
             override fun run() {
                 handler.removeCallbacks(this)
                 val now = ZonedDateTime.now()
-                today = now.toLocalDate()
+                today.value = now.toLocalDate()
                 handler.postDelayed(this, millisToNextMidnight(now))
             }
         }
@@ -130,5 +135,5 @@ internal fun rememberActiveHoliday(preference: String): HolidayKey? {
     }
     // 休眠期间 Handler 不计时。包括多窗口中暂停后直接恢复的情形。
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { clock.run() }
-    return resolveHoliday(preference, today)
+    return today
 }
