@@ -2,6 +2,7 @@
 
 全部使用替身，不访问真实游戏与窗口管理器。
 """
+import os
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -63,6 +64,35 @@ def make_game_window(xid=99, client_width=1920, client_height=1080, **kwargs):
         client_width=client_width,
         client_height=client_height,
     )
+
+
+def test_xauthority_fallback_creates_runtime_file(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    runtime = tmp_path / "run"
+    home.mkdir()
+    runtime.mkdir()
+    monkeypatch.delenv("XAUTHORITY", raising=False)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+
+    linux._ensure_xauthority_file()
+
+    path = os.environ["XAUTHORITY"]
+    assert os.path.isfile(path)
+    assert os.path.getsize(path) == 0
+
+
+def test_xauthority_fallback_uses_home_file_when_env_is_stale(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    default = home / ".Xauthority"
+    default.write_bytes(b"")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XAUTHORITY", str(tmp_path / "missing"))
+
+    linux._ensure_xauthority_file()
+
+    assert os.environ["XAUTHORITY"] == str(default)
 
 
 # ---------------------------------------------------------------------------

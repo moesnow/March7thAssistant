@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -259,6 +260,25 @@ class XlibUnavailable(OSError):
     """Xlib 不可用或无法连接 X 显示（纯 Wayland 无 XWayland、锁屏等）。"""
 
 
+def _ensure_xauthority_file():
+    """保证 python-xlib 能读到授权文件；Hyprland 等 Wayland 会话可能不导出 XAUTHORITY。"""
+    current = os.environ.get("XAUTHORITY")
+    if current and os.path.isfile(current):
+        return
+    default = os.path.join(os.path.expanduser("~"), ".Xauthority")
+    if os.path.isfile(default):
+        os.environ["XAUTHORITY"] = default
+        return
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+    path = os.path.join(runtime, f"m7a-xauthority-{os.getpid()}")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.close(fd)
+    except OSError:
+        return
+    os.environ["XAUTHORITY"] = path
+
+
 def _display():
     global _DISPLAY
     with _LOCK:
@@ -268,6 +288,7 @@ def _display():
             except ImportError as error:
                 raise XlibUnavailable("缺少 python3-xlib，无法查询 X11 窗口") from error
             try:
+                _ensure_xauthority_file()
                 _DISPLAY = xdisplay.Display()
             except Exception as error:
                 raise XlibUnavailable(f"无法连接 X 显示：{error}") from error
