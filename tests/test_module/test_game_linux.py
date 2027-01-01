@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 import module.game.linux as linux
+from utils.x11 import ensure_xauthority_file
 
 
 class FakeProc:
@@ -75,7 +76,7 @@ def test_xauthority_fallback_creates_runtime_file(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
 
-    linux._ensure_xauthority_file()
+    ensure_xauthority_file()
 
     path = os.environ["XAUTHORITY"]
     assert os.path.isfile(path)
@@ -90,7 +91,7 @@ def test_xauthority_fallback_uses_home_file_when_env_is_stale(tmp_path, monkeypa
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XAUTHORITY", str(tmp_path / "missing"))
 
-    linux._ensure_xauthority_file()
+    ensure_xauthority_file()
 
     assert os.environ["XAUTHORITY"] == str(default)
 

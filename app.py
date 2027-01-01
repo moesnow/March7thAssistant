@@ -4,6 +4,11 @@ from utils.paths import gui_executable_path, init_process_paths, is_macos_app_bu
 # 将当前工作目录设置为程序所在的目录，确保无论从哪里执行，其工作目录都正确设置为程序本身的位置，避免路径错误。
 init_process_paths(__file__)
 
+if sys.platform == "linux":
+    from utils.x11 import ensure_xauthority_file
+
+    ensure_xauthority_file()
+
 import ctypes
 import argparse
 from utils.console import connect_launcher_console, ensure_utf8_output

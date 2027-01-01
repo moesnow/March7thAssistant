@@ -38,6 +38,9 @@ class StarRailController(LocalGameController):
         self._resolution_backed_up = False
         self.game_auto_hdr = None
         self._auto_hdr_backed_up = False
+        if sys.platform == 'linux':
+            from utils.x11 import ensure_xauthority_file
+            ensure_xauthority_file()
         import pyautogui
         self.screen_resolution = pyautogui.size()
 
