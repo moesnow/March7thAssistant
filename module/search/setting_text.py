@@ -216,7 +216,7 @@ CHOICES = {
     'browser_type': {'webkit': '系统内置（WebKit）', 'integrated': '集成（Chrome For Testing）', 'chrome': 'Chrome', 'edge': 'Edge'},
     'build_target_scheme': {'instance': '副本名称识别', 'drop': '掉落物识别'},
     'close_window_action': {'ask': '询问', 'minimize': '最小化到托盘', 'close': '关闭程序'},
-    'control_backend': {'local': '本地客户端', 'cloud': '云·星穹铁道', 'adb': '安卓设备', 'playcover': 'PlayCover'},
+    'control_backend': {'local': '本地客户端', 'cloud': '云·星穹铁道', 'netease': '网易云游戏', 'adb': '安卓设备', 'playcover': 'PlayCover'},
     'currencywars_investment_priority': {'strategy': '策略优先', 'catalog': '图鉴优先'},
     'currencywars_rank_difficulty': {'highest': '最高职级', 'current': '当前职级', 'lowest': '最低职级', 'promotion_cap': '晋升点封顶档'},
     'currencywars_strategy': {'default': '通用策略（仅推荐最低难度）', 's2_anaxa_high': '连击那刻夏', 's2_anaxa_a820': '那刻夏（A820）', 's2_firefly_hanya': '寒鸦流萤（高难）', 's2_serval_hanya': '寒鸦希露瓦（高难）'},

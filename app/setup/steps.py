@@ -27,6 +27,9 @@ def mode_notes(value):
         "cloud": (("check", tr("在浏览器里运行，不占显卡，也可以无窗口运行")),
                   ("check", tr("Windows、macOS、Linux 都能用")),
                   ("alert", tr("需要云游戏时长；锄大地和模拟宇宙要有窗口才能运行"))),
+        "netease": (("check", tr("通过浏览器运行网易普通区的安卓版，可无窗口运行并保存登录态")),
+                    ("alert", tr("实验性功能，支持清体力、每日实训、领取奖励、历战余响和兑换码")),
+                    ("alert", tr("首次使用需手动登录网易和游戏账号；运行会消耗免费时长，不自动购买"))),
         "adb": (("check", tr("用数据线或网络连接手机、模拟器，手机屏幕可以照常使用")),
                 ("alert", tr("只支持清体力、每日实训、领取奖励和历战余响")),
                 ("alert", tr("需要安卓 10 以上、国服客户端，并打开 USB 调试"))),
@@ -118,13 +121,15 @@ class RunModeStep(Step):
         super().__init__(dialog)
         self.setHeading(tr("游戏在哪里运行？"), tr("以后可以在「设置 › 运行方式」更换。"))
         self.cards = {}
-        row = QHBoxLayout()
+        row = QGridLayout()
         row.setSpacing(10)
-        for option in self.model.backends():
+        row.setColumnStretch(0, 1)
+        row.setColumnStretch(1, 1)
+        for index, option in enumerate(self.model.backends()):
             card = Choice(option, self.view)
             card.setMinimumHeight(148)
             card.clicked.connect(self._select)
-            row.addWidget(card, 1)
+            row.addWidget(card, index // 2, index % 2)
             self.cards[option.value] = card
         self.noteTitle = StrongBodyLabel(self.view)
         self.notes = Notes(self.view)
@@ -140,14 +145,16 @@ class RunModeStep(Step):
         self._fitTags()
 
     def _fitTags(self):
-        """有的语言标签很长，三张卡放不下时从最宽的那张起少显示一个标签，不让卡片超出右边距。"""
+        """每行两张卡；语言标签过长时少显示标签，避免卡片超出右边距。"""
         cards = list(self.cards.values())
         for card in cards:
             for pill in card.tags:
                 pill.show()
             card.layout().activate()
         room = self.width() - 28 - 28
-        while sum(card.minimumSizeHint().width() for card in cards) + 10 * (len(cards) - 1) > room:
+        def required():
+            return sum(max(c.minimumSizeHint().width() for c in cards[column::2]) for column in (0, 1)) + 10
+        while required() > room:
             tags = {card: [pill for pill in card.tags if not pill.isHidden()] for card in cards}
             widest = max((card for card in cards if len(tags[card]) > 1), key=lambda card: card.minimumSizeHint().width(), default=None)
             if widest is None:
@@ -179,7 +186,7 @@ class RunModeStep(Step):
         self.poseChanged.emit()
 
     def pose(self):
-        return Mascot.CLOUD if self._value == "cloud" else Mascot.OK
+        return Mascot.CLOUD if self._value in ("cloud", "netease") else Mascot.OK
 
     def leave(self):
         return self.model.set_backend(self._value)
@@ -400,6 +407,47 @@ class CloudGame(QWidget):
         return self.model.set_cloud(self.browserCombo.currentData(), self.headlessSwitch.isChecked())
 
 
+class NeteaseGame(QWidget):
+    def __init__(self, step):
+        super().__init__(step.view)
+        self.model = step.model
+        self._touched = False
+        from app.card.netease_setting_cards import NeteaseLoginCard, NeteaseStateCard
+        from app.content.backend import block_while_running
+        blocker = lambda: block_while_running(step.dialog, tr("请先结束任务，再准备网易登录或导入登录态"))
+        self.loginCard = NeteaseLoginCard(parent=self, blocker=blocker)
+        self.stateCard = NeteaseStateCard(parent=self, blocker=blocker)
+        self.stateCard.stateChanged.connect(self.loginCard.refresh)
+        self.group = Group(self)
+        self.headlessSwitch = bare_switch(self.group)
+        self.group.addRow(FieldRow(tr("无窗口运行"), tr("先完成登录准备，再启用无窗口运行"), self.headlessSwitch, self.group))
+        self.notes = Notes(self)
+        self.notes.setNotes((("dot", tr("需要 Chrome / Chromium，发布包也可使用集成 Chrome；首次准备可能下载驱动")),
+                             ("dot", tr("点击登录准备会进入普通区并使用免费时长；请手动完成游戏登录并进入主界面")),
+                             ("dot", tr("输入网易手机号后选择“密码登录”，不要点击会发送验证码的“下一步”")),
+                             ("dot", tr("服务器或 Docker 可导入自己导出的登录态，无需保存密码"))))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        for widget in (self.loginCard, self.stateCard, self.group, self.notes):
+            layout.addWidget(widget)
+        layout.addStretch(1)
+        self.headlessSwitch.checkedChanged.connect(self._mark)
+
+    def _mark(self, *_):
+        self._touched = True
+
+    def enter(self):
+        self.loginCard.refresh()
+        if not self._touched:
+            self.headlessSwitch.blockSignals(True)
+            self.headlessSwitch.setChecked(self.model.netease_headless())
+            self.headlessSwitch.blockSignals(False)
+
+    def leave(self):
+        return self.model.set_netease_headless(self.headlessSwitch.isChecked())
+
+
 class AndroidGame(QWidget):
     """设备列表和环境检查沿用设置页的卡片。"""
 
@@ -465,7 +513,7 @@ class PlayCoverGame(QWidget):
 
 
 class GameStep(Step):
-    PAGES = {"local": LocalGame, "cloud": CloudGame, "adb": AndroidGame, "playcover": PlayCoverGame}
+    PAGES = {"local": LocalGame, "cloud": CloudGame, "netease": NeteaseGame, "adb": AndroidGame, "playcover": PlayCoverGame}
 
     def __init__(self, dialog):
         super().__init__(dialog)
@@ -473,13 +521,15 @@ class GameStep(Step):
         self._backend = None
 
     def title(self):
-        return {"cloud": tr("准备云游戏"), "adb": tr("连接设备"), "playcover": tr("准备 PlayCover")}.get(
+        return {"cloud": tr("准备云游戏"), "netease": tr("准备网易云游戏"), "adb": tr("连接设备"), "playcover": tr("准备 PlayCover")}.get(
             self.model.backend(), tr("找到游戏"))
 
     def enter(self):
         self._backend = backend = self.model.backend()
         if backend == "cloud":
             self.setHeading(tr("准备云游戏"), tr("云·星穹铁道在浏览器里运行，登录一次就能一直用。"))
+        elif backend == "netease":
+            self.setHeading(tr("准备网易云游戏"), tr("使用网易普通区的安卓版；登录态独立保存在本机。"))
         elif backend == "adb":
             self.setHeading(tr("连接设备"), tr("连接要运行游戏的手机或模拟器。"))
         elif backend == "playcover":
@@ -506,7 +556,7 @@ class GameStep(Step):
         self.nextChanged.emit()
 
     def pose(self):
-        return {"local": Mascot.VIEWFINDER, "cloud": Mascot.CLOUD}.get(self._backend, Mascot.SEARCH)
+        return {"local": Mascot.VIEWFINDER, "cloud": Mascot.CLOUD, "netease": Mascot.CLOUD}.get(self._backend, Mascot.SEARCH)
 
     def nextText(self):
         page = self.page()

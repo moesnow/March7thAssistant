@@ -355,7 +355,9 @@ class TestReleaseManifestParsingAndRecovery:
 
 
 class TestReleaseManifestCliAndWorkflow:
-    def test_cli_attach_and_verify_end_to_end_with_draft_release(self, tmp_path: Path):
+    def test_cli_attach_and_verify_end_to_end_with_draft_release(self, tmp_path: Path, monkeypatch):
+        # 与管道读写使用的 UTF-8 一致，避免 Windows 子进程以 cp1252 输出中文。
+        monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
         dist = tmp_path / "dist"
         names = (
             "March7thAssistant_full.7z",

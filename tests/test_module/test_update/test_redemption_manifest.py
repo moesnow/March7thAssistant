@@ -157,7 +157,9 @@ class TestCoexistenceWithReleaseManifestAndRendering:
 
 
 class TestCliAndWorkflowContract:
-    def test_cli_attach_and_verify_against_repo_codes_file(self, tmp_path: Path):
+    def test_cli_attach_and_verify_against_repo_codes_file(self, tmp_path: Path, monkeypatch):
+        # 与管道读写使用的 UTF-8 一致，避免 Windows 子进程以 cp1252 输出中文。
+        monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
         body_in = tmp_path / "in.md"
         body_out = tmp_path / "out.md"
         body_in.write_text(

@@ -74,7 +74,12 @@ update_game_timeout: 12 # 更新游戏超时时间（时）。
 
 # 平台设置（开发中，普通用户不要修改）
 ui_profile: pc_1080 # UI 形态：pc_1080、touch_720。本地触屏开发需先在工具箱完成触屏模式的风险确认。
-control_backend: null # 设备后端：local、cloud、adb、playcover。留空时沿用 cloud_game_enable（含环境变量覆盖），显式设置优先。桌面分身固定使用 local。
+control_backend: null # 设备后端：local、cloud、adb、playcover、netease（网易安卓版）。留空时沿用 cloud_game_enable（含环境变量覆盖），显式设置优先。桌面分身固定使用 local。
+
+# 网易云游戏独立后端（实验性，仅桌面 Chromium / touch_720）；不使用官方云游戏账号或浏览器目录。
+netease_cloud_state_path: null # 首次导入的 Playwright state.json 路径；含登录凭据，请勿分享。
+netease_cloud_start_timeout: 180 # 启动播放器超时（秒，不含排队）。
+netease_cloud_queue_timeout: 600 # 排队最长等待（秒），始终有上限。
 
 # 桌面 ADB 后端仅支持 touch_720。路径留空时自动查找。
 adb_path: null # adb 可执行文件。自动查找优先用 PATH，Windows 还会查找常见模拟器、Android SDK 和小助手下载的 adb。

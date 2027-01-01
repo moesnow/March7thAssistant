@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 import sys
 
-from module.connection_values import configured_backend, configured_profile, is_touch_device
+from module.connection_values import configured_backend, configured_profile, is_touch_device, supports_touch_redemption
 from module.content_pages import PAGE_BY_ID
 from module.game_clients import find_game_client
 from module.update.capabilities import supports_in_app_update
@@ -38,7 +38,7 @@ class Visibility:
         windows = (platform or sys.platform) == "win32"
         in_app_update = supports_in_app_update(platform)
         backend, profile = configured_backend(config), configured_profile(config)
-        invalid_backend = backend not in ("cloud", "adb", "local", "playcover")
+        invalid_backend = backend not in ("cloud", "adb", "local", "playcover", "netease")
         if invalid_backend:
             backend = "local" if windows else "cloud"
         invalid_profile = profile not in ("pc_1080", "touch_720")
@@ -60,6 +60,8 @@ class Visibility:
             return False
         if self.twin and item.id == "script_path":
             return False
+        if item.page == "run_mode" and item.section == "browser":
+            return self.backend == "cloud" or (self.backend == "netease" and item.id == "browser_headless_enable")
         if item.page == "run_mode" and item.section == "cloud" and self.backend != "cloud":
             return self.adb_cloud and item.id in CLOUD_APP_SETTINGS
         if item.page == "run_mode" and item.section == "cloud":
@@ -80,7 +82,7 @@ class Visibility:
             return False
         if self.touch and item.id in BUILD_TARGET_SETTINGS and not is_touch_device(self.backend):
             return False
-        if self.touch and item.id == "reward_redemption_code_enable" and self.backend != "adb":
+        if self.touch and item.id == "reward_redemption_code_enable" and not supports_touch_redemption(self.backend):
             return False
         if item.id in {"currencywarsStrategyCard", "currencywars_strategy", "currencywars_investment_priority",
                        "currencywars_unfinished_match", "currencywars_inmatch_guide"}:
@@ -99,7 +101,7 @@ class Visibility:
         if key in ("unlock_fps", "cloud_touch"):
             return not is_touch_device(self.backend)
         if key == "redemption":
-            return self.backend == "adb" or not self.touch
+            return not self.touch or supports_touch_redemption(self.backend)
         if key == "character_export":
             return not self.touch and not is_touch_device(self.backend)
         if key == "screen_test":

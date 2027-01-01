@@ -118,18 +118,20 @@ def test_backend_visibility_and_running_guard(pages, monkeypatch):
     monkeypatch.setattr(backend.InfoBar, "warning", Mock())
     changes = []
     hosts["run_mode"].visibilityChanged.connect(lambda: changes.append(True))
-    for mode in ("cloud", "adb", "local"):
+    for mode in ("cloud", "netease", "adb", "local"):
         if sys.platform != "win32" and mode == "local":
             continue
         assert backend.switch_backend(window, mode)
         assert backend.current().control_backend == mode
         assert section_visible("run_mode", mode)
-        for name in ("local", "cloud", "adb"):
+        for name in ("local", "cloud", "netease", "adb"):
             assert section_visible("run_mode", name) == (name == mode)
         assert hosts["run_mode"].adbAdvancedCard.isHidden() == (mode != "adb")
-        assert page_visible("fight") == (mode != "adb")
-        assert hosts["daily"].dailyMemoryOneTeamCard.isHidden() == (mode == "adb")
-        assert setting_visible(find_setting("reward_achievement_enable")) == (mode != "adb")
+        assert page_visible("fight") == (mode not in ("adb", "netease"))
+        assert hosts["daily"].dailyMemoryOneTeamCard.isHidden() == (mode in ("adb", "netease"))
+        assert setting_visible(find_setting("reward_achievement_enable")) == (mode not in ("adb", "netease"))
+        assert hosts["run_mode"].browserHeadlessCard.isHidden() == (mode not in ("cloud", "netease"))
+        assert hosts["run_mode"].browserHeadlessRestartCard.isHidden() == (mode != "cloud")
     assert changes and window.refreshBackendTasks.called
     monkeypatch.setattr(backend, "read_active_run", lambda: object())
     before = backend.current().control_backend

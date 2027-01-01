@@ -26,6 +26,11 @@ adb_game = AdbGameController(cfg=cfg, logger=log)
 
 def require_desktop_task(config, task: str) -> None:
     backend = get_control_backend(config)
+    if backend == "netease":
+        from module.game.netease_cloud import NeteaseCloudError
+        raise NeteaseCloudError("desktop_task_unsupported", tr(
+            "网易安卓版不支持「{task}」，请使用触屏日常任务"
+        ).format(task=task))
     if backend == "adb":
         raise AdbError("desktop_task_unsupported", tr(
             "ADB 模式不支持「{task}」，请使用本地或云游戏后端"
@@ -48,6 +53,19 @@ _CONTROLLER_FACTORIES = {
     "adb": lambda: adb_game,
     "playcover": lambda: playcover_game,
 }
+
+_netease_game = None
+
+
+def _get_netease_controller():
+    global _netease_game
+    if _netease_game is None:
+        from module.game.netease_cloud import NeteaseCloudController
+        _netease_game = NeteaseCloudController(cfg=cfg, logger=log)
+    return _netease_game
+
+
+_CONTROLLER_FACTORIES["netease"] = _get_netease_controller
 
 
 def get_game_controller(backend: ControlBackend | None = None) -> GameControllerBase:

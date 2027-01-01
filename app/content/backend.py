@@ -25,14 +25,15 @@ class BackendOption:
 
 def names():
     """所有运行方式的显示名称，包括当前系统不显示的那些。"""
-    return {"local": tr("本地客户端"), "cloud": tr("云·星穹铁道"), "adb": tr("安卓设备"), "playcover": tr("PlayCover")}
+    return {"local": tr("本地客户端"), "cloud": tr("云·星穹铁道"), "netease": tr("网易云游戏"),
+            "adb": tr("安卓设备"), "playcover": tr("PlayCover")}
 
 
 def options(platform=None):
-    """设置页和向导的三张运行方式卡片。
+    """设置页和向导共享的运行方式卡片。
 
     macOS 不能运行 PC 版游戏，由实验性的 PlayCover 占用「本地客户端」的位置，Intel Mac 上置灰；
-    Windows 和 Linux 保持原来的三张卡片。
+    网易云游戏作为独立的实验性方式，不代替官方云游戏。
     """
     platform = sys.platform if platform is None else platform
     if platform == "darwin":
@@ -46,6 +47,8 @@ def options(platform=None):
         first,
         BackendOption("cloud", tr("云·星穹铁道"), tr("通过浏览器运行云游戏。"), "FIF.CLOUD", True),
         BackendOption("adb", tr("安卓设备"), tr("通过 ADB 连接手机或模拟器。"), "FIF.PHONE", True),
+        BackendOption("netease", tr("网易云游戏"), tr("在浏览器中运行安卓版游戏，支持触屏日常任务。"),
+                      "FIF.CLOUD", True, experimental=True),
     )
 
 

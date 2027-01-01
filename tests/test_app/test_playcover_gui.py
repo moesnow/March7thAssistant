@@ -1,4 +1,4 @@
-"""设置页的 PlayCover 卡片：macOS 的三张运行方式卡片和环境检查卡片。环境用假对象。"""
+"""设置页的 PlayCover 卡片：macOS 运行方式选择和环境检查。环境用假对象。"""
 from types import SimpleNamespace
 
 import pytest
@@ -26,10 +26,10 @@ def mac_chooser(qtbot, monkeypatch):
     return make
 
 
-def test_mac_chooser_keeps_three_cards_and_explains_local_client(mac_chooser):
+def test_mac_chooser_keeps_playcover_and_explains_local_client(mac_chooser):
     chooser, connection = mac_chooser()
-    assert list(chooser.cards) == ["playcover", "cloud", "adb"]
-    # 沿用旧配置（本地客户端）时三张卡片都不选中，并说明原因。
+    assert list(chooser.cards) == ["playcover", "cloud", "adb", "netease"]
+    # 沿用旧配置（本地客户端）时所有卡片都不选中，并说明原因。
     assert not any(card.isSelected() for card in chooser.cards.values())
     assert not chooser.errorLabel.isHidden() and "本地客户端" in chooser.errorLabel.text()
     assert [pill.text() for pill in chooser.cards["playcover"].tags] == [tr("实验性"), tr("仅 Apple Silicon")]
@@ -95,11 +95,12 @@ def test_environment_card_waits_for_running_task(qtbot):
     assert not card.isBusy() and calls == []
 
 
-def test_account_card_displays_playcover_name():
+@pytest.mark.parametrize("mode,name", [("playcover", "PlayCover"), ("netease", "网易云游戏")])
+def test_account_card_displays_backend_name(mode, name):
     from app.content.account_model import AccountModel
     model = SimpleNamespace(
-        config=SimpleNamespace(control_backend="playcover", cloud_game_enable=False),
+        config=SimpleNamespace(control_backend=mode, cloud_game_enable=False),
         editing=lambda: None,
         _logged=None,
     )
-    assert AccountModel.card(model) == (0, tr("开拓者"), tr("PlayCover"), "")
+    assert AccountModel.card(model) == (0, tr("开拓者"), tr(name), "")

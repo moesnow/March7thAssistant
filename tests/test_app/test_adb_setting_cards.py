@@ -41,8 +41,8 @@ def test_chooser_updates_from_existing_cloud_config(settings_page):
     interface, config, path = settings_page
     config.set_values({"cloud_game_enable": True})
     chooser = interface.pages["run_mode"].chooser
-    # macOS 上 PlayCover 占用本地客户端的位置，始终是三张卡片。
-    assert list(chooser.cards) == ["playcover" if sys.platform == "darwin" else "local", "cloud", "adb"]
+    # macOS 上 PlayCover 占用本地客户端的位置，网易云游戏在各平台独立显示。
+    assert list(chooser.cards) == ["playcover" if sys.platform == "darwin" else "local", "cloud", "adb", "netease"]
     assert chooser.cards["cloud"].isSelected()
     before = path.read_bytes()
     chooser.refresh()
@@ -624,11 +624,11 @@ def test_settings_page_has_single_connection_tab(settings_page):
     assert interface.categoryList.items["run_mode"].text() == "运行方式"
     if sys.platform == "darwin":
         # 配置仍是本地客户端：macOS 不显示这张卡片，提示用户重新选择。
-        assert set(page.chooser.cards) == {"adb", "cloud", "playcover"}
+        assert set(page.chooser.cards) == {"adb", "cloud", "playcover", "netease"}
         assert not any(card.isSelected() for card in page.chooser.cards.values())
         assert "本地客户端" in page.chooser.errorLabel.text() and not page.chooser.errorLabel.isHidden()
     else:
-        assert set(page.chooser.cards) == {"adb", "cloud", "local"}
+        assert set(page.chooser.cards) == {"adb", "cloud", "local", "netease"}
         assert page.chooser.cards["local"].isSelected()
         assert page.chooser.errorLabel.isHidden()
     assert page.views["adb"].isAncestorOf(page.host.adbDeviceCard)

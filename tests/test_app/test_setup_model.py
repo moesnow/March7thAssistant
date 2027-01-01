@@ -122,6 +122,21 @@ def test_setup_selection_and_saved_backend_warnings(editable, monkeypatch):
     assert model.backend() == target
 
 
+def test_netease_model_persists_touch_mode_and_returns_to_official_cloud(editable):
+    model = editable.setupModel
+    model.begin(False)
+    browser = cfg.browser_type
+    assert model.set_backend("netease").ok
+    assert cfg.control_backend == "netease" and cfg.ui_profile == "touch_720"
+    assert set(model._available()) == {"power", "daily", "reward", "echo"}
+    assert "网易" in model.step_text("game")[0]
+    current = model.netease_headless()
+    assert model.set_netease_headless(not current).ok
+    assert cfg.browser_headless_enable is not current and cfg.browser_type == browser
+    assert model.set_backend("cloud").ok
+    assert not cfg.control_backend and cfg.cloud_game_enable and cfg.ui_profile == "pc_1080"
+
+
 def test_unchanged_steps_and_failed_writes(editable, qtbot, tmp_path, monkeypatch):
     import copy
     from pathlib import Path

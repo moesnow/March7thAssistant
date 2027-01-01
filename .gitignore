@@ -211,6 +211,8 @@ smtp_temp.bin
 
 # cloud game support
 /3rdparty/WebBrowser
+**/netease_cloud/
+**/netease-state*.json
 
 # Genshin_StarRail_fps_unlocker
 /3rdparty/Genshin_StarRail_fps_unlocker

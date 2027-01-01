@@ -223,7 +223,9 @@ class TestAnnouncementCommentAndCoexistence:
         with pytest.raises(ValueError, match="超出安全上限"):
             announcement_manifest.embed_announcements_comment(huge_body, ann_m)
 
-    def test_cli_validate_attach_and_verify_empty_repo_config(self, tmp_path: Path):
+    def test_cli_validate_attach_and_verify_empty_repo_config(self, tmp_path: Path, monkeypatch):
+        # 与管道读写使用的 UTF-8 一致，避免 Windows 子进程以 cp1252 输出中文。
+        monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
         res = subprocess.run(
             [sys.executable, str(ANNOUNCEMENT_SCRIPT), "validate", "--announcements", str(REPO_ANNOUNCEMENTS_FILE)],
             capture_output=True, text=True, encoding="utf-8", check=False,

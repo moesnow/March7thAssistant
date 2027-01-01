@@ -8,7 +8,7 @@ from module.automation.input_base import input_deadline, input_deadline_reached,
 from module.logger import log
 from module.screen import screen
 from tasks.base.task_steps import FATAL_GAME_ERRORS, optional_reward
-from tasks.touch.daily import DailyTrainingError, REWARD_CLOSE_CROP, REWARD_POPUP, REWARD_POPUP_CROP
+from tasks.touch.daily import DailyTrainingError, REWARD_CLOSE_CROP, item_reward_visible
 from utils.pause import pause_ctl
 
 
@@ -55,7 +55,7 @@ def _wait(probe, message, timeout=15):
 
 
 def _reward_visible():
-    return auto.find_element(REWARD_POPUP, "image", 0.9, crop=REWARD_POPUP_CROP)
+    return item_reward_visible(auto)
 
 
 def _synthesis_response():

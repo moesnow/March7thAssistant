@@ -12,6 +12,7 @@
   - [后台运行](/assets/docs/Background.md)
   - [桌面分身](/assets/docs/DesktopTwin.md)
   - [PlayCover（macOS）](/assets/docs/PlayCover.md)
+  - [网易云游戏](/assets/docs/NeteaseCloud.md)
   - [Docker 部署](/assets/docs/Docker.md)
   - [Termux 安卓部署](/assets/docs/Termux.md)
 - **参与项目**

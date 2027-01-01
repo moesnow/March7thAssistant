@@ -50,8 +50,7 @@ class MessageNotVisible(RewardError):
 
 
 def _confirm_item_reward():
-    if not auto.find_element(daily.REWARD_POPUP, "image", 0.9, crop=daily.REWARD_POPUP_CROP,
-                             max_retries=15, retry_delay=0.25):
+    if not daily.item_reward_visible(auto, max_retries=15):
         raise RewardError("领取结果未确认（未出现获得物品）")
 
 
@@ -128,7 +127,7 @@ def _claim_srpass_tab(tab, label):
     deadline = time.monotonic() + 16
     confirmed = False
     while time.monotonic() < deadline:
-        if auto.find_element(daily.REWARD_POPUP, "image", 0.9, crop=daily.REWARD_POPUP_CROP):
+        if daily.item_reward_visible(auto):
             if not confirmed:
                 log.info(f"已领取无名勋礼{label}")
                 confirmed = True
@@ -225,7 +224,7 @@ def _finish_message():
     deadline = time.monotonic() + 65
     finished_frames = 0
     while time.monotonic() < deadline:
-        if auto.find_element(daily.REWARD_POPUP, "image", 0.9, crop=daily.REWARD_POPUP_CROP):
+        if daily.item_reward_visible(auto):
             log.info("已领取短信奖励")
             return True
         if _message_pending():
@@ -307,7 +306,7 @@ def claim_messages():
                     completed += 1
                     if result and not close_sms_receipt(
                         _close_item_reward,
-                        lambda: auto.find_element(daily.REWARD_POPUP, "image", 0.9, crop=daily.REWARD_POPUP_CROP),
+                        lambda: daily.item_reward_visible(auto),
                     ):
                         log.warning("已确认短信奖励到账，弹窗仍未关闭，停止本次短信处理")
                         break

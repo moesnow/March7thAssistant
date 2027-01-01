@@ -7,6 +7,7 @@ from app.card.switchsettingcard1 import SwitchSettingCard1
 from app.card.game_path_setting_card import GamePathSettingCard
 from app.card.adb_setting_cards import AdbDeviceCard, AdbEnvironmentCard, AdbGameClientCard, AdbStatusCard, AdbAdvancedCard
 from app.card.playcover_setting_cards import PlayCoverEnvironmentCard
+from app.card.netease_setting_cards import NeteaseLoginCard, NeteaseStateCard
 from app.card.rangesettingcard1 import RangeSettingCard1
 from app.card.pushsettingcard1 import PushSettingCardEval
 from app.card.expandable_switch_setting_card import ExpandableSwitchSettingCard, ExpandableComboBoxSettingCard
@@ -192,6 +193,16 @@ def build(host):
     host.playCoverEnvironmentCard = PlayCoverEnvironmentCard(
         blocker=lambda: block_while_running(host.window, tr("环境检查会连接游戏，请等任务结束后再检查")),
         parent=host.card_parent)
+    netease_blocker = lambda: block_while_running(host.window, tr("请先结束任务，再准备网易登录或导入登录态"))
+    host.neteaseLoginCard = NeteaseLoginCard(parent=host.card_parent, blocker=netease_blocker)
+    host.neteaseStateCard = NeteaseStateCard(parent=host.card_parent, blocker=netease_blocker)
+    host.neteaseStateCard.stateChanged.connect(host.neteaseLoginCard.refresh)
+    host.neteaseStartTimeoutCard = RangeSettingCard1(
+        "netease_cloud_start_timeout", [30, 900], UiIcon.CLOCK, tr("启动和手动登录等待时间（秒）"),
+        tr("准备登录和等待播放器启动的时间；排队另行计时"), parent=host.card_parent)
+    host.neteaseQueueTimeoutCard = RangeSettingCard1(
+        "netease_cloud_queue_timeout", [1, 3600], UiIcon.HOURGLASS, tr("网易最大排队时间（秒）"),
+        tr("超过上限停止本次任务，不购买时长或会员"), parent=host.card_parent)
     def refresh_mouse_protection_option(*_args):
         twin = in_desktop_twin()
         host.localControlModeCard.setDisabled(twin)

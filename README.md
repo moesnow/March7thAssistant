@@ -36,6 +36,7 @@
 - **日常**：清体力、每日实训、领取奖励、委托、锄大地
 - **周常**：历战余响、模拟宇宙、差分宇宙、货币战争、混沌回忆、虚构叙事、末日幻影
 - **云·星穹铁道**：支持后台运行、无窗口运行和 [Docker](https://m7a.top/docs/#/assets/docs/Docker) 运行
+- **网易云游戏（实验性）**：独立运行方式，支持普通区安卓版的触屏日常、登录态迁移和无窗口部署，见 [配置与部署说明](assets/docs/NeteaseCloud.md)
 - **安卓版**：直接安装在手机上，支持**免授权「网页版」**（App 内打开官服云·星穹铁道网页版，不用 Shizuku / Root）与**后台虚拟屏**两种方式，支持日常、每日实训和清体力，详见 [安卓版使用教程](https://m7a.top/docs/#/assets/docs/Android)
 - **macOS 版**：Apple 芯片的 Mac 直接安装，可以用云·星穹铁道（系统内置 WebKit，不用另装浏览器）、PlayCover 或 ADB 连接的安卓设备运行，支持应用内自动更新，详见 [使用教程](https://m7a.top/docs/#/assets/docs/Tutorial?id=macos)
 - **多账号轮流**：Windows 本地客户端可以添加多个账号，按顺序轮流完成任务；国服官服直接在游戏登录框里换号，定时计划和 `m7a.exe --account` 也能按账号运行，详见 [功能与设置详解](https://m7a.top/docs/#/assets/docs/Reference?id=账号与多账号轮流)

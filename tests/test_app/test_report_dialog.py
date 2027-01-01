@@ -321,6 +321,8 @@ def test_environment_line_skips_client_for_cloud_game():
     environment = {**ENVIRONMENT, "game": {"run_mode": "cloud", "client": "cloud"}}
     assert report.environment_text(environment) == "Windows 11 26100 · 2560×1440 150% · 云·星穹铁道 · 小助手 2026.12.9"
     assert report.environment_text({}) == "读不到电脑信息"
+    environment["game"] = {"run_mode": "netease", "client": "unknown"}
+    assert "网易云游戏" in report.environment_text(environment)
 
 
 def test_open_report_without_runs_explains(window, backend):

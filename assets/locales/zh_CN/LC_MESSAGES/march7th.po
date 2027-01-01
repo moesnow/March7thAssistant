@@ -14980,3 +14980,291 @@ msgstr "关闭"
 #: utils/christmas.py:8
 msgid "圣诞节"
 msgstr "圣诞节"
+
+#: app/card/netease_setting_cards.py:30
+msgid "登录准备失败，请检查 Chrome / Chromium、驱动和网络后重试"
+msgstr "登录准备失败，请检查 Chrome / Chromium、驱动和网络后重试"
+
+#: app/card/netease_setting_cards.py:42
+msgid "网易云游戏登录准备"
+msgstr "网易云游戏登录准备"
+
+#: app/card/netease_setting_cards.py:45
+msgid "在浏览器中完成登录"
+msgstr "在浏览器中完成登录"
+
+#: app/card/netease_setting_cards.py:46
+msgid "正在打开浏览器…"
+msgstr "正在打开浏览器…"
+
+#: app/card/netease_setting_cards.py:48
+msgid ""
+"准备过程会进入普通区并使用免费时长。请先登录网易账号，再手动登录游戏。\n"
+"输入手机号后选择“密码登录”；小助手不会输入密码或发送验证码。"
+msgstr ""
+"准备过程会进入普通区并使用免费时长。请先登录网易账号，再手动登录游戏。\n"
+"输入手机号后选择“密码登录”；小助手不会输入密码或发送验证码。"
+
+#: app/card/netease_setting_cards.py:51
+msgid "完成并关闭浏览器"
+msgstr "完成并关闭浏览器"
+
+#: app/card/netease_setting_cards.py:84
+msgid "正在保存登录态并关闭浏览器…"
+msgstr "正在保存登录态并关闭浏览器…"
+
+#: app/card/netease_setting_cards.py:92
+msgid "登录准备"
+msgstr "登录准备"
+
+#: app/card/netease_setting_cards.py:94
+msgid "打开浏览器准备登录"
+msgstr "打开浏览器准备登录"
+
+#: app/card/netease_setting_cards.py:101
+msgid "已保存登录态；启动时会检查是否有效"
+msgstr "已保存登录态；启动时会检查是否有效"
+
+#: app/card/netease_setting_cards.py:102
+msgid "首次使用请手动登录网易和游戏账号，完成后自动保存在本机"
+msgstr "首次使用请手动登录网易和游戏账号，完成后自动保存在本机"
+
+#: app/card/netease_setting_cards.py:117
+msgid "登录态迁移"
+msgstr "登录态迁移"
+
+#: app/card/netease_setting_cards.py:118
+msgid "仅在自己的设备间导入、导出；此文件可以登录账号，请勿分享或上传 GitHub"
+msgstr "仅在自己的设备间导入、导出；此文件可以登录账号，请勿分享或上传 GitHub"
+
+#: app/card/netease_setting_cards.py:120
+msgid "导入"
+msgstr "导入"
+
+#: app/card/netease_setting_cards.py:135
+msgid "导入网易登录态"
+msgstr "导入网易登录态"
+
+#: app/card/netease_setting_cards.py:142
+msgid "无法保存登录态，请检查数据目录的写入权限"
+msgstr "无法保存登录态，请检查数据目录的写入权限"
+
+#: app/card/netease_setting_cards.py:147
+msgid "导入完成"
+msgstr "导入完成"
+
+#: app/card/netease_setting_cards.py:147
+msgid "已保存到当前数据目录，下次启动生效"
+msgstr "已保存到当前数据目录，下次启动生效"
+
+#: app/card/netease_setting_cards.py:150
+msgid "导出网易登录态"
+msgstr "导出网易登录态"
+
+#: app/card/netease_setting_cards.py:159
+msgid "无法写入登录态文件，请选择其他位置"
+msgstr "无法写入登录态文件，请选择其他位置"
+
+#: app/card/netease_setting_cards.py:163
+msgid "导出完成"
+msgstr "导出完成"
+
+#: app/card/netease_setting_cards.py:163
+msgid "请妥善保管登录态文件"
+msgstr "请妥善保管登录态文件"
+
+#: app/content/backend.py:28
+msgid "网易云游戏"
+msgstr "网易云游戏"
+
+#: app/content/backend.py:50
+msgid "在浏览器中运行安卓版游戏，支持触屏日常任务。"
+msgstr "在浏览器中运行安卓版游戏，支持触屏日常任务。"
+
+#: app/content/settings/run_mode.py:196
+msgid "请先结束任务，再准备网易登录或导入登录态"
+msgstr "请先结束任务，再准备网易登录或导入登录态"
+
+#: app/content/settings/run_mode.py:201
+msgid "启动和手动登录等待时间（秒）"
+msgstr "启动和手动登录等待时间（秒）"
+
+#: app/content/settings/run_mode.py:202
+msgid "准备登录和等待播放器启动的时间；排队另行计时"
+msgstr "准备登录和等待播放器启动的时间；排队另行计时"
+
+#: app/content/settings/run_mode.py:204
+msgid "网易最大排队时间（秒）"
+msgstr "网易最大排队时间（秒）"
+
+#: app/content/settings/run_mode.py:205
+msgid "超过上限停止本次任务，不购买时长或会员"
+msgstr "超过上限停止本次任务，不购买时长或会员"
+
+#: app/content/setup_model.py:426
+msgid "网易普通区"
+msgstr "网易普通区"
+
+#: app/main_window.py:2185
+msgid "运行任务时会自动进入网易云游戏；首次使用请到“设置 → 运行方式 → 网易云游戏”完成登录准备"
+msgstr "运行任务时会自动进入网易云游戏；首次使用请到“设置 → 运行方式 → 网易云游戏”完成登录准备"
+
+#: app/main_window.py:2186
+msgid "网易云游戏随任务启动"
+msgstr "网易云游戏随任务启动"
+
+#: app/setup/steps.py:30
+msgid "通过浏览器运行网易普通区的安卓版，可无窗口运行并保存登录态"
+msgstr "通过浏览器运行网易普通区的安卓版，可无窗口运行并保存登录态"
+
+#: app/setup/steps.py:31
+msgid "实验性功能，支持清体力、每日实训、领取奖励、历战余响和兑换码"
+msgstr "实验性功能，支持清体力、每日实训、领取奖励、历战余响和兑换码"
+
+#: app/setup/steps.py:32
+msgid "首次使用需手动登录网易和游戏账号；运行会消耗免费时长，不自动购买"
+msgstr "首次使用需手动登录网易和游戏账号；运行会消耗免费时长，不自动购买"
+
+#: app/setup/steps.py:423
+msgid "先完成登录准备，再启用无窗口运行"
+msgstr "先完成登录准备，再启用无窗口运行"
+
+#: app/setup/steps.py:425
+msgid "需要 Chrome / Chromium，发布包也可使用集成 Chrome；首次准备可能下载驱动"
+msgstr "需要 Chrome / Chromium，发布包也可使用集成 Chrome；首次准备可能下载驱动"
+
+#: app/setup/steps.py:426
+msgid "点击登录准备会进入普通区并使用免费时长；请手动完成游戏登录并进入主界面"
+msgstr "点击登录准备会进入普通区并使用免费时长；请手动完成游戏登录并进入主界面"
+
+#: app/setup/steps.py:427
+msgid "输入网易手机号后选择“密码登录”，不要点击会发送验证码的“下一步”"
+msgstr "输入网易手机号后选择“密码登录”，不要点击会发送验证码的“下一步”"
+
+#: app/setup/steps.py:428
+msgid "服务器或 Docker 可导入自己导出的登录态，无需保存密码"
+msgstr "服务器或 Docker 可导入自己导出的登录态，无需保存密码"
+
+#: app/setup/steps.py:524
+msgid "准备网易云游戏"
+msgstr "准备网易云游戏"
+
+#: app/setup/steps.py:532
+msgid "使用网易普通区的安卓版；登录态独立保存在本机。"
+msgstr "使用网易普通区的安卓版；登录态独立保存在本机。"
+
+#: module/automation/automation.py:341
+msgid "网易云游戏截图超时，请检查播放器、登录态和网络"
+msgstr "网易云游戏截图超时，请检查播放器、登录态和网络"
+
+#: module/config/platform.py:96
+msgid "无效的 control_backend：{value}，可选值为 local、cloud、adb、playcover、netease"
+msgstr "无效的 control_backend：{value}，可选值为 local、cloud、adb、playcover、netease"
+
+#: module/game/__init__.py:31
+msgid "网易安卓版不支持「{task}」，请使用触屏日常任务"
+msgstr "网易安卓版不支持「{task}」，请使用触屏日常任务"
+
+#: module/game/netease_cloud.py:143
+msgid "已结束网易登录准备"
+msgstr "已结束网易登录准备"
+
+#: module/game/netease_cloud.py:151
+msgid "网易浏览器连接失败，请检查网络、Chrome / Chromium 和驱动后重试"
+msgstr "网易浏览器连接失败，请检查网络、Chrome / Chromium 和驱动后重试"
+
+#: module/game/netease_cloud.py:187
+msgid "网易启动视口异常 {viewport}，已停止进入游戏"
+msgstr "网易启动视口异常 {viewport}，已停止进入游戏"
+
+#: module/game/netease_cloud.py:302
+msgid "请在浏览器中登录网易账号。输入手机号后选择“密码登录”。登录后将进入普通区并使用免费时长。"
+msgstr "请在浏览器中登录网易账号。输入手机号后选择“密码登录”。登录后将进入普通区并使用免费时长。"
+
+#: module/game/netease_cloud.py:305
+msgid "播放器已打开。请手动完成游戏内登录并进入主界面，再点击“完成并关闭浏览器”。"
+msgstr "播放器已打开。请手动完成游戏内登录并进入主界面，再点击“完成并关闭浏览器”。"
+
+#: module/game/netease_cloud.py:312
+msgid "网易登录准备已超时，浏览器已关闭。需要时可重新打开"
+msgstr "网易登录准备已超时，浏览器已关闭。需要时可重新打开"
+
+#: module/game/netease_cloud.py:317
+msgid "网易登录窗口已关闭或连接失败，请重新打开登录准备"
+msgstr "网易登录窗口已关闭或连接失败，请重新打开登录准备"
+
+#: module/game/netease_cloud.py:348
+msgid "网易星铁排队超时，请稍后重试"
+msgstr "网易星铁排队超时，请稍后重试"
+
+#: module/game/netease_cloud.py:368
+msgid "网易登录态已失效，请在设置 › 运行方式 › 网易云游戏中重新准备登录或导入登录态"
+msgstr "网易登录态已失效，请在设置 › 运行方式 › 网易云游戏中重新准备登录或导入登录态"
+
+#: module/game/netease_cloud.py:391
+msgid "网易星铁未能在时限内输出连续视频帧，请检查登录、排队或网络"
+msgstr "网易星铁未能在时限内输出连续视频帧，请检查登录、排队或网络"
+
+#: module/game/netease_cloud.py:425
+msgid "未能确认网易普通区已选中，已停止进入游戏"
+msgstr "未能确认网易普通区已选中，已停止进入游戏"
+
+#: module/game/netease_cloud.py:430
+msgid "网易剩余免费时长不足 1 分钟，已停止进入，请恢复免费时长后重试"
+msgstr "网易剩余免费时长不足 1 分钟，已停止进入，请恢复免费时长后重试"
+
+#: module/game/netease_cloud.py:433
+msgid "未能读取网易剩余免费时长，停止进入游戏"
+msgstr "未能读取网易剩余免费时长，停止进入游戏"
+
+#: module/game/netease_cloud.py:441
+msgid "网易免费时长已用完或不足，请在时长恢复后重试"
+msgstr "网易免费时长已用完或不足，请在时长恢复后重试"
+
+#: module/game/netease_cloud.py:442
+msgid "网易提示操作过于频繁，已停止本次进入，请稍后重试"
+msgstr "网易提示操作过于频繁，已停止本次进入，请稍后重试"
+
+#: module/game/netease_cloud.py:443
+msgid "网易播放器连接中断，重连次数已用完，请检查网络后重试"
+msgstr "网易播放器连接中断，重连次数已用完，请检查网络后重试"
+
+#: module/game/netease_cloud.py:514
+msgid "网易播放器未恢复横屏 16:9（视口 {viewport}，显示 {display}，视频 {video}），已停止输入"
+msgstr "网易播放器未恢复横屏 16:9（视口 {viewport}，显示 {display}，视频 {video}），已停止输入"
+
+#: module/game/netease_cloud.py:640
+msgid "网易播放器的目标位置被网页浮层遮挡，已停止输入，请关闭浮层后重试"
+msgstr "网易播放器的目标位置被网页浮层遮挡，已停止输入，请关闭浮层后重试"
+
+#: module/game/netease_cloud.py:731
+msgid "网易星铁尚未进入主界面，请检查游戏内是否需要登录或更新"
+msgstr "网易星铁尚未进入主界面，请检查游戏内是否需要登录或更新"
+
+#: module/game/netease_session.py:34
+msgid "网易浏览器正在使用中，请先结束任务或关闭登录准备窗口"
+msgstr "网易浏览器正在使用中，请先结束任务或关闭登录准备窗口"
+
+#: module/game/netease_session.py:57
+msgid "登录态格式无效或缺少网易登录信息，请重新登录后导出"
+msgstr "登录态格式无效或缺少网易登录信息，请重新登录后导出"
+
+#: module/game/netease_session.py:69
+msgid "无法读取网易登录态，请选择有效的 state.json 或重新登录"
+msgstr "无法读取网易登录态，请选择有效的 state.json 或重新登录"
+
+#: module/content_pages.py:31
+msgid "浏览器运行"
+msgstr "浏览器运行"
+
+#: app/pages/run_mode.py:16
+msgid "触屏日常"
+msgstr "触屏日常"
+
+#: app/pages/run_mode.py:19
+msgid "通过网易云游戏普通区运行安卓版，支持清体力、每日实训、领奖、历战余响和兑换码。"
+msgstr "通过网易云游戏普通区运行安卓版，支持清体力、每日实训、领奖、历战余响和兑换码。"
+
+#: module/game/netease_cloud.py:199
+msgid "当前页面不是网易云游戏，已停止导入登录态，请检查浏览器页面"
+msgstr "当前页面不是网易云游戏，已停止导入登录态，请检查浏览器页面"
