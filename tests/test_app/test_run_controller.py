@@ -282,3 +282,14 @@ class TestOverlayMonitorLifecycle:
         iface._overlay_timer = None
         iface._syncOverlayMonitor()
 
+    def test_unbound_methods_tolerate_stub_without_sync_overlay_monitor(self, qapp):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from app.content.run_controller import RunController
+
+        stub = SimpleNamespace(_pause_supported=True, _task_status="running", changed=Mock())
+        RunController._updateFinishedStatus(stub, 0)
+        assert stub._pause_supported is False
+        assert stub._task_status == "completed"
+        stub.changed.emit.assert_called_once()
+

@@ -46,6 +46,13 @@ class _TaskSequence:
     finished: bool = False
 
 
+def _sync_overlay_monitor(controller):
+    """兼容单测用 SimpleNamespace 调用未绑定 RunController 方法的场景。"""
+    sync = getattr(controller, "_syncOverlayMonitor", None)
+    if callable(sync):
+        sync()
+
+
 class RunController(QObject):
     """主窗口持有的运行控制器，切页与切换语言均保留同一实例。"""
 
@@ -183,7 +190,7 @@ class RunController(QObject):
         self._overlay_timer = QTimer(self)
         self._overlay_timer.setInterval(150)
         self._overlay_timer.timeout.connect(self._updateLogOverlay)
-        self._syncOverlayMonitor()
+        _sync_overlay_monitor(self)
 
     def _needsOverlayMonitor(self) -> bool:
         if not self._hasActiveStartedProcess():
@@ -213,7 +220,7 @@ class RunController(QObject):
         cfg.set_value('log_overlay_enable', enabled)
         if not enabled:
             self._hideLogOverlay()
-        self._syncOverlayMonitor()
+        _sync_overlay_monitor(self)
 
     def reloadConfigState(self):
         self.updateHotkey()
@@ -222,7 +229,7 @@ class RunController(QObject):
         self.changed.emit()
         if not enabled:
             self._hideLogOverlay()
-        self._syncOverlayMonitor()
+        _sync_overlay_monitor(self)
 
     def setDetectedUpdateVersion(self, version: str | None):
         self.detected_update_version = version or None
@@ -291,7 +298,7 @@ class RunController(QObject):
         # 先同步暂停状态（按钮/状态栏/悬浮窗徽章），与是否显示悬浮窗无关
         self._syncPauseState()
         if not self._needsOverlayMonitor():
-            self._syncOverlayMonitor()
+            _sync_overlay_monitor(self)
             self._hideLogOverlay()
             return
         if sys.platform != 'win32' or not self._log_overlay:
@@ -1038,7 +1045,7 @@ class RunController(QObject):
             self._armTaskTimeout(proc, timeout)
 
             proc.start(executable_path, args_list)
-            self._syncOverlayMonitor()
+            _sync_overlay_monitor(self)
             return
         # 否则作为内置任务处理
         # 非定时触发的手动/内置任务，清除 pending meta
@@ -1092,7 +1099,7 @@ class RunController(QObject):
         self.appendLog("========== 开始任务: {} ==========".format(self._external_task_name) + "\n")
         self._setRunningStatus(self._external_task_name)
         self._syncPauseUi()
-        self._syncOverlayMonitor()
+        _sync_overlay_monitor(self)
 
     def finishExternalTask(self, exit_code=0, user_stopped=None):
         """结束当前 GUI 进程内运行的外部任务，并更新日志页状态。"""
@@ -1122,7 +1129,7 @@ class RunController(QObject):
         self._external_task_user_initiated_stop = False
         self.current_task = None
         self._hideLogOverlay()
-        self._syncOverlayMonitor()
+        _sync_overlay_monitor(self)
         self._updateFinishedStatus(effective_exit_code)
         sequence = self._task_sequence
         sequence.succeeded = effective_exit_code == 0
@@ -1235,7 +1242,7 @@ class RunController(QObject):
         self.appendLog(f"命令: {executable_path} {' '.join(arguments)}\n")
         self._armTaskTimeout(proc, timeout)
         proc.start(executable_path, arguments)
-        self._syncOverlayMonitor()
+        _sync_overlay_monitor(self)
 
         # self.appendLog("-" * 117 + "\n")
 
@@ -1910,7 +1917,7 @@ class RunController(QObject):
             if self.process is process:
                 self.process = None
             process.deleteLater()
-        self._syncOverlayMonitor()
+        _sync_overlay_monitor(self)
 
         blocked_launches = []
         while next_chain_task:
@@ -2093,7 +2100,7 @@ class RunController(QObject):
             return
         self._updateFinishedStatus(-1)
         self._hideLogOverlay()
-        self._syncOverlayMonitor()
+        _sync_overlay_monitor(self)
 
     def _post_action_label(self, action: str) -> str:
         """返回 post_action 的本地化标签"""
@@ -2143,7 +2150,7 @@ class RunController(QObject):
     def _updateFinishedStatus(self, exit_code, *, blocked=False):
         self._pause_supported = False
         self._task_status = "blocked" if blocked else "completed" if exit_code == 0 else "stopped"
-        self._syncOverlayMonitor()
+        _sync_overlay_monitor(self)
         self.changed.emit()
 
     def isTaskRunning(self):
