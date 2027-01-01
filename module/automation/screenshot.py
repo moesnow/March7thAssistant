@@ -1,4 +1,6 @@
 import sys
+import threading
+import weakref
 
 from PIL import Image
 from .background_input import GameWindowLost
@@ -6,6 +8,27 @@ from .windows_input import WindowsInputApi
 from module.config import cfg
 from module.config.platform import get_control_backend, get_ui_profile, is_touch_device
 from utils.memory_diagnostics import game_exit_message
+
+
+_mss_local = threading.local()
+_window_cache_lock = threading.Lock()
+_window_cache = {}
+
+
+def _safe_close_mss(sct):
+    try:
+        sct.close()
+    except Exception:
+        pass
+
+
+class _MssHolder:
+    def __init__(self, sct):
+        self.sct = sct
+        self.finalizer = weakref.finalize(self, _safe_close_mss, sct)
+
+    def close(self):
+        self.finalizer()
 
 
 class Screenshot:
@@ -42,14 +65,70 @@ class Screenshot:
             return (window.left + other_border, window.top + up_border, window.width - other_border - other_border, window.height - up_border - other_border)
 
     @staticmethod
+    def _is_cached_window_valid(window, title) -> bool:
+        if sys.platform != "win32":
+            return False
+        hwnd = getattr(window, "_hWnd", None)
+        if not isinstance(hwnd, int) or hwnd == 0:
+            return False
+        try:
+            import win32gui
+            return bool(
+                win32gui.IsWindow(hwnd)
+                and win32gui.IsWindowVisible(hwnd)
+                and win32gui.GetWindowText(hwnd) == title
+            )
+        except Exception:
+            return False
+
+    @staticmethod
+    def _clear_window_cache(title=None):
+        with _window_cache_lock:
+            if title is None:
+                _window_cache.clear()
+            else:
+                _window_cache.pop(title, None)
+
+    @staticmethod
+    def _get_mss_instance():
+        holder = getattr(_mss_local, "holder", None)
+        if holder is not None:
+            return holder.sct
+        import mss
+
+        factory = getattr(mss, "MSS", None) or mss.mss
+        sct = factory()
+        _mss_local.holder = _MssHolder(sct)
+        return sct
+
+    @staticmethod
+    def _close_thread_mss():
+        holder = getattr(_mss_local, "holder", None)
+        _mss_local.holder = None
+        if holder is not None:
+            holder.close()
+
+    @staticmethod
     def get_window(title):
         if get_control_backend(cfg) != "local":
             return False
+        if sys.platform == "win32":
+            with _window_cache_lock:
+                cached = _window_cache.get(title)
+            if cached is not None:
+                if Screenshot._is_cached_window_valid(cached, title):
+                    return cached
+                with _window_cache_lock:
+                    if _window_cache.get(title) is cached:
+                        _window_cache.pop(title, None)
         import pyautogui
         windows = pyautogui.getWindowsWithTitle(title)
         if windows:
             for window in windows:
                 if window.title == title:
+                    if sys.platform == "win32" and Screenshot._is_cached_window_valid(window, title):
+                        with _window_cache_lock:
+                            _window_cache[title] = window
                     return window
         return False
 
@@ -65,11 +144,21 @@ class Screenshot:
 
     @staticmethod
     def capture_screen_with_mss(region):
-        import mss
-
-        with mss.mss() as sct:
+        reused = getattr(_mss_local, "holder", None) is not None
+        sct = Screenshot._get_mss_instance()
+        try:
             screenshot = sct.grab(region)
-            return Image.frombytes('RGB', screenshot.size, screenshot.rgb)
+        except Exception:
+            Screenshot._close_thread_mss()
+            if not reused:
+                raise
+            sct = Screenshot._get_mss_instance()
+            try:
+                screenshot = sct.grab(region)
+            except Exception:
+                Screenshot._close_thread_mss()
+                raise
+        return Image.frombytes('RGB', screenshot.size, screenshot.rgb)
 
     @staticmethod
     def capture_window_background(hwnd, region, crop_params, offset=(0, 0)):
