@@ -510,3 +510,60 @@ def test_missing_regular_team_node_does_not_click_or_scroll(apocalyptic):
     assert apocalyptic.select_characters([['CastoriceGossamerFlutter', 0]], 'team1') is False
     auto.click_element.assert_not_called()
     auto.drag_mouse.assert_not_called()
+
+
+@pytest.mark.parametrize('first,recount,expected,calls', [
+    (3, None, 3, 1),      # 原色已确认满星，不复核
+    (2, None, 2, 1),      # 原色读到部分星数，不复核、不提为满星
+    (1, None, 1, 1),
+    (None, None, None, 1),  # 计数异常保持原有决策
+    (0, 3, 3, 2),         # 原色整排漏检，候选色同帧复核确认三金星
+    (0, 2, 0, 2),         # 复核不是三金星，保持 0 星继续挑战
+    (0, 1, 0, 2),
+    (0, 0, 0, 2),
+    (0, None, 0, 2),
+    (0, 5, 0, 2),         # 复核异常计数不相加、不误判满星
+])
+def test_judge_stars_recounts_only_zero_with_candidate_gold(apocalyptic, first, recount, expected, calls):
+    globals_ = apocalyptic.judge_stars.__func__.__globals__
+    auto = globals_['auto']
+    globals_['Screenshot'].get_window_region.return_value = (0, 0, 1920, 1080)
+    auto.find_element.side_effect = [first, recount]
+    assert apocalyptic.judge_stars((966, 948)) == expected
+    assert auto.find_element.call_count == calls
+    first_call = auto.find_element.call_args_list[0]
+    assert first_call.kwargs['pixel_bgr'] == [95, 198, 255]
+    if calls == 2:
+        recount_call = auto.find_element.call_args_list[1]
+        assert recount_call.kwargs['pixel_bgr'] == [125, 205, 245]
+        # 复核必须复用同一帧，避免转场画面与首次计数不一致。
+        assert recount_call.kwargs['take_screenshot'] is False
+        assert recount_call.kwargs['crop'] == first_call.kwargs['crop']
+
+
+@pytest.mark.parametrize('fixture,original,candidate', [
+    ('level_three_stars.png', 0, 3),
+    ('level_two_stars.png', 0, 2),
+    ('level_one_star.png', 0, 1),
+    ('level_zero_stars.png', 0, 0),
+])
+def test_star_fixtures_count_with_real_binarization(fixture, original, candidate):
+    # 裁图来自真实结算后主页的关卡卡片底部（278x123，与 judge_stars 裁剪一致），
+    # 只含星带区域。原固定金色在该环境整排漏检，候选金色计数与画面星数一致；
+    # 零星/一星裁图取自相邻关卡，证明复核不会串到旁边关卡的星。
+    import cv2
+    import numpy as np
+    from PIL import Image
+
+    from module.automation.automation import Automation
+    from utils.image_utils import ImageUtils
+
+    root = Path(__file__).parents[2]
+    template = ImageUtils.read_image(
+        str(root / 'assets/images/purefiction/star.png'), cv2.IMREAD_GRAYSCALE)
+    automation = object.__new__(Automation)
+    automation.screenshot = Image.open(root / 'tests/fixtures/apocalyptic' / fixture)
+    for pixel_bgr, expected in (([95, 198, 255], original), ([125, 205, 245], candidate)):
+        bw_map = automation.generate_black_white_map(pixel_bgr)
+        assert ImageUtils.count_template_matches(bw_map, template, 0.5) == expected
+    assert np.asarray(automation.screenshot).shape[:2] == (123, 278)
