@@ -3,6 +3,8 @@
 全部使用替身，不访问真实游戏与窗口管理器。
 """
 import os
+import socket
+import struct
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -10,7 +12,7 @@ from unittest.mock import Mock
 import pytest
 
 import module.game.linux as linux
-from utils.x11 import ensure_xauthority_file
+from utils import x11
 
 
 class FakeProc:
@@ -67,6 +69,20 @@ def make_game_window(xid=99, client_width=1920, client_height=1080, **kwargs):
     )
 
 
+def _make_xauthority(entries):
+    chunks = []
+    for family, addr, number, name, data in entries:
+        chunks.append(struct.pack(">H", family))
+        for value in (addr, number, name, data):
+            chunks.append(struct.pack(">H", len(value)))
+            chunks.append(value)
+    return b"".join(chunks)
+
+
+def _local_auth(number, cookie=b"cookie"):
+    return (256, socket.gethostname().encode(), number, b"MIT-MAGIC-COOKIE-1", cookie)
+
+
 def test_xauthority_fallback_creates_runtime_file(tmp_path, monkeypatch):
     home = tmp_path / "home"
     runtime = tmp_path / "run"
@@ -76,24 +92,67 @@ def test_xauthority_fallback_creates_runtime_file(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
 
-    ensure_xauthority_file()
+    x11.ensure_xauthority_file()
 
     path = os.environ["XAUTHORITY"]
     assert os.path.isfile(path)
     assert os.path.getsize(path) == 0
 
 
-def test_xauthority_fallback_uses_home_file_when_env_is_stale(tmp_path, monkeypatch):
+def test_xauthority_uses_home_file_when_env_is_stale(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     default = home / ".Xauthority"
-    default.write_bytes(b"")
+    default.write_bytes(_make_xauthority([_local_auth(b"1")]))
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XAUTHORITY", str(tmp_path / "missing"))
+    monkeypatch.setenv("DISPLAY", ":1")
 
-    ensure_xauthority_file()
+    x11.ensure_xauthority_file()
 
     assert os.environ["XAUTHORITY"] == str(default)
+
+
+def test_xauthority_normalizes_gnome_empty_display_number(tmp_path, monkeypatch):
+    source = tmp_path / ".mutter-Xwaylandauth.test"
+    host = socket.gethostname().encode()
+    source.write_bytes(_make_xauthority([
+        _local_auth(b""),
+        (65535, host, b"", b"MIT-MAGIC-COOKIE-1", b"cookie"),
+    ]))
+    home = tmp_path / "home"
+    runtime = tmp_path / "run"
+    home.mkdir()
+    runtime.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    monkeypatch.setenv("XAUTHORITY", str(source))
+    monkeypatch.setenv("DISPLAY", ":3")
+
+    x11.ensure_xauthority_file()
+
+    path = os.environ["XAUTHORITY"]
+    assert path != str(source)
+    assert _local_auth(b"3") in x11._read_auth_entries(path)
+
+
+def test_xauthority_discovers_gnome_mutter_file(tmp_path, monkeypatch):
+    runtime = tmp_path / "run"
+    runtime.mkdir()
+    source = runtime / ".mutter-Xwaylandauth.test"
+    source.write_bytes(_make_xauthority([_local_auth(b"")]))
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.delenv("XAUTHORITY", raising=False)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    monkeypatch.setenv("DISPLAY", ":4")
+
+    x11.ensure_xauthority_file()
+
+    path = os.environ["XAUTHORITY"]
+    assert path != str(source)
+    assert _local_auth(b"4") in x11._read_auth_entries(path)
 
 
 # ---------------------------------------------------------------------------
