@@ -69,6 +69,12 @@ class RunController(QObject):
     autoplotToggleRequested = Signal()
     # 线程安全的日志信号（用于从后台线程发送日志）
     logMessage = Signal(str)
+    _desktop_twin_hosting = False
+    _desktop_twin_game_only_hosting = False
+    _desktop_twin_session = None
+    _desktop_twin_viewport = None
+    _pause_supported = False
+    _log_overlay = None
 
     def __init__(self, parent=None):
         super().__init__(parent=parent)
@@ -144,6 +150,10 @@ class RunController(QObject):
         self._log_identity = None
         self._twin_log_server = None
         self._remote_log_source = "file"
+        self._desktop_twin_hosting = False
+        self._desktop_twin_game_only_hosting = False
+        self._desktop_twin_session = None
+        self._desktop_twin_viewport = None
         self._finish_skipped = False
         self._account_arg = None
         self._preview = ()
@@ -190,6 +200,8 @@ class RunController(QObject):
         cfg.set_value('log_overlay_enable', enabled)
         if not enabled:
             self._hideLogOverlay()
+        else:
+            self._updateLogOverlay()
 
     def reloadConfigState(self):
         self.updateHotkey()
@@ -262,6 +274,28 @@ class RunController(QObject):
         except Exception:
             return None
 
+    def setDesktopTwinViewport(self, viewport):
+        self._desktop_twin_viewport = viewport
+        if viewport is None:
+            self._hideLogOverlay()
+        else:
+            self._updateLogOverlay()
+
+    def updateLogOverlay(self):
+        self._updateLogOverlay()
+
+    def _getDesktopTwinOverlayTarget(self):
+        if self._desktop_twin_session is None or self._desktop_twin_viewport is None:
+            return None
+        target_fn = getattr(self._desktop_twin_viewport, "overlayTarget", None)
+        if not callable(target_fn):
+            return None
+        try:
+            return target_fn()
+        except RuntimeError:
+            self._desktop_twin_viewport = None
+            return None
+
     def _updateLogOverlay(self):
         # 先同步暂停状态（按钮/状态栏/悬浮窗徽章），与是否显示悬浮窗无关
         self._syncPauseState()
@@ -270,6 +304,22 @@ class RunController(QObject):
         if not self._overlay_enabled or not self._hasActiveStartedProcess():
             self._hideLogOverlay()
             return
+
+        set_owner = getattr(self._log_overlay, "set_owner_hwnd", None)
+        if self._desktop_twin_session is not None:
+            target = self._getDesktopTwinOverlayTarget()
+            if not target:
+                self._hideLogOverlay()
+                return
+            owner_hwnd, (x, y, w, h) = target
+            if callable(set_owner):
+                set_owner(owner_hwnd)
+            self._log_overlay.update_logical_geometry(x, y, w, h)
+            self._log_overlay.show_overlay()
+            return
+
+        if callable(set_owner):
+            set_owner(None)
 
         hwnd = self._getForegroundGameWindowHandle()
         if not hwnd:
@@ -584,11 +634,16 @@ class RunController(QObject):
         self.appendLog(reason + '\n')
         log.warning(reason)
 
+    def _accounts_active(self, model) -> bool:
+        from utils.desktop_twin import desktop_twin_accounts_active
+        return desktop_twin_accounts_active(model, twin_active=self._desktop_twin_session is not None)
+
     def _account_for(self, command):
         from module.accounts.runtime import IGNORED, ROTATABLE
         model = getattr(self.parent(), "accountModel", None)
         if model and model.binding_blocked():
             return None
+        active = self._accounts_active(model)
         if isinstance(command, dict):
             program = command.get("program", "self")
             if program != "self":
@@ -598,10 +653,10 @@ class RunController(QObject):
                 selected = command["account"]
                 if selected != "all":
                     return selected
-                return "all" if model and model.active() and task in ROTATABLE else None
+                return "all" if active and task in ROTATABLE else None
         else:
             task = command
-        return model.current() if model and model.active() and task not in IGNORED else None
+        return model.current() if active and task not in IGNORED else None
 
     def _account_problem(self, task):
         model = getattr(self.parent(), "accountModel", None)
@@ -611,7 +666,7 @@ class RunController(QObject):
         uid = task.get("account") if isinstance(task, dict) else None
         if not uid or uid == "all" or task.get("program", "self") not in ("self", "workflow"):
             return ""
-        if not model or not model.active() or not any(a.uid == uid for a in model.accounts()):
+        if not self._accounts_active(model) or not any(a.uid == uid for a in model.accounts()):
             return tr("指定的账号不可用，本次任务已跳过")
         return ""
 
@@ -621,7 +676,28 @@ class RunController(QObject):
             name = command.get("name") or command.get("args")
             threading.Thread(target=notif.notify, kwargs={"content": f"{name} · {problem}", "level": "error"},
                              daemon=True).start()
-        return problem or task_launch_block_reason(command, cfg, check_saved_config=check_saved_config)
+        return problem or task_launch_block_reason(
+            command, cfg, check_saved_config=check_saved_config,
+            desktop_twin_active=self._desktop_twin_session is not None,
+            desktop_twin_hosting=self._desktop_twin_game_only_hosting,
+        )
+
+    def _shouldUseDesktopTwin(self, task_id, *, is_workflow=False, is_external=False):
+        if getattr(self, "_desktop_twin_session", None) is None or is_external:
+            return False
+        if is_workflow:
+            return True
+        from utils.tasks import HOST_TASKS
+        return str(task_id) not in HOST_TASKS
+
+    def _createTaskProcess(self, use_desktop_twin):
+        if use_desktop_twin:
+            from app.tools.desktop_twin_process import DesktopTwinProcess
+            run_id = new_run_id()
+            proc = DesktopTwinProcess(self._desktop_twin_session, run_id, runs.run_file(run_id, ".control"), self)
+            proc._desktop_twin_session_id = self._desktop_twin_session.session_id
+            return proc
+        return QProcess(self)
 
     def _linkScheduledRun(self, process, arguments):
         # Windows 的未提权入口会在转交时自行分配编号。
@@ -631,7 +707,12 @@ class RunController(QObject):
             arguments.extend(["--account", self._account_arg])
         if self._pending_task_meta and self._pending_task_meta.get('_scheduled'):
             arguments.append('--scheduled')
-        if (sys.platform != 'win32' or is_user_admin()):
+        existing = getattr(process, "run_id", None)
+        if existing:
+            process._scheduled_run_id = existing
+            if '--run-id' not in arguments:
+                arguments.extend(['--run-id', existing])
+        elif (sys.platform != 'win32' or is_user_admin()):
             process._scheduled_run_id = new_run_id()
             arguments.extend(['--run-id', process._scheduled_run_id])
         else:
@@ -857,8 +938,14 @@ class RunController(QObject):
             timer.deleteLater()
         return timer is not None
 
-    def _schedulePostAction(self, action):
-        if in_desktop_twin():
+    def _schedulePostAction(self, action, *, desktop_twin=False):
+        is_twin = bool(
+            desktop_twin
+            or in_desktop_twin()
+            or self._desktop_twin_session is not None
+            or self._desktop_twin_game_only_hosting
+        )
+        if is_twin and action != "Exit":
             self.appendLog("桌面分身已跳过系统完成后操作\n")
             return
         self._cancelPendingPostAction()
@@ -871,6 +958,10 @@ class RunController(QObject):
             if self._pending_post_action_timer is not timer:
                 return
             self._cancelPendingPostAction()
+            if (is_twin or self._desktop_twin_game_only_hosting or self._desktop_twin_session is not None) and action != "Exit":
+                self.logMessage.emit("桌面分身已跳过系统完成后操作\n")
+                self.changed.emit()
+                return
             self.logMessage.emit(f"开始执行完成后操作: {label}\n")
             threading.Thread(target=self._perform_post_action, args=(action,), daemon=True).start()
             self.changed.emit()
@@ -939,7 +1030,14 @@ class RunController(QObject):
             self.clear_log()
             self.appendLog(f"========== 开始任务: {name} ==========\n")
 
-            proc = QProcess(self)
+            use_twin_fn = getattr(self, "_shouldUseDesktopTwin", None)
+            use_twin = (
+                use_twin_fn(None, is_workflow=workflow_launch, is_external=not workflow_launch)
+                if use_twin_fn is not None
+                else RunController._shouldUseDesktopTwin(self, None, is_workflow=workflow_launch, is_external=not workflow_launch)
+            )
+            create_proc_fn = getattr(self, "_createTaskProcess", None)
+            proc = create_proc_fn(use_twin) if create_proc_fn is not None else RunController._createTaskProcess(self, use_twin)
             self.process = proc
             # BetterGI（.NET 应用）启动时会调用 AllocateConsole 并将继承的标准
             # 句柄包装为同步 FileStream，与 QProcess 创建的 overlapped I/O 管道
@@ -1117,7 +1215,10 @@ class RunController(QObject):
         self._syncPauseUi()
 
         # 创建进程
-        self.process = QProcess(self)
+        use_twin_fn = getattr(self, "_shouldUseDesktopTwin", None)
+        use_twin = use_twin_fn(command) if use_twin_fn is not None else RunController._shouldUseDesktopTwin(self, command)
+        create_proc_fn = getattr(self, "_createTaskProcess", None)
+        self.process = create_proc_fn(use_twin) if create_proc_fn is not None else RunController._createTaskProcess(self, use_twin)
         self.process.setProcessChannelMode(QProcess.MergedChannels)
         self.process.readyReadStandardOutput.connect(self._onReadyRead)
         self.process.readyReadStandardError.connect(self._onReadyRead)
@@ -1279,9 +1380,11 @@ class RunController(QObject):
                         self.appendLog(f"发送停止清理指令失败: {e}\n")
                 self._killProcessTree(pid)
             else:
-                self.process.terminate()
-                # 等待一段时间，如果还没结束就强制杀死
-                QTimer.singleShot(3000, self._forceKillProcess)
+                target = self.process
+                target.terminate()
+                # 等待一段时间，如果还没结束就强制杀死（仅针对原进程对象且仍在运行时）
+                if target is self.process and target.state() == QProcess.Running:
+                    QTimer.singleShot(3000, lambda proc=target: self._forceKillProcess(proc))
 
     def stopOwnedTasksOnExit(self):
         if not self._hasActiveStartedProcess():
@@ -1317,6 +1420,12 @@ class RunController(QObject):
 
     def _killProcessTree(self, pid):
         """杀死进程树（包括所有子进程）"""
+        proc = getattr(self, "process", None)
+        twin_sid = getattr(proc, "_desktop_twin_session_id", None) if proc is not None else None
+        if isinstance(twin_sid, int) and not isinstance(twin_sid, bool):
+            proc.kill()
+            self.appendLog(f"已终止分身任务进程树 (PID: {pid})\n")
+            return
         try:
             if sys.platform == 'win32':
                 import subprocess as sp
@@ -1394,15 +1503,17 @@ class RunController(QObject):
                 except Exception:
                     pass
 
-    def _forceKillProcess(self):
+    def _forceKillProcess(self, target=None):
         """强制结束进程"""
-        if self.process and self.process.state() == QProcess.Running:
-            self.appendLog("强制终止进程...\n")
-            pid = self.process.processId()
-            if pid > 0:
-                self._killProcessTree(pid)
-            else:
-                self.process.kill()
+        proc = self.process if target is None else target
+        if proc is not self.process or not proc or proc.state() != QProcess.Running:
+            return
+        self.appendLog("强制终止进程...\n")
+        pid = proc.processId()
+        if pid > 0:
+            self._killProcessTree(pid)
+        else:
+            proc.kill()
 
     def _onTimeout(self, proc):
         """处理任务超时：如果 proc 仍是当前进程则标记并停止任务"""
@@ -1471,6 +1582,10 @@ class RunController(QObject):
 
     def _pauseControlPath(self):
         """暂停指令文件路径（CLI 通过环境变量 MARCH7TH_CONTROL_FILE 读取同一路径）。"""
+        proc = getattr(self, "process", None)
+        control_file = getattr(proc, "control_file", None) if proc is not None else None
+        if isinstance(control_file, (str, os.PathLike)) and str(control_file):
+            return os.path.abspath(os.fspath(control_file))
         name = f'pause-{os.getpid()}.json' if in_desktop_twin() else 'pause.json'
         return os.path.abspath(os.path.join(paths.cache_dir(), name))
 
@@ -1788,7 +1903,10 @@ class RunController(QObject):
                             try:
                                 if os.name == 'nt':
                                     command = ['taskkill', '/IM', proc_name, '/F']
-                                    if in_desktop_twin():
+                                    twin_sid = getattr(process, "_desktop_twin_session_id", None)
+                                    if isinstance(twin_sid, int) and not isinstance(twin_sid, bool):
+                                        command += ['/FI', f'SESSION eq {twin_sid}']
+                                    elif in_desktop_twin():
                                         from utils.windows_session import process_session_id
                                         command += ['/FI', f'SESSION eq {process_session_id()}']
                                     sp.run(command, capture_output=True, creationflags=sp.CREATE_NO_WINDOW)
@@ -1845,7 +1963,12 @@ class RunController(QObject):
                             self.appendLog('当前任务存在链式后续任务，已跳过完成后操作' + "\n")
                         else:
                             try:
-                                self._schedulePostAction(post_action)
+                                from_twin = bool(
+                                    getattr(process, "_desktop_twin_session_id", None) is not None
+                                    or self._desktop_twin_session is not None
+                                    or self._desktop_twin_game_only_hosting
+                                )
+                                self._schedulePostAction(post_action, desktop_twin=from_twin)
                             except Exception as e:
                                 self.appendLog(f"触发完成后操作失败: {e}\n")
                 except Exception:
@@ -2018,6 +2141,33 @@ class RunController(QObject):
             # 交回定时时跳过当前分钟，避免和分身实例重复触发同一时间槽。
             self._last_schedule_minute = QDateTime.currentDateTime().toSecsSinceEpoch() // 60
 
+    def setDesktopTwinGameOnlyHosting(self, active):
+        """同步单游戏窗口模式托管状态（连接中、已连接或断开待重连）。"""
+        self._desktop_twin_game_only_hosting = bool(active)
+        if not active:
+            self._desktop_twin_session = None
+        self.changed.emit()
+        self._updateLogOverlay()
+
+    def setDesktopTwinSession(self, session):
+        """绑定或解除当前已连接的单游戏窗口子会话。"""
+        self._desktop_twin_session = session
+        if session is not None:
+            self._desktop_twin_game_only_hosting = True
+        self.changed.emit()
+        self._updateLogOverlay()
+
+    def isDesktopTwinTaskRunning(self):
+        proc = getattr(self, "process", None)
+        return bool(proc is not None and getattr(proc, "_desktop_twin_session_id", None) is not None
+                    and proc.state() == QProcess.Running)
+
+    def stopDesktopTwinTask(self):
+        if not self.isDesktopTwinTaskRunning():
+            return False
+        self.stopTask(user_initiated=False)
+        return True
+
     def _notifyLaunchFailed(self):
         text = tr("计划未能启动，请查看运行日志") if self._pending_task_meta else tr("请检查日志后重试")
         self.launchNotice.emit(NoticeEvent.FAILED.level, text)
@@ -2162,7 +2312,7 @@ class RunController(QObject):
 
     def start_all(self):
         model = getattr(self.parent(), "accountModel", None)
-        if not model or not model.active() or not any(a.rotate for a in model.accounts()):
+        if not model or not self._accounts_active(model) or not any(a.rotate for a in model.accounts()):
             self.launchNotice.emit(NoticeLevel.WARNING, tr("当前没有可轮流运行的账号"))
             return False
         return self.parent()._onStartTask({"program": "self", "args": "main", "account": "all"})

@@ -595,13 +595,19 @@ class AccountModel(QObject):
             str(self.store.root if uid is None else self.store.path(uid, "state.yaml").parent)))
 
     def run(self, uid):
-        if self.binding_blocked() or not self.active() or self.busy() or self.store.account(uid) is None:
+        from utils.desktop_twin import desktop_twin_accounts_active
+        twin_active = getattr(self.parent(), "_desktop_twin_session", None) is not None
+        if (self.binding_blocked() or not desktop_twin_accounts_active(self, twin_active=twin_active)
+                or self.busy() or self.store.account(uid) is None):
             return Outcome(False, tr("此账号现在无法运行"))
         self.parent()._onStartTask({"program": "self", "args": "main", "account": uid})
         return Outcome(True)
 
     def run_all(self):
-        if self.binding_blocked() or not self.active() or self.busy() or not any(a.rotate for a in self.accounts()):
+        from utils.desktop_twin import desktop_twin_accounts_active
+        twin_active = getattr(self.parent(), "_desktop_twin_session", None) is not None
+        if (self.binding_blocked() or not desktop_twin_accounts_active(self, twin_active=twin_active)
+                or self.busy() or not any(a.rotate for a in self.accounts())):
             return Outcome(False, tr("当前没有可轮流运行的账号"))
         self.parent().runController.start_all()
         return Outcome(True)

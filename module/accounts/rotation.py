@@ -182,16 +182,18 @@ def _run_child(
             "PYTHONUNBUFFERED": "1",
             "MARCH7TH_NON_INTERACTIVE": "1",
         }
-        process = spawn(
-            worker_command(command, child_id),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            env=env,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
+        spawn_kwargs = {
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.STDOUT,
+            "stdin": subprocess.DEVNULL,
+            "env": env,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+        }
+        if os.name == "nt" and os.environ.get("MARCH7TH_DESKTOP_TWIN"):
+            spawn_kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        process = spawn(worker_command(command, child_id), **spawn_kwargs)
         pump = threading.Thread(target=_pump, args=(process.stdout,), daemon=True)
         pump.start()
         remaining = args.account_timeout

@@ -2,8 +2,10 @@
 
 import ctypes
 import os
+import sys
 import time
 from ctypes import wintypes
+from pathlib import Path
 
 import win32con
 import win32gui
@@ -12,13 +14,14 @@ from PySide6.QtGui import QColor, QPainter, QPen, QTextLayout
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QDialog, QFrame, QHBoxLayout, QLayout, QPushButton,
                                QSizePolicy, QVBoxLayout, QWidget)
 from qfluentwidgets import (Action, BodyLabel, Dialog, HyperlinkButton, IconWidget, IndeterminateProgressRing,
-                            InfoBarIcon, MenuAnimationType, PrimaryPushButton, PushButton, RoundMenu, SplitPushButton,
-                            SubtitleLabel, TextWrap, ToolTipFilter, ToolTipPosition, isDarkTheme, qconfig)
+                            InfoBarIcon, MenuAnimationType, PrimaryPushButton, PushButton, RoundMenu, SegmentedWidget,
+                            SplitPushButton, SubtitleLabel, TextWrap, ToolTipFilter, ToolTipPosition, isDarkTheme, qconfig)
 from qfluentwidgets import FluentIcon as FIF
 
 from utils import paths
 from app.common.icon import UiIcon
 from app.common.local_instance import notify_existing_instance
+from module.config import cfg
 from app.common.style_sheet import StyleSheet
 from app.common.holiday import holiday_clock
 from app.common.theme_assets import application_name
@@ -33,12 +36,20 @@ from module.localization import tr
 from module.logger import log
 from utils.admin import is_user_admin
 from utils.desktop_twin import (
-    ScheduledLauncher, check_child_available, check_parent_session, claim_child_session, connection_reserved,
-    disconnected_child_session, launcher_server_key, logoff_owned_session, owned_session_info,
-    reserve_connection, reserve_disconnected_child, session_exists,
+    DESKTOP_TWIN_MODE_DESKTOP, DESKTOP_TWIN_MODE_GAME_ONLY, DesktopTwinError, ScheduledLauncher,
+    check_child_available, check_parent_session, claim_child_session, cleanup_stray_apps_in_session,
+    connection_reserved, desktop_twin_selected_account, disconnected_child_session,
+    explorer_running_in_session, game_running_in_session, launch_game_in_session, launcher_server_key,
+    logoff_owned_session, normalize_desktop_twin_mode, owned_session_info, reserve_connection,
+    reserve_disconnected_child, session_exists, shell_start_command, terminate_game_in_session,
+)
+from utils.desktop_twin_shell import (
+    CustomShellOverride, confirm_shell_host, shell_host_ready, signal_shell_exit,
 )
 from utils.desktop_twin_diagnostics import record_error
 from utils.windows_session import child_sessions_enabled, enable_child_sessions, process_session_id, session_info
+
+_STRAY_CLEANUP_OFFSETS = (2.0, 5.0, 10.0, 16.0)
 
 
 _DESKTOP_ASPECT = DESKTOP_SIZE[0] / DESKTOP_SIZE[1]
@@ -280,8 +291,8 @@ class _StatusLabel(BodyLabel):
         return lines
 
 
-class _AssistantSplitButton(SplitPushButton):
-    """打开小助手拆分按钮：在侧栏里与普通按钮同宽，靠近屏幕底边时向上展开菜单。"""
+class _GameSplitButton(SplitPushButton):
+    """启动游戏拆分按钮：在侧栏里与普通按钮同宽，靠近屏幕底边时向上展开菜单。"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -320,6 +331,8 @@ class _AssistantSplitButton(SplitPushButton):
 
 class DesktopTwinDialog(QDialog):
     hostingChanged = Signal(bool)
+    gameOnlyHostingChanged = Signal(bool)
+    sessionChanged = Signal(object)
 
     def __init__(self, parent, log_page, check_ready=None):
         super().__init__(parent)
@@ -328,6 +341,9 @@ class DesktopTwinDialog(QDialog):
         self.setObjectName("desktopTwinDialog")
         self._log = log_page
         self._check_ready = check_ready
+        self._selected_mode = normalize_desktop_twin_mode(cfg.get_value("desktop_twin_mode", DESKTOP_TWIN_MODE_DESKTOP))
+        self._active_mode = None
+        self._recovery_mode = None
         self._lease = None
         self._child_lease = None
         self._session = None
@@ -339,12 +355,26 @@ class DesktopTwinDialog(QDialog):
         self._launch_until = None
         self._replace_assistant = False
         self._quit_until = None
+        self._game_starting_until = None
+        self._game_process_name = ""
+        self._game_executable = ""
+        self._shell_confirmed = False
+        self._stop_task_until = None
         self._logoff_until = None
         self._logoff_lease = None
+        self._display_restore_timer = QTimer(self, singleShot=True, interval=15000)
+        self._display_restore_timer.timeout.connect(self._restore_display_after_launch)
         self._error = ""
         self._error_doc_section = None
         self._auth_policy = TwinAuthPolicy()
         self._force_guest_available = False
+        self._shell_override = CustomShellOverride()
+        self._shell_override_deadline = None
+        self._explorer_check_until = None
+        self._explorer_warned = False
+        self._shell_confirmed = False
+        self._stray_cleanup_deadlines = []
+        self._restore_shell_override()
         # 分身的声音由本进程里的 RDP 控件播放，窗口看不见时静音
         self._audio = ProcessAudioMuter(marker=os.path.abspath(os.path.join(paths.cache_dir(), "desktop_twin_muted")))
         self._audio_check_at = 0.0
@@ -377,23 +407,28 @@ class DesktopTwinDialog(QDialog):
         self._docs_button.setIcon(FIF.HELP)
         self._credentials_button = PushButton(FIF.FINGERPRINT, "", self._footerBar)
         self._connect_button = PrimaryPushButton(self._footerBar)
-        self._assistant_button = _AssistantSplitButton(self._footerBar)
+        self._assistant_button = _GameSplitButton(self._footerBar)
         self._assistant_menu = RoundMenu(parent=self)
-        self._switch_window_action = Action(UiIcon.WINDOW_MULTIPLE, "", self._assistant_menu,
-                                            triggered=self._switch_window)
-        self._show_desktop_action = Action(UiIcon.DESKTOP, "", self._assistant_menu,
-                                           triggered=self._show_desktop)
+        self._switch_window_action = Action(FIF.LAYOUT, "", self._assistant_menu, triggered=self._switch_window)
+        self._show_desktop_action = Action(FIF.HOME, "", self._assistant_menu, triggered=self._show_desktop)
         self._assistant_menu.addActions([self._switch_window_action, self._show_desktop_action])
         self._assistant_button.setFlyout(self._assistant_menu)
+        self._game_button = _GameSplitButton(self._footerBar)
+        self._game_menu = RoundMenu(parent=self)
+        self._restart_game_action = Action(FIF.SYNC, "", self._game_menu, triggered=self._restart_game)
+        self._stop_game_action = Action(FIF.CLOSE, "", self._game_menu, triggered=self._stop_game)
+        self._game_menu.addActions([self._restart_game_action, self._stop_game_action])
+        self._game_button.setFlyout(self._game_menu)
         self._mute_button = PushButton(self._footerBar)
         self._mute_button.setCheckable(True)
         self._hide_button = PushButton(FIF.HIDE, "", self._footerBar)
         self._logoff_button = PushButton(FIF.POWER_BUTTON, "", self._footerBar)
         self._logoff_button.setAutoDefault(False)
         self._bar_buttons = (self._docs_button, self._credentials_button, self._connect_button,
-                             self._assistant_button, self._mute_button, self._hide_button, self._logoff_button)
+                             self._assistant_button, self._game_button, self._mute_button,
+                             self._hide_button, self._logoff_button)
         for button in self._bar_buttons:
-            if button is not self._assistant_button:
+            if button not in (self._assistant_button, self._game_button):
                 button.installEventFilter(ToolTipFilter(button, 300, ToolTipPosition.TOP))
 
         # 底栏和侧栏共用这一套控件，切换时只改排列方向、拉伸和留白，见 _apply_bar_layout
@@ -426,6 +461,7 @@ class DesktopTwinDialog(QDialog):
         self._credentials_button.clicked.connect(self._manage_credentials)
         self._connect_button.clicked.connect(self._toggle_connection)
         self._assistant_button.clicked.connect(self._open_assistant)
+        self._game_button.clicked.connect(self._start_game)
         self._mute_button.clicked.connect(self._toggle_mute)
         self._hide_button.clicked.connect(self.hide)
         self._logoff_button.clicked.connect(self._request_logoff)
@@ -437,8 +473,51 @@ class DesktopTwinDialog(QDialog):
         self._timer = QTimer(self, interval=250)
         self._timer.timeout.connect(self._poll)
         self._timer.start()
+        set_viewport = getattr(self._log, "setDesktopTwinViewport", None)
+        if callable(set_viewport):
+            set_viewport(self)
         self.retranslateUi()
         self._set_screen_visible(False)
+
+    def _effective_mode(self) -> str:
+        return self._active_mode or self._recovery_mode or self._selected_mode
+
+    def _is_game_only(self) -> bool:
+        return self._effective_mode() == DESKTOP_TWIN_MODE_GAME_ONLY
+
+    def _set_mode(self, mode: str) -> None:
+        if (self._session is not None or self._connect_until is not None
+                or self._recovery_session is not None or self._logoff_until is not None
+                or self._quit_until is not None or self._stop_task_until is not None):
+            current = self._effective_mode()
+            if hasattr(self, "_modeSegment") and self._modeSegment.currentRouteKey() != current:
+                self._modeSegment.setCurrentItem(current)
+            return
+        normalized = normalize_desktop_twin_mode(mode)
+        if normalized == self._selected_mode:
+            return
+        self._selected_mode = normalized
+        if not getattr(cfg, "_readonly", False) and not getattr(cfg, "writes_suspended", False):
+            try:
+                cfg.set_value("desktop_twin_mode", normalized)
+            except OSError as exc:
+                log.warning(f"桌面分身：保存模式偏好失败（{exc}）")
+        self.retranslateUi()
+        self._fit_intro()
+
+    def overlayTarget(self):
+        if (not self._is_game_only() or not self._connected or not self.isVisible() or self.isMinimized()
+                or self._rdp.isHidden() or getattr(self._rdp, "_parked", False)
+                or self._rdp.width() <= 0 or self._rdp.height() <= 0
+                or QApplication.activeModalWidget() is not None):
+            return None
+        top_left = self._rdp.mapToGlobal(QPoint(0, 0))
+        return int(self.winId()), (top_left.x(), top_left.y(), self._rdp.width(), self._rdp.height())
+
+    def _sync_overlay(self):
+        sync = getattr(self._log, "updateLogOverlay", None)
+        if callable(sync):
+            sync()
 
     def _createIntro(self):
         intro = QWidget(self)
@@ -448,6 +527,17 @@ class DesktopTwinDialog(QDialog):
         self._descLabel = BodyLabel(intro)
         self._descLabel.setWordWrap(True)
         self._descLabel.setTextColor(QColor(96, 96, 96), QColor(206, 206, 206))
+
+        self._modeSegment = SegmentedWidget(intro)
+        self._modeSegment.addItem(
+            DESKTOP_TWIN_MODE_DESKTOP, "",
+            onClick=lambda _=False: self._set_mode(DESKTOP_TWIN_MODE_DESKTOP),
+        )
+        self._modeSegment.addItem(
+            DESKTOP_TWIN_MODE_GAME_ONLY, "",
+            onClick=lambda _=False: self._set_mode(DESKTOP_TWIN_MODE_GAME_ONLY),
+        )
+        self._modeSegment.setCurrentItem(self._effective_mode())
 
         self._pointsCard = QFrame(intro)
         self._pointsCard.setObjectName("pointsCard")
@@ -508,7 +598,9 @@ class DesktopTwinDialog(QDialog):
         layout.setContentsMargins(28, 24, 28, 24)
         layout.setSpacing(0)
         layout.addLayout(header)
-        layout.addSpacing(20)
+        layout.addSpacing(14)
+        layout.addWidget(self._modeSegment, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addSpacing(14)
         layout.addWidget(self._pointsCard)
         layout.addWidget(self._errorHolder)
         layout.addWidget(self._restore_policy_button, 0, Qt.AlignmentFlag.AlignLeft)
@@ -597,6 +689,10 @@ class DesktopTwinDialog(QDialog):
         self._footerBar.style().polish(self._footerBar)
         QApplication.sendEvent(self._footerBar, QEvent(QEvent.Type.StyleChange))
 
+    def moveEvent(self, e):
+        super().moveEvent(e)
+        self._sync_overlay()
+
     def resizeEvent(self, e):
         super().resizeEvent(e)
         if self._arranging_bar:
@@ -608,6 +704,7 @@ class DesktopTwinDialog(QDialog):
                 self.layout().activate()
         finally:
             self._arranging_bar = False
+            self._sync_overlay()
 
     def _height_for_desktop(self, width):
         chrome_width, chrome_height = self._screen_chrome()
@@ -737,10 +834,11 @@ class DesktopTwinDialog(QDialog):
 
     def changeEvent(self, e):
         super().changeEvent(e)
-        if (e.type() == QEvent.Type.WindowStateChange and self._fit_on_restore
-                and not self.windowState() & _STATE_KEEPS_SIZE):
-            # 等系统完成还原，再按当前页调整窗口
-            QTimer.singleShot(0, self, self._fit_restored)
+        if e.type() == QEvent.Type.WindowStateChange:
+            if self._fit_on_restore and not self.windowState() & _STATE_KEEPS_SIZE:
+                # 等系统完成还原，再按当前页调整窗口
+                QTimer.singleShot(0, self, self._fit_restored)
+            self._sync_overlay()
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -751,6 +849,7 @@ class DesktopTwinDialog(QDialog):
             self.retranslateUi()
         self._refresh_recovery_session()
         self._rdp.unpark()
+        self._sync_overlay()
 
     def _show_in_taskbar(self):
         """分身窗口归属于主窗口，默认没有任务栏按钮，最小化后只会缩成屏幕左下角的小标题栏。
@@ -772,6 +871,7 @@ class DesktopTwinDialog(QDialog):
             self._mute_audio()
         # 只隐藏可见性时控件窗口仍留在原矩形，客户端会继续把分身里的光标换算到主桌面
         self._rdp.park()
+        self._sync_overlay()
 
     def _toggle_mute(self, checked):
         if checked:
@@ -823,6 +923,7 @@ class DesktopTwinDialog(QDialog):
         evernight = is_evernight()
         set_window_icon(self, runtime_icon_path(evernight), application_name(evernight))
         self._assistant_button.setIcon(self.windowIcon())
+        self._game_button.setIcon(FIF.GAME)
 
     def _applyFrameTheme(self):
         if not self.isVisible():
@@ -837,14 +938,34 @@ class DesktopTwinDialog(QDialog):
         self._titleLabel.setText(tr("桌面分身"))
         self._credentials_button.setText(tr("自动登录"))
         self._experimentalPill.setText(tr("实验性"))
-        self._descLabel.setText(tr("在独立的 Windows 桌面中运行游戏和小助手，执行任务时不占用你的鼠标和键盘。"))
-        points = (
-            tr("分身以当前 Windows 账户登录，首次使用需要允许系统开启本地子会话"),
-            tr("通过“自动登录”保存Windows密码至本地凭证，后续启动无需输入密码"),
-            tr("游戏同一时间只能在一个桌面运行，连接前请先关闭主桌面中的游戏"),
-            tr("运行期间，任务、定时和设置交给分身内的小助手，主界面暂停操作"),
-            tr("注销分身会关闭其中的游戏和所有应用"),
+        game_only = self._is_game_only()
+        self._modeSegment.items[DESKTOP_TWIN_MODE_DESKTOP].setText(tr("完整桌面"))
+        self._modeSegment.items[DESKTOP_TWIN_MODE_GAME_ONLY].setText(tr("单游戏窗口"))
+        if self._modeSegment.currentRouteKey() != self._effective_mode():
+            self._modeSegment.setCurrentItem(self._effective_mode())
+        closing = self._quit_until is not None or self._stop_task_until is not None or self._logoff_until is not None
+        self._modeSegment.setEnabled(
+            self._session is None and self._connect_until is None
+            and self._recovery_session is None and not closing
         )
+        if game_only:
+            self._descLabel.setText(tr("在独立的 Windows 子会话中仅运行游戏全屏画面，不启动桌面和多余应用，由主界面小助手直接控制。"))
+            points = (
+                tr("分身不加载资源管理器和任务栏，只保持极轻量外壳并直接显示游戏画面"),
+                tr("通过“自动登录”保存 Windows 密码至本地凭证，后续启动无需输入密码"),
+                tr("连接后自动启动游戏；同一时间游戏只能在一个会话运行，请先关闭主桌面中的游戏"),
+                tr("不再打开第二个小助手，主界面所有任务、定时、设置与抽卡记录均可正常使用"),
+                tr("注销分身会先停止分身任务，再关闭其中的游戏和会话"),
+            )
+        else:
+            self._descLabel.setText(tr("在独立的 Windows 桌面中运行游戏和小助手，执行任务时不占用你的鼠标和键盘。"))
+            points = (
+                tr("分身以当前 Windows 账户登录，首次使用需要允许系统开启本地子会话"),
+                tr("通过“自动登录”保存Windows密码至本地凭证，后续启动无需输入密码"),
+                tr("游戏同一时间只能在一个桌面运行，连接前请先关闭主桌面中的游戏"),
+                tr("运行期间，任务、定时和设置交给分身内的小助手，主界面暂停操作"),
+                tr("注销分身会关闭其中的游戏和所有应用"),
+            )
         for label, text in zip(self._pointLabels, points):
             label.setText(text)
         self._docs_button.setText(tr("常见问题") if self._error else tr("使用文档"))
@@ -859,11 +980,11 @@ class DesktopTwinDialog(QDialog):
         self._restore_policy_button.setVisible(self._auth_policy.restore_available)
         self._restore_policy_button.setEnabled(
             self._lease is None and self._session is None and not self._connect_until
-            and not self._quit_until and not self._logoff_until
+            and not self._quit_until and not self._stop_task_until and not self._logoff_until
         )
 
-        closing = self._quit_until is not None or self._logoff_until is not None
-        opening = self._launcher is not None or self._launch_until is not None
+        opening = not game_only and (self._launcher is not None or self._launch_until is not None)
+        starting_game = game_only and self._game_starting_until is not None
         recovery_logoff = self._recovery_session is not None and not self._connect_until
         if self._connect_until:
             connect_text, connect_icon = tr("取消连接"), FIF.CLOSE
@@ -881,8 +1002,15 @@ class DesktopTwinDialog(QDialog):
         self._assistant_button.dropButton.setToolTip(tr("切换分身窗口（Alt+Tab）或显示桌面（Win+D）"))
         self._switch_window_action.setText(tr("切换窗口"))
         self._show_desktop_action.setText(tr("显示桌面"))
-        self._assistant_button.setVisible(self._connected)
+        self._assistant_button.setVisible(self._connected and not game_only)
         self._assistant_button.setEnabled(not closing and not opening)
+        self._game_button.setText(tr("启动游戏"))
+        self._game_button.setToolTip(tr("在分身中以 1920×1080 全屏启动游戏（已在运行则复用）"))
+        self._game_button.dropButton.setToolTip(tr("重启或关闭分身中的游戏"))
+        self._restart_game_action.setText(tr("重启游戏"))
+        self._stop_game_action.setText(tr("关闭游戏"))
+        self._game_button.setVisible(self._connected and game_only)
+        self._game_button.setEnabled(not closing and not starting_game)
         muted = self._mute_button.isChecked()
         self._mute_button.setText(tr("声音关闭") if muted else tr("声音开启"))
         self._mute_button.setIcon(FIF.MUTE if muted else FIF.VOLUME)
@@ -896,7 +1024,10 @@ class DesktopTwinDialog(QDialog):
         self._logoff_button.setText(tr("注销分身"))
         self._logoff_button.setToolTip(
             tr("注销分身会关闭其中的游戏和所有应用")
-            if recovery_logoff else tr("退出分身中的小助手并注销分身，其中的游戏和应用都会关闭")
+            if recovery_logoff else (
+                tr("停止分身任务并注销分身，其中的游戏会随之关闭")
+                if game_only else tr("退出分身中的小助手并注销分身，其中的游戏和应用都会关闭")
+            )
         )
         self._logoff_button.setVisible(self._session is not None or recovery_logoff)
         self._logoff_button.setEnabled(not closing)
@@ -908,6 +1039,8 @@ class DesktopTwinDialog(QDialog):
             level, status = "busy", tr("正在注销分身…")
         elif opening:
             level, status = "busy", tr("正在启动小助手…")
+        elif starting_game:
+            level, status = "busy", tr("正在启动游戏…")
         elif self._connect_until:
             level, status = "busy", tr("正在连接分身…")
         elif self._connected:
@@ -970,7 +1103,7 @@ class DesktopTwinDialog(QDialog):
 
     def _fix_auth_policy(self):
         if (not self._force_guest_available or self._connect_until or self._connected
-                or self._quit_until or self._logoff_until):
+                or self._stop_task_until or self._logoff_until):
             return
         # 提示条已经说明系统范围的影响；点击“调整并重试”即为本次修改的确认。
         self._force_guest_available = False
@@ -989,7 +1122,7 @@ class DesktopTwinDialog(QDialog):
         self._toggle_connection()
 
     def _restore_auth_policy(self):
-        if self._lease is not None or self._session is not None or self._connect_until or self._quit_until or self._logoff_until:
+        if self._lease is not None or self._session is not None or self._connect_until or self._stop_task_until or self._logoff_until:
             return
         if self._ask(
             tr("恢复原验证设置？"),
@@ -1051,10 +1184,21 @@ class DesktopTwinDialog(QDialog):
             candidate = None
         if candidate != self._recovery_session:
             self._recovery_session = candidate
+            if candidate is None:
+                self._recovery_mode = None
+            else:
+                try:
+                    self._recovery_mode = (
+                        DESKTOP_TWIN_MODE_GAME_ONLY
+                        if shell_host_ready(candidate.session_id)
+                        else DESKTOP_TWIN_MODE_DESKTOP
+                    )
+                except Exception:
+                    self._recovery_mode = DESKTOP_TWIN_MODE_DESKTOP
             self.retranslateUi()
 
     def _toggle_connection(self):
-        if self._quit_until or self._logoff_until:
+        if self._quit_until or self._stop_task_until or self._logoff_until:
             return
         self._error = ""
         self._force_guest_available = False
@@ -1071,6 +1215,8 @@ class DesktopTwinDialog(QDialog):
                 return
         stage = "检查分身启动条件"
         try:
+            mode = self._effective_mode()
+            game_only = mode == DESKTOP_TWIN_MODE_GAME_ONLY
             if self._session is None:
                 if self._check_ready:
                     self._check_ready()
@@ -1080,11 +1226,20 @@ class DesktopTwinDialog(QDialog):
                 else:
                     check_child_available()
                     self._lease = reserve_connection()
-                self.hostingChanged.emit(True)
+                self._active_mode = mode
+                if game_only:
+                    self.gameOnlyHostingChanged.emit(True)
+                else:
+                    self.hostingChanged.emit(True)
             elif owned_session_info(self._session) is None:
                 raise RuntimeError(tr("会话身份已变化，请在 Windows 中检查分身"))
             stage = "初始化 RDP 控件"
-            self._rdp.prepare()
+            start_program = None
+            if game_only:
+                work_dir, start_program = shell_start_command()
+                self._rdp.prepare(start_program=start_program, work_dir=work_dir)
+            else:
+                self._rdp.prepare()
             stage = "检查或开启本地子会话"
             if not child_sessions_enabled():
                 if not is_user_admin():
@@ -1103,28 +1258,60 @@ class DesktopTwinDialog(QDialog):
                 self._login_started_at = session_info(process_session_id()).current_time
             self._set_screen_visible(True)
             self._connect_until = time.monotonic() + 90
+            if game_only and self._session is None and self._recovery_session is None:
+                self._activate_shell_override(start_program)
             self._rdp.connect_child()
         except Exception as error:
             self._cancel_connection()
             self._report(error, stage=stage)
         self.retranslateUi()
 
+    def _activate_shell_override(self, command):
+        try:
+            self._shell_override.activate(command)
+        except OSError as exc:
+            log.warning(f"桌面分身：无法临时设置自定义外壳（{exc}），将继续使用默认连接")
+
+    def _restore_shell_override(self):
+        self._shell_override_deadline = None
+        try:
+            self._shell_override.restore()
+        except OSError as exc:
+            log.warning(f"桌面分身：恢复自定义外壳设置失败（{exc}）")
+
     def _cancel_connection(self):
+        was_connected = self._connected
+        game_only = self._is_game_only()
         self._connect_until = None
         self._connected = False
+        self._game_starting_until = None
         self._force_guest_available = False
+        self._explorer_check_until = None
+        self._explorer_warned = False
+        self._shell_confirmed = False
+        self._stray_cleanup_deadlines = []
+        self._restore_shell_override()
+        if was_connected and game_only:
+            self.sessionChanged.emit(None)
         try:
             self._rdp.dispose()
         except Exception as error:
             self._report(error, stage="释放 RDP 控件")
         if self._session is None:
+            self._finish_launch(cancel=True)
+            self._replace_assistant = False
+            self._display_restore_timer.stop()
             if self._child_lease is not None:
                 self._child_lease.Close()
                 self._child_lease = None
             if self._lease is not None:
                 self._lease.Close()
                 self._lease = None
-                self.hostingChanged.emit(False)
+                if self._active_mode == DESKTOP_TWIN_MODE_GAME_ONLY:
+                    self.gameOnlyHostingChanged.emit(False)
+                else:
+                    self.hostingChanged.emit(False)
+            self._active_mode = None
             # 手动静音只属于本次分身会话。
             self._mute_button.setChecked(False)
             self._restore_audio()
@@ -1142,6 +1329,7 @@ class DesktopTwinDialog(QDialog):
         elif self._rdp.logged_on:
             stage = "登录后核对分身会话"
             first_connection = self._session is None
+            fresh_session = self._session is None and self._recovery_session is None
             try:
                 identity = self._session or self._recovery_session
                 if identity is None:
@@ -1158,17 +1346,34 @@ class DesktopTwinDialog(QDialog):
                 if first_connection:
                     self._child_lease = reserve_connection(identity.session_id)
                     self._session = identity
-                    self._replace_assistant = self._recovery_session is not None
+                    if not self._is_game_only():
+                        self._replace_assistant = self._recovery_session is not None
                     self._recovery_session = None
             except Exception as exc:
                 error = exc
             else:
                 self._connect_until = None
                 self._connected = True
-                if first_connection:
-                    self._log.startDesktopTwinLog(identity)
-                if auto_launch and (first_connection or self._replace_assistant):
-                    self._open_assistant()
+                if self._is_game_only():
+                    try:
+                        self._shell_confirmed = bool(confirm_shell_host(identity.session_id))
+                    except Exception:
+                        self._shell_confirmed = False
+                    self.sessionChanged.emit(identity)
+                    if self._shell_override.active:
+                        self._shell_override_deadline = now + 8.0
+                    self._explorer_check_until = now + 5.0
+                    self._explorer_warned = False
+                    self._stray_cleanup_deadlines = (
+                        [now + offset for offset in _STRAY_CLEANUP_OFFSETS] if fresh_session else []
+                    )
+                    if auto_launch:
+                        self._start_game(silent_if_running=True)
+                else:
+                    if first_connection:
+                        self._log.startDesktopTwinLog(identity)
+                    if auto_launch and (first_connection or self._replace_assistant):
+                        self._open_assistant()
                 self.retranslateUi()
                 return
         elif now >= self._connect_until:
@@ -1184,13 +1389,87 @@ class DesktopTwinDialog(QDialog):
         self._report(error, stage=stage, rdp_code=rdp_code, logged_on=logged_on, is_disconnect=is_disconnect,
                      details=details)
 
+    def _resolve_game_target(self, *, validate: bool = True) -> tuple[str, str | None]:
+        account_model = getattr(self.parent(), "accountModel", None)
+        if validate and account_model is not None:
+            binding_blocked = getattr(account_model, "binding_blocked", None)
+            if callable(binding_blocked) and binding_blocked():
+                refresh = getattr(account_model, "refresh", None)
+                if not callable(refresh) or not refresh(require_sync=True):
+                    raise DesktopTwinError(tr("读取最新账号配置失败，已暂停账号相关编辑和任务启动，请稍后重试"))
+        account = desktop_twin_selected_account(account_model, twin_active=True)
+        if account is not None:
+            path = account.game_path or cfg.get_value("game_path") or ""
+            if validate and getattr(account, "server", None):
+                from utils.registry import gameaccount
+                if gameaccount.server_for_path(path) != account.server:
+                    raise DesktopTwinError(tr("请为这个账号设置同一服务器的游戏路径"))
+            return path, account.uid
+        return (cfg.get_value("game_path") or ""), None
+
+    def _start_game(self, checked=False, *, silent_if_running=False):
+        if not self._connected or self._stop_task_until or self._logoff_until or self._session is None:
+            return
+        self._error = ""
+        try:
+            raw_path, uid = self._resolve_game_target()
+            launched = launch_game_in_session(self._session, cfg, game_path=raw_path, uid=uid, logger=log)
+            self._game_executable = raw_path
+            self._game_process_name = os.path.basename(raw_path)
+            if launched:
+                self._game_starting_until = time.monotonic() + 30
+                self._display_restore_timer.start()
+            elif not silent_if_running:
+                self._log.appendLog("桌面分身：游戏已在运行，直接复用\n")
+        except Exception as error:
+            self._report(error, stage="在分身中启动游戏")
+        self.retranslateUi()
+
+    def _stop_game(self):
+        if not self._connected or self._stop_task_until or self._logoff_until or self._session is None:
+            return
+        try:
+            raw_path, _ = self._resolve_game_target(validate=False)
+            proc_name = (
+                self._game_process_name
+                or os.path.basename(raw_path)
+                or cfg.get_value("game_process_name")
+                or "StarRail.exe"
+            )
+            terminate_game_in_session(proc_name, self._session.session_id, executable=self._game_executable or None)
+            if game_running_in_session(proc_name, self._session.session_id):
+                terminate_game_in_session(proc_name, self._session.session_id, executable=None)
+            if game_running_in_session(proc_name, self._session.session_id):
+                raise RuntimeError(tr("未能关闭分身中的游戏，请手动关闭后重试"))
+            self._display_restore_timer.stop()
+            self._recover_after_logoff()
+            self._game_executable = ""
+            self._game_starting_until = None
+            self._error = ""
+        except Exception as error:
+            self._report(error, stage="关闭分身中的游戏")
+        self.retranslateUi()
+
+    def _restart_game(self):
+        if not self._connected or self._stop_task_until or self._logoff_until or self._session is None:
+            return
+        self._stop_game()
+        if not self._error:
+            self._start_game()
+
+    def _restore_display_after_launch(self):
+        from utils.temporary_graphics import restore_temporary_display
+
+        restore_temporary_display(final=False)
+
     def _contact_assistant(self, payload=None):
         if owned_session_info(self._session) is None:
             return False
         return notify_existing_instance(launcher_server_key(self._session.session_id), payload, timeout=40)
 
     def _open_assistant(self):
-        if not self._connected or self._launcher or self._launch_until or self._quit_until or self._logoff_until:
+        if (not self._connected or self._is_game_only() or self._launcher or self._launch_until
+                or self._quit_until or self._logoff_until):
             return
         self._error = ""
         try:
@@ -1213,15 +1492,13 @@ class DesktopTwinDialog(QDialog):
         if not self._connected or self._quit_until or self._logoff_until:
             return
         had_error = bool(self._error)
-        self._error = ""
         try:
-            self.raise_()
-            self.activateWindow()
             action()
         except Exception as error:
             self._report(failure_message, stage=stage, cause=error)
             return
         if had_error:
+            self._error = ""
             self.retranslateUi()
 
     def _switch_window(self):
@@ -1251,7 +1528,7 @@ class DesktopTwinDialog(QDialog):
             self._report(tr("等待分身中的小助手启动超时"), stage="等待分身中的小助手启动超时")
 
     def _finish_launch(self, *, cancel=False):
-        launcher = self._launcher
+        launcher = getattr(self, "_launcher", None)
         self._launcher = None
         self._launch_until = None
         if launcher is None:
@@ -1277,23 +1554,93 @@ class DesktopTwinDialog(QDialog):
             if self._connect_until:
                 self._poll_connection(now)
             elif self._connected and self._rdp.error is not None:
-                if not self._quit_until:
+                if not self._quit_until and not self._stop_task_until:
                     record_error("运行中分身连接断开", details=self._rdp.error_details())
                 self._cancel_connection()
-            if self._launch_until and not self._quit_until:
-                self._poll_assistant_launch(now)
-            if self._quit_until:
-                if now >= self._quit_until or not self._contact_assistant():
-                    self._start_logoff()
-            elif self._session and not self._connected and not self._connect_until and not session_exists(self._session):
-                self._finish_launch(cancel=True)
-                self._replace_assistant = False
-                self._session = None
-                self._cancel_connection()
-                self._recover_after_logoff()
-            elif self._session is None and self.isVisible() and now >= self._recovery_check_at:
-                self._recovery_check_at = now + 1.0
-                self._refresh_recovery_session()
+            if self._is_game_only():
+                if self._connected and self._session is not None:
+                    if not self._shell_confirmed:
+                        try:
+                            if shell_host_ready(self._session.session_id):
+                                self._shell_confirmed = bool(confirm_shell_host(self._session.session_id))
+                        except Exception:
+                            pass
+                    if self._shell_override.active:
+                        try:
+                            ready = shell_host_ready(self._session.session_id)
+                            explorer_up = explorer_running_in_session(self._session.session_id)
+                        except Exception:
+                            ready = False
+                            explorer_up = False
+                        if self._shell_confirmed or ready or explorer_up or (
+                            self._shell_override_deadline is not None and now >= self._shell_override_deadline
+                        ):
+                            if not self._shell_confirmed:
+                                try:
+                                    self._shell_confirmed = bool(confirm_shell_host(self._session.session_id))
+                                except Exception:
+                                    pass
+                            self._restore_shell_override()
+                    if self._explorer_check_until is not None:
+                        try:
+                            explorer_up = explorer_running_in_session(self._session.session_id)
+                        except Exception:
+                            explorer_up = False
+                        if not self._explorer_warned and explorer_up:
+                            self._explorer_warned = True
+                            self._explorer_check_until = None
+                            record_error("分身外壳检查", details="explorer.exe 仍在子会话中运行，自定义外壳可能未生效")
+                            log.warning("桌面分身：检测到子会话中仍在运行 explorer.exe，自定义外壳可能未生效")
+                        elif now >= self._explorer_check_until:
+                            self._explorer_check_until = None
+                    if (self._stray_cleanup_deadlines and not self._stop_task_until
+                            and not self._logoff_until and now >= self._stray_cleanup_deadlines[0]):
+                        self._stray_cleanup_deadlines.pop(0)
+                        try:
+                            cleanup_stray_apps_in_session(
+                                self._session,
+                                allowed_roots=self._stray_cleanup_allowed_roots(),
+                                allowed_names=self._stray_cleanup_allowed_names(),
+                                logger=log,
+                            )
+                        except Exception as exc:
+                            log.debug(f"桌面分身：清理子会话无关进程时出错：{exc}")
+                if self._game_starting_until and not self._stop_task_until:
+                    if (self._session and self._game_process_name
+                            and game_running_in_session(self._game_process_name, self._session.session_id,
+                                                        executable=self._game_executable or None)):
+                        self._game_starting_until = None
+                        self.retranslateUi()
+                    elif now >= self._game_starting_until:
+                        self._game_starting_until = None
+                        self.retranslateUi()
+                if self._stop_task_until:
+                    is_running = getattr(self._log, "isDesktopTwinTaskRunning", None)
+                    if now >= self._stop_task_until or not (callable(is_running) and is_running()):
+                        self._start_logoff()
+                elif self._session and not self._connected and not self._connect_until and not session_exists(self._session):
+                    self._display_restore_timer.stop()
+                    self._session = None
+                    self._cancel_connection()
+                    self._recover_after_logoff()
+                elif self._session is None and self.isVisible() and now >= self._recovery_check_at:
+                    self._recovery_check_at = now + 1.0
+                    self._refresh_recovery_session()
+            else:
+                if self._launch_until and not self._quit_until:
+                    self._poll_assistant_launch(now)
+                if self._quit_until:
+                    if now >= self._quit_until or not self._contact_assistant():
+                        self._start_logoff()
+                elif self._session and not self._connected and not self._connect_until and not session_exists(self._session):
+                    self._finish_launch(cancel=True)
+                    self._replace_assistant = False
+                    self._session = None
+                    self._cancel_connection()
+                    self._recover_after_logoff()
+                elif self._session is None and self.isVisible() and now >= self._recovery_check_at:
+                    self._recovery_check_at = now + 1.0
+                    self._refresh_recovery_session()
         except Exception as error:
             if str(error) != self._error:
                 self._report(error, stage="检查分身运行状态")
@@ -1316,14 +1663,56 @@ class DesktopTwinDialog(QDialog):
             self._logoff_lease = None
             self._refresh_recovery_session()
 
+    def _stray_cleanup_allowed_roots(self) -> list[str]:
+        roots = [
+            str(paths.executable_dir()),
+            str(paths.resource_dir()),
+            str(Path(sys.executable).resolve().parent),
+            str(Path(sys.base_prefix).resolve()),
+        ]
+        for candidate in self._configured_game_and_launcher_paths():
+            parent = str(Path(candidate).parent)
+            if parent:
+                roots.append(parent)
+        return roots
+
+    def _stray_cleanup_allowed_names(self) -> set[str]:
+        return {Path(candidate).name.casefold() for candidate in self._configured_game_and_launcher_paths() if Path(candidate).name}
+
+    def _configured_game_and_launcher_paths(self) -> list[str]:
+        found = []
+        for raw in (cfg.get_value("game_path"), cfg.get_value("launcher_path"), getattr(self, "_game_executable", "")):
+            if raw:
+                found.append(str(raw))
+        model = getattr(self.parent(), "accountModel", None)
+        accounts_fn = getattr(model, "accounts", None) if model is not None else None
+        if callable(accounts_fn):
+            try:
+                for account in accounts_fn() or ():
+                    gp = getattr(account, "game_path", None)
+                    if gp:
+                        found.append(str(gp))
+            except Exception:
+                pass
+        return found
+
     def _start_logoff(self):
         self._quit_until = None
+        self._stop_task_until = None
+        self._stray_cleanup_deadlines = []
+        self._display_restore_timer.stop()
         self._finish_launch(cancel=True)
+        self._restore_shell_override()
         self._error = ""
         try:
             identity = self._session or self._recovery_session
             if not logoff_owned_session(identity) and session_exists(identity):
                 raise RuntimeError(tr("会话身份已变化，请在 Windows 中检查分身"))
+            if self._is_game_only() and identity is not None:
+                try:
+                    signal_shell_exit(identity.session_id)
+                except Exception:
+                    pass
             self._logoff_until = time.monotonic() + 20
         except Exception as error:
             self._release_logoff_lease()
@@ -1354,25 +1743,53 @@ class DesktopTwinDialog(QDialog):
 
     @staticmethod
     def _recover_after_logoff():
-        from utils.temporary_graphics import recover_temporary_graphics
+        from utils.temporary_graphics import recover_temporary_graphics, restore_temporary_display
 
+        restore_temporary_display(final=True)
         recover_temporary_graphics(log)
 
     def reject(self):
         self.close()
 
     def closeEvent(self, event):
-        if self._quit_until or self._logoff_until:
+        if self._quit_until or self._stop_task_until or self._logoff_until:
             event.ignore()
             return
         if self._connect_until and self._rdp.logged_on and self._rdp.error is None:
             self._poll_connection(time.monotonic(), auto_launch=False)
         if self._session is None:
             self._timer.stop()
+            self._display_restore_timer.stop()
             self._cancel_connection()
+            set_viewport = getattr(self._log, "setDesktopTwinViewport", None)
+            if callable(set_viewport):
+                set_viewport(None)
             event.accept()
             return
         event.ignore()
+        if self._is_game_only():
+            choice = self._ask(
+                tr("注销桌面分身？"),
+                tr("正在运行的分身任务会先停止，随后注销分身并关闭其中的游戏。"
+                   "只是不想看到这个窗口的话，可以选择“隐藏窗口”，分身会在后台继续运行。"),
+                tr("注销分身"),
+                tr("隐藏窗口"),
+            )
+            if choice == "alternative":
+                self.hide()
+                return
+            if choice != "accept":
+                return
+            self._error = ""
+            is_running = getattr(self._log, "isDesktopTwinTaskRunning", None)
+            stop_task = getattr(self._log, "stopDesktopTwinTask", None)
+            if callable(is_running) and is_running() and callable(stop_task):
+                stop_task()
+                self._stop_task_until = time.monotonic() + 12
+                self.retranslateUi()
+            else:
+                self._start_logoff()
+            return
         choice = self._ask(
             tr("注销桌面分身？"),
             tr("分身中的小助手会先停止任务并退出，随后注销分身，其中打开的游戏和应用都会关闭。"

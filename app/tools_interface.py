@@ -60,6 +60,7 @@ class ToolsInterface(ScrollArea):
         self.desktopTwinCard.head.addWidget(self.twinPill)
         self._desktop_twin = None
         self._desktop_twin_hosting = False
+        self._desktop_twin_game_only_hosting = False
 
         self.grid = ToolGrid(self.scrollWidget)
         self.groupLabels = (
@@ -141,7 +142,7 @@ class ToolsInterface(ScrollArea):
         self.twinPill.setPill(tr('运行中'), 'success', evernight=evernight)
 
     def _refreshDesktopTwinCard(self):
-        active = self._desktop_twin_hosting
+        active = bool(self._desktop_twin_hosting or self._desktop_twin_game_only_hosting)
         self.desktopTwinCard.setTexts(
             tr("桌面分身"),
             tr("分身正在运行，打开窗口可查看分身画面或注销分身") if active else tr("在独立的 Windows 桌面中运行小助手和游戏"),
@@ -317,6 +318,12 @@ class ToolsInterface(ScrollArea):
             hosting_changed = getattr(self.parent, "setDesktopTwinHosting", None)
             if hosting_changed:
                 self._desktop_twin.hostingChanged.connect(hosting_changed)
+            game_only_changed = getattr(self.parent, "setDesktopTwinGameOnlyHosting", None)
+            if game_only_changed:
+                self._desktop_twin.gameOnlyHostingChanged.connect(game_only_changed)
+            session_changed = getattr(self.parent, "setDesktopTwinSession", None)
+            if session_changed:
+                self._desktop_twin.sessionChanged.connect(session_changed)
             self._desktop_twin.destroyed.connect(self._forgetDesktopTwin)
         if self._desktop_twin.isMinimized():
             # 还原到最小化之前的状态，最大化的窗口仍然最大化
@@ -350,6 +357,21 @@ class ToolsInterface(ScrollArea):
         elif self.automaticPlotCard.isEnabled() and not self.automaticPlotCard.isHidden() and self.automaticPlotCard.getSwitchState():
             self.__startAutoPlot()
 
+    def setDesktopTwinGameOnlyHosting(self, active):
+        if self._desktop_twin_game_only_hosting == active:
+            return
+        self._desktop_twin_game_only_hosting = active
+        self._refreshDesktopTwinCard()
+        for card in (self.automaticPlotCard, self.cloudTouchCard):
+            card.setDisabled(active or sys.platform != "win32")
+        connection = display_connection(cfg)
+        touch_device = is_touch_device(connection.control_backend)
+        self.gameScreenshotCard.setFileOnly(bool(active or connection.error or touch_device))
+        if active:
+            tool.stop_plot()
+        elif self.automaticPlotCard.isEnabled() and not self.automaticPlotCard.isHidden() and self.automaticPlotCard.getSwitchState():
+            self.__startAutoPlot()
+
     def refreshBackendTasks(self, *, connection_changed=False):
         connection = display_connection(cfg)
         # 触屏设备的画面在任务进程里取得，界面进程只能看本地图片；自动对话、解锁帧率等只适用于 PC 版。
@@ -359,10 +381,11 @@ class ToolsInterface(ScrollArea):
             card.setVisible(not touch_device)
         can_run_plot = not touch_device and connection.error is None
         self.automaticPlotCard.setVisible(can_run_plot)
-        self.gameScreenshotCard.setFileOnly(bool(connection.error or touch_device))
+        self.gameScreenshotCard.setFileOnly(bool(self._desktop_twin_game_only_hosting or connection.error or touch_device))
         if not can_run_plot:
             tool.stop_plot()
-        elif (sys.platform == "win32" and (was_hidden or connection_changed) and not self._desktop_twin_hosting
+        elif (sys.platform == "win32" and (was_hidden or connection_changed)
+              and not (self._desktop_twin_hosting or self._desktop_twin_game_only_hosting)
               and self.automaticPlotCard.getSwitchState()):
             self.__startAutoPlot()
         self.redemptionCodeCard.setVisible(task_is_supported("redemption", connection))

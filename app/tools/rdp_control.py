@@ -219,7 +219,7 @@ class RdpControl(QWidget):
             fields.append("无法读取 Windows 断开说明")
         return " | ".join(fields)
 
-    def prepare(self):
+    def prepare(self, *, start_program=None, work_dir=None):
         atl = _atl()
         self._events = _RdpEvents()
         self._parked = False
@@ -251,6 +251,13 @@ class RdpControl(QWidget):
             settings.RedirectPrinters = False
             settings.RedirectPorts = False
             settings.RedirectSmartCards = False
+            if start_program:
+                secured = getattr(self._client, "SecuredSettings2", None)
+                if secured is None:
+                    secured = self._client.SecuredSettings
+                secured.StartProgram = start_program
+                if work_dir:
+                    secured.WorkDir = work_dir
             self._resize_control()
         except Exception:
             self.dispose()
