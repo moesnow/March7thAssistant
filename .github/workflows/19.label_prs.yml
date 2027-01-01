@@ -1,0 +1,157 @@
+name: Label Pull Requests
+
+# 给未合并的 PR 打标签，方便在列表里筛选：
+#   代码冲突、涉及更新器、小改动：由这里按 PR 的当前状态添加和移除
+#   待完善：维护者手动打，有新提交或作者回复后由这里摘掉
+#   暂缓：维护者手动打
+#   初审通过、初审有疑问：由 review bot 打
+#
+# GitHub 默认在公开仓库拦截 pull_request_target，所以不按 PR 事件触发：
+# main 更新后，其他 PR 可能跟着冲突，立刻重查；其余变化等每小时一次的检查。
+# 只读取 PR 的提交和文件列表，不检出也不运行 PR 里的代码。
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+# 每次都重查全部 PR，只需要保留最新一次。
+concurrency:
+  group: label-prs
+  cancel-in-progress: true
+
+jobs:
+  label-prs:
+    name: Label open pull requests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Update labels
+        uses: actions/github-script@v9
+        with:
+          retries: 3
+          script: |
+            const { owner, repo } = context.repo;
+
+            // 仓库里还没有的标签会自动建好。改名时要同步改 review bot 的规则。
+            const LABELS = {
+              '初审通过': ['0e8a16', 'review bot 审过最新提交，没有未解决的 P1/P2'],
+              '初审有疑问': ['fbca04', 'review bot 审过最新提交，还有未解决的 P1/P2，供维护者参考'],
+              '代码冲突': ['d93f0b', '和目标分支有冲突；只冲突在翻译文件的不算'],
+              '涉及更新器': ['5319e7', '改到了贡献指南里不接受改动的更新器文件'],
+              '小改动': ['c2e0c6', '不算测试、翻译和文档，改动不到 100 行'],
+              '待完善': ['f9d0c4', '还需要补改动或说明；有新提交或作者回复后自动摘掉'],
+              '暂缓': ['d4c5f9', '先放一放，暂时不处理'],
+            };
+            // 贡献指南第一条第 4 项列出的更新器文件
+            const UPDATER = /^(updater\.py|module\/update\/.+|tasks\/version\/app_update\.py|app\/tools\/check_update\.py)$/;
+            // 翻译文件的冲突由维护者用脚本合并，不需要作者处理
+            const LOCALE = /^assets\/locales\/.+\.pot?$/;
+            // 测试、翻译、文档和依赖锁定文件不计入改动大小
+            const MINOR = /^(tests|docs|assets\/docs|assets\/locales)\/|^Android\/.+\/src\/(test|androidTest)\/|^[^/]+\.md$|^uv\.lock$/;
+            const SMALL_LINES = 100;
+
+            const existing = await github.paginate(github.rest.issues.listLabelsForRepo, { owner, repo, per_page: 100 });
+            for (const [name, [color, description]] of Object.entries(LABELS)) {
+              if (!existing.some((label) => label.name === name)) {
+                await github.rest.issues.createLabel({ owner, repo, name, color, description });
+                core.info(`已建标签：${name}`);
+              }
+            }
+
+            const prs = await github.paginate(github.rest.pulls.list, { owner, repo, state: 'open', per_page: 100 });
+
+            // 只下载提交和目录结构，文件内容等试合并用到时再取
+            async function git(args, okCodes = [0]) {
+              const { exitCode, stdout, stderr } = await exec.getExecOutput(
+                'git', [`--git-dir=${process.env.RUNNER_TEMP}/prs.git`, ...args], { silent: true, ignoreReturnCode: true },
+              );
+              if (!okCodes.includes(exitCode)) throw new Error(`git ${args[0]} 失败：${stderr.trim()}`);
+              return stdout;
+            }
+            await git(['init', '--quiet', '--bare']);
+            await git(['remote', 'add', 'origin', `${context.serverUrl}/${owner}/${repo}.git`]);
+            await git([
+              'fetch', '--quiet', '--no-tags', '--filter=blob:none', 'origin',
+              ...new Set(prs.map((pr) => `+refs/heads/${pr.base.ref}:refs/base/${pr.base.ref}`)),
+              ...prs.map((pr) => `+refs/pull/${pr.number}/head:refs/pull/${pr.number}/head`),
+            ]);
+
+            // 试着把 PR 合进目标分支，返回冲突的文件。退出码 1 表示有冲突
+            async function findConflicts(pr) {
+              const output = await git([
+                'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z',
+                `refs/base/${pr.base.ref}`, `refs/pull/${pr.number}/head`,
+              ], [0, 1]);
+              return output.split('\0').slice(1).filter(Boolean);
+            }
+
+            // 打上「待完善」之后，有没有新提交或作者的回复
+            async function hasResponse(pr) {
+              const events = await github.paginate(github.rest.issues.listEventsForTimeline, {
+                owner, repo, issue_number: pr.number, per_page: 100,
+              });
+              const labeled = events.findLast((event) => event.event === 'labeled' && event.label.name === '待完善');
+              if (!labeled) return false;
+              const since = labeled.created_at;
+              const isAuthor = (user) => user?.login === pr.user.login;
+              const responded = events.some((event) => {
+                if (event.event === 'committed') return event.committer.date > since;
+                return ['commented', 'reviewed', 'head_ref_force_pushed'].includes(event.event)
+                  && isAuthor(event.user ?? event.actor)
+                  && (event.submitted_at ?? event.created_at) > since;
+              });
+              if (responded) return true;
+              // 时间线里没有审查讨论串的回复，要单独查
+              const replies = await github.paginate(github.rest.pulls.listReviewComments, {
+                owner, repo, pull_number: pr.number, since, per_page: 100,
+              });
+              return replies.some((reply) => isAuthor(reply.user) && reply.created_at > since);
+            }
+
+            let failures = 0;
+            for (const pr of prs) {
+              try {
+                const files = await github.paginate(github.rest.pulls.listFiles, {
+                  owner, repo, pull_number: pr.number, per_page: 100,
+                });
+                const conflicts = (await findConflicts(pr)).filter((name) => !LOCALE.test(name));
+                // 只改了测试、翻译或文档的 PR，按全部改动算大小
+                const code = files.filter((file) => !MINOR.test(file.filename));
+                const lines = (code.length ? code : files).reduce((sum, file) => sum + file.changes, 0);
+
+                const current = pr.labels.map((label) => label.name);
+                const wanted = {
+                  '代码冲突': conflicts.length > 0,
+                  '涉及更新器': files.some((file) => UPDATER.test(file.filename) || UPDATER.test(file.previous_filename ?? '')),
+                  '小改动': lines < SMALL_LINES,
+                };
+                if (current.includes('待完善') && await hasResponse(pr)) wanted['待完善'] = false;
+
+                const add = Object.keys(wanted).filter((name) => wanted[name] && !current.includes(name));
+                const remove = Object.keys(wanted).filter((name) => !wanted[name] && current.includes(name));
+                if (add.length) {
+                  await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: add });
+                }
+                for (const name of remove) {
+                  await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name }).catch((error) => {
+                    // 刚好被别人摘掉了
+                    if (error.status !== 404) throw error;
+                  });
+                }
+
+                const changes = [...add.map((name) => `+${name}`), ...remove.map((name) => `-${name}`)].join(' ') || '标签不变';
+                core.info(`#${pr.number} ${changes}，计入 ${lines} 行${conflicts.length ? `，冲突：${conflicts.join('、')}` : ''}`);
+              } catch (error) {
+                // 一个 PR 出错不影响其他 PR
+                failures += 1;
+                core.error(`#${pr.number} 处理失败：${error.message}`);
+              }
+            }
+            if (failures) core.setFailed(`${failures} 个 PR 处理失败`);
