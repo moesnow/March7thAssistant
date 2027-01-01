@@ -537,4 +537,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # Windows 的管道默认用系统代码页：英文系统写不出中文提示，中文系统会读错 UTF-8 的 Release JSON。
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if stream is not None:
+            stream.reconfigure(encoding="utf-8")
     raise SystemExit(main())
