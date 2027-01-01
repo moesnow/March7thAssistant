@@ -415,39 +415,25 @@ def _configured_game_data_dir(explicit_game_path=None) -> Path | None:
     return data_dir if data_dir.is_dir() else None
 
 
-def _iter_wine_prefixes():
-    """Yield existing wine/Proton prefix roots (directories containing dosdevices).
-
-    Covers an explicit WINEPREFIX, the default ~/.wine, the Honkers Railway Launcher
-    prefix, and every Steam Proton compatdata prefix. Missing locations are skipped;
-    duplicates are yielded once, in the order listed.
-    """
-    seen = set()
-
-    def _accept(prefix_path: str) -> Path | None:
-        if prefix_path in seen:
-            return None
-        if (Path(prefix_path) / "dosdevices").is_dir():
-            seen.add(prefix_path)
-            return Path(prefix_path)
-        return None
-
-    # WINEPREFIX 是用户显式指定的前缀，按字面路径解析、不走 glob：值中的元字符
-    #（如目录名 "HSR [CN]" 的方括号）会被 glob 当成字符类、误匹配到相邻的其他
-    # 前缀，反而漏掉真正指定的目录。内置搜索位置才用 glob 自动展开。
-    env_prefix = os.environ.get("WINEPREFIX")
+def _iter_wine_prefixes(env_prefix: str | None):
+    """Use only the selected Wine prefix, or discover Wine/Proton prefixes when unset."""
     if env_prefix:
-        prefix = _accept(os.path.expanduser(env_prefix))
-        if prefix is not None:
+        # 按字面路径处理含 [CN] 等字符的目录。即使路径无效，也不能转去搜索其他环境。
+        prefix = Path(os.path.expanduser(env_prefix))
+        if (prefix / "dosdevices").is_dir():
             yield prefix
+        return
+
+    seen = set()
     for pattern in _WINE_PREFIX_GLOBS:
         try:
             matches = sorted(glob.glob(os.path.expanduser(pattern)))
         except (OSError, ValueError):
             continue
         for match in matches:
-            prefix = _accept(match)
-            if prefix is not None:
+            prefix = Path(match)
+            if prefix not in seen and (prefix / "dosdevices").is_dir():
+                seen.add(prefix)
                 yield prefix
 
 
@@ -547,6 +533,9 @@ class WarpClient:
         self.load_uid = load_uid
         self.game_path = game_path
         self.browser_profile = browser_profile
+        self.wine_prefix = None
+        if browser_profile is None and sys.platform != "win32":
+            self.wine_prefix = os.environ.get("WINEPREFIX")
         self.error = None
         self.last_retcode = None
         self.has_succeeded_request = False
@@ -594,22 +583,25 @@ class WarpClient:
                 seen.add(key)
                 locales.append(normalized)
 
-        home = os.path.expanduser('~')
-        for sub in _PLAYER_LOG_SUBDIRS:
-            log_file_path = os.path.join(home, "AppData/LocalLow", sub, "Player.log")
-            _add_locales_from_player_log(log_file_path, add_locale, prefix=None)
+        # 宿主日志和独立配置的游戏路径都可能指向另一个账号。
+        if not self.wine_prefix:
+            home = os.path.expanduser('~')
+            for sub in _PLAYER_LOG_SUBDIRS:
+                log_file_path = os.path.join(home, "AppData/LocalLow", sub, "Player.log")
+                _add_locales_from_player_log(log_file_path, add_locale, prefix=None)
 
         if sys.platform != "win32":
             # Game runs under wine/Proton: Player.log lives inside the prefix and the
             # game paths it logs are drive letters, mapped back via each prefix's dosdevices.
-            for prefix in _iter_wine_prefixes():
+            for prefix in _iter_wine_prefixes(self.wine_prefix):
                 for local_low in sorted(prefix.glob(_WINE_USER_GLOB)):
                     for sub in _PLAYER_LOG_SUBDIRS:
                         _add_locales_from_player_log(local_low / sub / "Player.log", add_locale, prefix=prefix)
 
-        configured = _configured_game_data_dir(self.game_path)
-        if configured is not None:
-            add_locale(configured)
+        if not self.wine_prefix:
+            configured = _configured_game_data_dir(self.game_path)
+            if configured is not None:
+                add_locale(configured)
 
         return locales or None
 

@@ -10421,7 +10421,15 @@ msgstr "目前的雲端遊戲瀏覽器中找不到躍遷紀錄，請在雲端遊
 msgid "当前浏览器启动参数可能改变云游戏缓存位置，请改用文件导入。"
 msgstr "目前的瀏覽器啟動參數可能變更雲端遊戲的快取位置，請改用檔案匯入。"
 
-#: module/gacha/fetch.py:506
+#: module/gacha/update.py:87
+msgid "未在指定的 Wine 环境中找到跃迁记录。请检查 WINEPREFIX，并在该环境中打开跃迁记录后重试。"
+msgstr "未在指定的 Wine 環境中找到躍遷紀錄。請檢查 WINEPREFIX，並在該環境中開啟躍遷紀錄後重試。"
+
+#: module/gacha/update.py:109
+msgid "请确认 WINEPREFIX 指向正确的 Wine 环境，或改用文件导入。"
+msgstr "請確認 WINEPREFIX 指向正確的 Wine 環境，或改用檔案匯入。"
+
+#: module/gacha/fetch.py:492
 msgid "当前云游戏浏览器的缓存格式不受支持，请改用文件导入。"
 msgstr "不支援目前雲端遊戲瀏覽器的快取格式，請改用檔案匯入。"
 

@@ -10910,7 +10910,19 @@ msgstr ""
 "The browser launch options may change where cloud game data is cached. "
 "Import a file instead."
 
-#: module/gacha/fetch.py:506
+#: module/gacha/update.py:87
+msgid "未在指定的 Wine 环境中找到跃迁记录。请检查 WINEPREFIX，并在该环境中打开跃迁记录后重试。"
+msgstr ""
+"No Warp History was found in the selected Wine environment. Check "
+"WINEPREFIX, open Warp History in that environment, and try again."
+
+#: module/gacha/update.py:109
+msgid "请确认 WINEPREFIX 指向正确的 Wine 环境，或改用文件导入。"
+msgstr ""
+"Check that WINEPREFIX points to the correct Wine environment, or import a "
+"file instead."
+
+#: module/gacha/fetch.py:492
 msgid "当前云游戏浏览器的缓存格式不受支持，请改用文件导入。"
 msgstr ""
 "The selected cloud gaming browser uses an unsupported cache format. Import a"

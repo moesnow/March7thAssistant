@@ -83,6 +83,8 @@ def update_records(store, mode="normal", progress=None):
         if not url:
             if backend == "cloud":
                 return UpdateResult(False, None, {}, tr("当前云游戏浏览器中没有跃迁记录，请在云游戏中打开跃迁记录后重试。"))
+            if client.wine_prefix:
+                return UpdateResult(False, None, {}, tr("未在指定的 Wine 环境中找到跃迁记录。请检查 WINEPREFIX，并在该环境中打开跃迁记录后重试。"))
             return UpdateResult(False, None, {}, tr("未找到URL") + " · " + tr("请确认是否已打开游戏抽卡记录"))
         candidates = client.candidate_urls_for(url)
         auth_error = None
@@ -103,6 +105,8 @@ def update_records(store, mode="normal", progress=None):
             if auth_error is None:
                 auth_error = client.error
         if not fetched:
+            if auth_error and client.wine_prefix:
+                auth_error += " · " + tr("请确认 WINEPREFIX 指向正确的 Wine 环境，或改用文件导入。")
             return UpdateResult(False, uid, {}, auth_error or client.error or tr("请求出错"))
         if uid is None:
             return UpdateResult(False, None, {}, tr("游戏未返回含 UID 的抽卡记录。"))

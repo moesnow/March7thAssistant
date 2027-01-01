@@ -298,19 +298,87 @@ def test_detect_game_locale_maps_wine_prefix_player_log_via_dosdevices(tmp_path,
     assert locales == [str(tmp_path / "games/Star Rail/Game/StarRail_Data")]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="wine prefix discovery only runs off Windows")
-def test_get_urls_ranks_wine_prefix_cache_by_creation_time(tmp_path, fake_home):
-    prefix = fake_home / ".wine"
+def _make_wine_game(prefix, root):
     (prefix / "dosdevices").mkdir(parents=True)
-    os.symlink(tmp_path, prefix / "dosdevices" / "z:")
+    os.symlink(root.parent, prefix / "dosdevices" / "z:")
+    (root / "StarRail_Data").mkdir(parents=True)
     log_file = prefix / "drive_c/users/player/AppData/LocalLow/Cognosphere/Star Rail/Player.log"
     log_file.parent.mkdir(parents=True)
-    log_file.write_text("Loading player data from Z:/games/StarRail_Data/data.unity3d\n", encoding="utf-8")
-    _put_single_entry_cache(tmp_path / "games", "WINE_PREFIX_KEY", 1796500000.0,
-                            host="public-operation-hkrpg.mihoyo.com")
+    log_file.write_text(f"Loading player data from Z:/{root.name}/StarRail_Data/data.unity3d\n", encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="wine prefix discovery only runs off Windows")
+@pytest.mark.parametrize("explicit", [False, True])
+def test_wineprefix_excludes_newer_default_game_only_when_selected(tmp_path, fake_home, monkeypatch, explicit):
+    _make_wine_game(fake_home / ".wine", tmp_path / "default")
+    _put_single_entry_cache(tmp_path / "default", "DEFAULT", 1796500001.0)
+    prefix = fake_home / ".local/share/honkers-railway-launcher/prefix"
+    _make_wine_game(prefix, tmp_path / "selected")
+    _put_single_entry_cache(tmp_path / "selected", "SELECTED", 1796500000.0)
+    if explicit:
+        monkeypatch.setenv("WINEPREFIX", str(prefix))
 
     urls = fetch.WarpClient().get_urls()
-    assert [parse_qs(urlparse(u).query)["authkey"][0] for u in urls] == ["WINE_PREFIX_KEY"]
+    expected = ["SELECTED"] if explicit else ["DEFAULT", "SELECTED"]
+    assert [parse_qs(urlparse(u).query)["authkey"][0] for u in urls] == expected
+
+
+def test_windows_ignores_inherited_wineprefix(tmp_path, fake_home, monkeypatch):
+    monkeypatch.setenv("WINEPREFIX", str(tmp_path / "other"))
+    monkeypatch.setattr(fetch, "sys", SimpleNamespace(platform="win32"))
+    (tmp_path / "StarRail_Data").mkdir()
+    client = fetch.WarpClient(game_path=tmp_path / "StarRail.exe")
+    assert client.detect_game_locale() == [str(tmp_path / "StarRail_Data")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="wine prefix discovery only runs off Windows")
+def test_explicit_wineprefix_skips_other_sources_before_reading(tmp_path, fake_home, monkeypatch):
+    prefix = tmp_path / "selected"
+    (prefix / "dosdevices").mkdir(parents=True)
+    monkeypatch.setenv("WINEPREFIX", str(prefix))
+    # 所选前缀没有用户目录，不能尝试读取宿主日志、枚举其他前缀或查询独立配置的路径。
+    monkeypatch.setattr(fetch, "_add_locales_from_player_log", lambda *a, **kw: pytest.fail("read host log"))
+    monkeypatch.setattr(fetch.glob, "glob", lambda *a: pytest.fail("scanned other prefixes"))
+    monkeypatch.setattr(fetch, "_configured_game_data_dir", lambda *a: pytest.fail("checked game_path"))
+    assert fetch.WarpClient(game_path=tmp_path / "other").detect_game_locale() is None
+
+
+@pytest.fixture
+def expired_attempts(monkeypatch):
+    tried = []
+
+    def expired(url, *, timeout):
+        tried.append(parse_qs(urlparse(url).query)["authkey"][0])
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"retcode": -101, "message": "expired"})
+
+    monkeypatch.setattr(fetch.requests, "get", expired)
+    return tried
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="wine prefix discovery only runs off Windows")
+@pytest.mark.parametrize("scenario", ["invalid", "empty", "configured", "expired"])
+def test_update_never_leaves_explicit_wineprefix(tmp_path, fake_home, monkeypatch, expired_attempts, scenario):
+    prefix = tmp_path / "A"
+    monkeypatch.setenv("WINEPREFIX", str(prefix))
+    monkeypatch.setitem(cfg.config, "control_backend", "local")
+    if scenario != "invalid":
+        _make_wine_game(prefix, tmp_path / "selected")
+    if scenario == "expired":
+        # 本环境内仍可重试，耗尽后不能转向另一个环境。
+        _put_single_entry_cache(tmp_path / "selected", "A1", 1796500002.0)
+        _put_single_entry_cache(tmp_path / "selected", "A2", 1796500001.0, version="2.53.0.0")
+    if scenario == "configured":
+        monkeypatch.setitem(cfg.config, "game_path", str(tmp_path / "other" / "StarRail.exe"))
+    else:
+        _make_wine_game(fake_home / ".wine", tmp_path / "other")
+    _put_single_entry_cache(tmp_path / "other", "B", 1796500000.0)
+
+    store = GachaStore(paths.select(tmp_path / "store"))
+    result = update.update_records(store)
+    assert not result.success and result.uid is None
+    assert expired_attempts == (["A1", "A2"] if scenario == "expired" else [])
+    assert "WINEPREFIX" in result.reason
+    assert not list(store.directory.glob("*.json"))
 
 
 def test_cross_locale_picks_newer_global_over_older_cn_and_supports_brackets(tmp_path, monkeypatch):
@@ -534,7 +602,8 @@ def test_cloud_browser_sqldb_yields_newest_page_url_and_skips_polluted_api_urls(
 
 @pytest.mark.parametrize("backend", ["local", "cloud"])
 @pytest.mark.parametrize("missing", [False, True])
-def test_update_never_crosses_sources_or_browser_profiles(tmp_path, isolated_layout, monkeypatch, backend, missing):
+def test_update_never_crosses_sources_or_browser_profiles(
+        tmp_path, isolated_layout, monkeypatch, expired_attempts, backend, missing):
     # 本地和当前 Chrome 以外，还保留一份修改时间更新的旧 Edge 配置。
     root = isolated_layout.root / "browser"
     for profile in ("Chrome", "Edge"):
@@ -555,6 +624,7 @@ def test_update_never_crosses_sources_or_browser_profiles(tmp_path, isolated_lay
     monkeypatch.setenv("MARCH7TH_BROWSER_TYPE", "chrome")
     monkeypatch.setitem(cfg.config, "browser_persistent_enable", True)
     if backend == "local":
+        monkeypatch.delenv("WINEPREFIX", raising=False)
         monkeypatch.setattr(fetch.WarpClient, "detect_game_locale", lambda self: [tmp_path / "games/StarRail_Data"])
         monkeypatch.setattr(paths, "browser_profile_dir", lambda *a: pytest.fail("accessed browser profiles"))
     else:
@@ -568,20 +638,13 @@ def test_update_never_crosses_sources_or_browser_profiles(tmp_path, isolated_lay
 
         monkeypatch.setattr(Path, "read_bytes", read_current_only)
 
-    tried = []
-
-    def expired(url, *, timeout):
-        tried.append(parse_qs(urlparse(url).query)["authkey"][0])
-        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"retcode": -101, "message": "expired"})
-
-    monkeypatch.setattr(fetch.requests, "get", expired)
     result = update.update_records(GachaStore(paths.select(tmp_path / "store")))
     assert not result.success and result.uid is None
     if missing:
-        assert not tried
+        assert not expired_attempts
         assert ("当前云游戏浏览器" if backend == "cloud" else "未找到URL") in result.reason
     else:
-        assert tried == ["local" if backend == "local" else "Chrome"]
+        assert expired_attempts == ["local" if backend == "local" else "Chrome"]
 
 
 def test_unsupported_cloud_cache_format_offers_import(isolated_layout, monkeypatch):
@@ -597,17 +660,14 @@ def test_unsupported_cloud_cache_format_offers_import(isolated_layout, monkeypat
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="wine prefix discovery only runs off Windows")
-def test_wineprefix_env_value_is_literal_path_not_glob_pattern(tmp_path, monkeypatch):
+def test_wineprefix_env_value_is_literal_path_not_glob_pattern(tmp_path, fake_home, monkeypatch):
     # WINEPREFIX 是用户显式指定的前缀，必须按字面路径解析：目录名里的 glob 元字符
     #（"HSR [CN]" 的方括号）若被展开成字符类，会误匹配到相邻的 "HSR C"、反而漏掉
     # 真正指定的前缀。
     real = tmp_path / "prefixes" / "HSR [CN]"
     decoy = tmp_path / "prefixes" / "HSR C"
-    for prefix in (real, decoy):
-        (prefix / "dosdevices").mkdir(parents=True)
-
+    _make_wine_game(real, tmp_path / "selected")
+    _make_wine_game(decoy, tmp_path / "other")
     monkeypatch.setenv("WINEPREFIX", str(real))
-    monkeypatch.setattr(fetch.os.path, "expanduser", lambda p: str(tmp_path) + p[1:] if p.startswith("~") else p)
 
-    prefixes = list(fetch._iter_wine_prefixes())
-    assert prefixes == [real]
+    assert fetch.WarpClient().detect_game_locale() == [str(tmp_path / "selected/StarRail_Data")]
