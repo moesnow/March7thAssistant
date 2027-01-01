@@ -258,9 +258,21 @@ class TestRunLockUnavailable:
         result = session.acquire_lock()
         assert result.status == runs.LOCK_UNAVAILABLE
         assert "拒绝访问" in result.error
+        assert "目录写入权限" in result.error and "完整性级别" in result.error
         assert not session.lock_held
         record = runs.load_run(session.run_id)
         assert record["lock"] == runs.LOCK_UNAVAILABLE and "拒绝访问" in record["lock_error"]
+
+    def test_sharing_violation_is_not_a_permission_diagnosis(self, workdir, monkeypatch):
+        def deny(path, data):
+            error = PermissionError(13, "共享冲突", path)
+            error.winerror = 32
+            raise error
+
+        monkeypatch.setattr(runs, "_create_exclusive", deny)
+        result = _begin().acquire_lock()
+        assert result.status == runs.LOCK_UNAVAILABLE
+        assert "共享冲突" in result.error and "完整性级别" not in result.error
 
     def test_transient_error_is_retried(self, workdir, monkeypatch):
         real = runs._create_exclusive
