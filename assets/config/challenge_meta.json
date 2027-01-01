@@ -1,0 +1,527 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-22",
+  "four_star_keys": [
+    "Arlan", "Asta", "DanHeng", "Gallagher", "Guinaifen", "Hanya", "Herta",
+    "Hook", "Luka", "Lynx", "March7th", "March7thImaginary", "Misha", "Moze",
+    "Natasha", "Pela", "Qingque", "Sampo", "Serval", "Sushang", "Tingyun",
+    "Xueyi", "Yukong"
+  ],
+  "extra_sustains": ["Hyacine", "DanHengPermansorTerrae", "Pearl"],
+  "extra_dps": ["Acheron", "Kafka", "BlackSwan", "Hysilens", "SilverWolfLV999"],
+  "extra_supports": [
+    "TopazandNumby", "March7thImaginary", "Moze", "Jade", "Anaxa",
+    "Cyrene", "Evernight", "RobinSummeretto", "RinTohsaka",
+    "StelleRemembrance", "CaelumRemembrance",
+    "StelleElation", "CaelumElation",
+    "YaoGuang", "AeonAha"
+  ],
+  "sub_dps_keys": [
+    "Evernight", "Cyrene", "Tribbie", "TopazandNumby", "Jade", "Anaxa",
+    "RinTohsaka", "Cipher", "YaoGuang", "AeonAha", "StelleElation", "CaelumElation",
+    "RobinSummeretto", "March7thImaginary", "Moze", "Hyacine", "Lingsha", "Pearl"
+  ],
+  "weakness_bypass_keys": [
+    "Firefly", "Boothill", "Rappa", "Acheron", "SilverWolf", "SilverWolfLV999", "Anaxa"
+  ],
+  "weakness_implant_keys": ["SilverWolf", "SilverWolfLV999", "Anaxa"],
+  "superbreak_enablers": [
+    "Fugue", "TheDahlia", "StelleImaginary", "CaelumImaginary"
+  ],
+  "requires_healer_keys": ["Castorice", "Mydei", "Blade"],
+  "true_healer_keys": ["Hyacine", "Lingsha", "Huohuo", "Gallagher", "Luocha", "Lynx", "Natasha", "Bailu"],
+  "pure_shielder_keys": ["Aventurine", "Gepard", "DanHengPermansorTerrae", "March7th"],
+  "anti_oneshot_sustain_keys": ["Hyacine", "Pearl", "FuXuan", "DanHengPermansorTerrae", "Aventurine", "Gepard"],
+  "cleanse_healer_keys": ["Hyacine", "Pearl", "Huohuo", "Lingsha", "Gallagher", "Luocha", "Lynx", "Natasha"],
+  "fixed_speed_support_keys": ["Robin"],
+  "sp_battery_keys": ["Sparkle"],
+  "sp_hungry_keys": ["Sparxie", "Evanescia", "Archer", "TheHerta", "DanHengImbibitorLunae", "Qingque", "Firefly", "Bronya"],
+  "sp_positive_keys": ["Sparkle", "Gallagher", "Luocha", "Pearl", "Tribbie", "RuanMei", "RinTohsaka", "Cipher", "Pela", "Aventurine", "SilverWolfLV999", "AeonAha", "YaoGuang", "Evernight", "StelleElation", "CaelumElation"],
+  "crit_only_support_keys": ["Sparkle", "Sunday", "Bronya", "Evernight", "RobinSummeretto", "TopazandNumby"],
+  "break_friendly_support_keys": ["Tribbie", "Cipher", "Pela", "SilverWolf"],
+  "support_amp_overrides": {
+    "Robin": 1.24,
+    "Sparkle": 1.08,
+    "Sunday": 1.08,
+    "Tribbie": 1.08,
+    "RuanMei": 1.08
+  },
+  "sustain_amp_overrides": {
+    "FuXuan": {"base": 0.18, "e1": 0.22},
+    "Hyacine": {"base": 0.20},
+    "Pearl": {"base": 0.20},
+    "Lingsha": {"base": 0.20},
+    "DanHengPermansorTerrae": {"base": 0.20}
+  },
+  "sustain_eidolon_survival_bonus": {
+    "FuXuan": {"min_eidolon": 2, "mult": 1.05}
+  },
+  "eidolon_breakpoints": {
+    "Cyrene": {
+      "1": {"dps_mult": 1.12},
+      "2": {"support_mult": 1.20, "dps_mult": 1.12, "relax_specialist_off_fit": 0.88},
+      "4": {"dps_mult": 1.12},
+      "6": {"support_mult": 1.18, "dps_mult": 1.16}
+    },
+    "Tribbie": {
+      "1": {"support_mult": 1.24},
+      "2": {"dps_mult": 1.20},
+      "4": {"support_mult": 1.14},
+      "6": {"dps_mult": 1.30}
+    },
+    "Robin": {
+      "1": {"support_mult": 1.20},
+      "2": {"support_mult": 1.10},
+      "6": {"dps_mult": 1.35}
+    },
+    "RobinSummeretto": {
+      "1": {"support_mult": 1.16, "dps_mult": 1.10},
+      "2": {"support_mult": 1.14, "dps_mult": 1.15}
+    },
+    "RuanMei": {
+      "1": {"support_mult": 1.16},
+      "2": {"support_mult": 1.06},
+      "6": {"dps_mult": 1.25, "support_mult": 1.08}
+    },
+    "YaoGuang": {
+      "1": {"support_mult": 1.18, "dps_mult": 1.12},
+      "2": {"support_mult": 1.14, "dps_mult": 1.14}
+    },
+    "Sunday": {
+      "1": {"support_mult": 1.18},
+      "2": {"support_mult": 1.10},
+      "6": {"support_mult": 1.16}
+    },
+    "Sparkle": {
+      "1": {"support_mult": 1.12},
+      "2": {"support_mult": 1.18},
+      "6": {"support_mult": 1.15}
+    },
+    "Bronya": {
+      "2": {"support_mult": 1.08},
+      "6": {"support_mult": 1.14}
+    },
+    "Fugue": {
+      "1": {"support_mult": 1.18},
+      "2": {"support_mult": 1.14}
+    },
+    "TheDahlia": {
+      "1": {"support_mult": 1.16},
+      "2": {"support_mult": 1.14}
+    },
+    "Cipher": {
+      "1": {"support_mult": 1.14, "dps_mult": 1.12},
+      "2": {"support_mult": 1.14}
+    },
+    "Cerydra": {
+      "1": {"support_mult": 1.16},
+      "2": {"support_mult": 1.14}
+    },
+    "Jiaoqiu": {
+      "1": {"support_mult": 1.16},
+      "2": {"dps_mult": 1.28},
+      "6": {"support_mult": 1.22}
+    },
+    "Evernight": {
+      "1": {"support_mult": 1.16, "dps_mult": 1.12},
+      "2": {"dps_mult": 1.22}
+    },
+    "Castorice": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.26},
+      "6": {"dps_mult": 1.25}
+    },
+    "TheHerta": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.26},
+      "6": {"dps_mult": 1.22}
+    },
+    "Firefly": {
+      "1": {"dps_mult": 1.12, "clear_sp_hungry": true},
+      "2": {"dps_mult": 1.26},
+      "6": {"dps_mult": 1.20}
+    },
+    "Acheron": {
+      "1": {"dps_mult": 1.10},
+      "2": {"dps_mult": 1.16, "dps_path_min_count": 2},
+      "6": {"dps_mult": 1.24}
+    },
+    "Feixiao": {
+      "1": {"dps_mult": 1.12},
+      "2": {"dps_mult": 1.24},
+      "6": {"dps_mult": 1.24}
+    },
+    "Phainon": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.26}
+    },
+    "Mydei": {
+      "1": {"dps_mult": 1.16},
+      "2": {"dps_mult": 1.16}
+    },
+    "Aglaea": {
+      "1": {"dps_mult": 1.24},
+      "2": {"dps_mult": 1.14}
+    },
+    "SilverWolfLV999": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.20}
+    },
+    "AeonAha": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.20}
+    },
+    "Sparxie": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.20}
+    },
+    "Evanescia": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.18}
+    },
+    "Archer": {
+      "1": {"dps_mult": 1.18},
+      "2": {"dps_mult": 1.14}
+    },
+    "Saber": {
+      "1": {"dps_mult": 1.12},
+      "2": {"dps_mult": 1.16}
+    },
+    "HimekoNova": {
+      "1": {"dps_mult": 1.14},
+      "2": {"dps_mult": 1.18}
+    },
+    "Kafka": {
+      "1": {"dps_mult": 1.14, "support_mult": 1.12},
+      "2": {"support_mult": 1.12, "dps_mult": 1.08}
+    },
+    "BlackSwan": {
+      "1": {"support_mult": 1.18, "dps_mult": 1.12}
+    },
+    "Hysilens": {
+      "1": {"dps_mult": 1.16, "support_mult": 1.14},
+      "2": {"dps_mult": 1.16}
+    },
+    "Yunli": {
+      "1": {"dps_mult": 1.18}
+    },
+    "Jade": {
+      "1": {"dps_mult": 1.14, "support_mult": 1.10}
+    },
+    "Anaxa": {
+      "1": {"support_mult": 1.14, "dps_mult": 1.10},
+      "2": {"support_mult": 1.16}
+    },
+    "FuXuan": {
+      "1": {"support_mult": 1.08},
+      "2": {"sustain_mult": 1.08},
+      "4": {"sustain_mult": 1.08},
+      "6": {"dps_mult": 1.25}
+    },
+    "Hyacine": {
+      "1": {"sustain_mult": 1.15, "support_mult": 1.16},
+      "2": {"support_mult": 1.10}
+    },
+    "Pearl": {
+      "1": {"sustain_mult": 1.10, "support_mult": 1.14},
+      "2": {"support_mult": 1.12, "dps_mult": 1.12}
+    },
+    "Aventurine": {
+      "1": {"sustain_mult": 1.12, "support_mult": 1.12},
+      "2": {"support_mult": 1.12}
+    },
+    "DanHengPermansorTerrae": {
+      "1": {"support_mult": 1.16},
+      "2": {"sustain_mult": 1.12, "dps_mult": 1.18}
+    },
+    "Huohuo": {
+      "1": {"sustain_mult": 1.10, "support_mult": 1.12}
+    },
+    "Lingsha": {
+      "1": {"support_mult": 1.18, "dps_mult": 1.14}
+    },
+    "Luocha": {
+      "1": {"support_mult": 1.12}
+    },
+    "Gepard": {
+      "2": {"sustain_mult": 1.06}
+    }
+  },
+  "sustain_path_synergy": {
+    "Pearl": {"path": "欢愉", "tiers": [[4, 1.22], [3, 1.10]]},
+    "Hyacine": {"path": "记忆", "tiers": [[2, 1.15]]}
+  },
+  "specialist_support_rules": {
+    "Cyrene": {
+      "path": "记忆",
+      "min_path_count": 2,
+      "allowed_dps": [
+        "Castorice", "Evernight", "Hyacine", "Aglaea", "Mydei", "Phainon",
+        "Tribbie", "Cipher", "Anaxa", "Hysilens", "Cerydra",
+        "DanHengPermansorTerrae", "StelleRemembrance", "CaelumRemembrance"
+      ],
+      "off_fit": 0.45
+    },
+    "Evernight": {"path": "记忆", "min_path_count": 2, "off_fit": 0.50},
+    "RobinSummeretto": {"path": "记忆", "min_path_count": 2, "off_fit": 0.72},
+    "YaoGuang": {"path": "欢愉", "min_path_count": 2, "off_fit": 0.55}
+  },
+  "dps_path_requirements": {
+    "TheHerta": {"path": "智识", "min_count": 2, "penalty": 0.76},
+    "Acheron": {"path": "虚无", "min_count": 3, "penalty": 0.80}
+  },
+  "anti_synergy_pairs": [
+    ["Castorice", "Huohuo", 0.78]
+  ],
+  "technique_priority_starter_keys": ["Castorice"],
+  "technique_state_engage_keys": ["Castorice", "Firefly", "Feixiao", "Rappa", "Boothill"],
+  "technique_buff_override_keys": ["Sparxie"],
+  "technique_attack_engage_keys": [
+    "SilverWolfLV999", "Evanescia", "Acheron", "Kafka", "BlackSwan", "Hysilens",
+    "Archer", "Saber", "Phainon", "Mydei", "Aglaea", "HimekoNova", "RinTohsaka", "Yunli",
+    "Clara", "Seele", "DanHengImbibitorLunae", "DrRatio", "Argenti", "JingYuan", "Herta",
+    "Serval", "Sushang", "Luka", "Guinaifen", "Sampo", "Pela", "SilverWolf", "Yanqing",
+    "Misha", "Hook", "Arlan", "DanHeng", "Xueyi", "Qingque"
+  ],
+  "technique_dimension_keys": [
+    "Cyrene", "AeonAha", "Robin", "Huohuo", "Jiaoqiu", "Welt", "Himeko", "TopazandNumby", "Jingliu"
+  ],
+  "hp_scaling_keys": [
+    "Castorice", "Evernight", "Mydei", "Blade", "Tribbie", "Hyacine",
+    "Cyrene", "RobinSummeretto", "FuXuan", "Huohuo", "Bailu", "Natasha", "Lynx"
+  ],
+  "def_scaling_keys": ["Aventurine", "Gepard", "March7th", "Pearl"],
+  "atk_sustain_keys": ["DanHengPermansorTerrae", "Lingsha", "Luocha"],
+  "atk_support_keys": ["Robin", "Tingyun", "Cerydra"],
+  "cd_support_keys": ["Sparkle", "Sunday", "Bronya"],
+  "break_scaling_keys": [
+    "Firefly", "Boothill", "Rappa", "RuanMei", "Fugue", "TheDahlia",
+    "StelleImaginary", "CaelumImaginary", "Lingsha", "Gallagher", "Xueyi"
+  ],
+  "dot_scaling_keys": ["Kafka", "BlackSwan", "Hysilens", "Jiaoqiu", "Guinaifen", "Sampo", "Luka"],
+  "dot_beneficiary_keys": ["Kafka", "BlackSwan", "Hysilens", "Jiaoqiu", "Guinaifen", "Sampo", "Luka", "Serval", "Hook"],
+  "dual_dps_allowed_archetypes": ["记忆战舰", "欢愉战舰", "大黑塔智识", "DoT队"],
+  "bis_core_pairs": [
+    ["Castorice", "Hyacine", 0.44],
+    ["Castorice", "Cyrene", 0.28],
+    ["Castorice", "Evernight", 0.28],
+    ["Castorice", "RobinSummeretto", 0.24],
+    ["Castorice", "Tribbie", 0.20],
+    ["Evernight", "Cyrene", 0.24],
+    ["Evernight", "RobinSummeretto", 0.24],
+    ["Evernight", "Hyacine", 0.24],
+    ["SilverWolfLV999", "YaoGuang", 0.30],
+    ["SilverWolfLV999", "Pearl", 0.32],
+    ["SilverWolfLV999", "AeonAha", 0.28],
+    ["SilverWolfLV999", "Sparxie", 0.28],
+    ["AeonAha", "YaoGuang", 0.28],
+    ["AeonAha", "Pearl", 0.30],
+    ["AeonAha", "Sparxie", 0.24],
+    ["Sparxie", "YaoGuang", 0.26],
+    ["Sparxie", "Pearl", 0.28],
+    ["Sparxie", "DanHengPermansorTerrae", 0.18],
+    ["Sparxie", "Huohuo", 0.18],
+    ["Sparxie", "Sparkle", 0.24],
+    ["Evanescia", "YaoGuang", 0.26],
+    ["Evanescia", "Pearl", 0.26],
+    ["Evanescia", "Huohuo", 0.20],
+    ["Evanescia", "DanHengPermansorTerrae", 0.18],
+    ["Archer", "RinTohsaka", 0.36],
+    ["Archer", "Sparkle", 0.42],
+    ["Archer", "FuXuan", 0.24],
+    ["Archer", "Huohuo", 0.18],
+    ["Sparkle", "FuXuan", 0.20],
+    ["RinTohsaka", "Sparkle", 0.26],
+    ["HimekoNova", "DanHengPermansorTerrae", 0.26],
+    ["HimekoNova", "Welt", 0.18],
+    ["HimekoNova", "Sparkle", 0.20],
+    ["HimekoNova", "Sunday", 0.22],
+    ["Firefly", "RuanMei", 0.28],
+    ["Firefly", "Fugue", 0.32],
+    ["Firefly", "TheDahlia", 0.30],
+    ["Firefly", "StelleImaginary", 0.26],
+    ["Firefly", "CaelumImaginary", 0.26],
+    ["Firefly", "Lingsha", 0.22],
+    ["Rappa", "RuanMei", 0.26],
+    ["Rappa", "Fugue", 0.32],
+    ["Feixiao", "Robin", 0.32],
+    ["Feixiao", "TopazandNumby", 0.22],
+    ["Feixiao", "Cipher", 0.20],
+    ["Feixiao", "Aventurine", 0.18],
+    ["Feixiao", "DanHengPermansorTerrae", 0.16],
+    ["Yunli", "Robin", 0.26],
+    ["Yunli", "Huohuo", 0.20],
+    ["Saber", "Sunday", 0.24],
+    ["Saber", "Robin", 0.22],
+    ["Saber", "Huohuo", 0.20],
+    ["Acheron", "Jiaoqiu", 0.36],
+    ["Acheron", "Cipher", 0.22],
+    ["Kafka", "BlackSwan", 0.32],
+    ["Kafka", "Hysilens", 0.32],
+    ["TheHerta", "Jade", 0.26],
+    ["TheHerta", "Anaxa", 0.28],
+    ["TheHerta", "RinTohsaka", 0.20],
+    ["TheHerta", "Herta", 0.18],
+    ["TheHerta", "Tribbie", 0.26],
+    ["TheHerta", "Lingsha", 0.24],
+    ["TheHerta", "FuXuan", 0.20],
+    ["TheHerta", "Huohuo", 0.18],
+    ["TheHerta", "Robin", 0.20]
+  ],
+  "archetype_packages": [
+    {
+      "name": "记忆战舰",
+      "paths": ["记忆"],
+      "anchors": ["Castorice", "Evernight", "Mydei", "Aglaea"],
+      "partners": [
+        "Castorice", "Evernight", "Cyrene", "Hyacine", "Tribbie",
+        "RobinSummeretto", "Sunday", "StelleRemembrance", "CaelumRemembrance",
+        "Robin", "Huohuo", "Luocha"
+      ],
+      "pair_bonus": 0.14,
+      "full_bonus": 0.28,
+      "mode_mult": {"memoryofchaos": 1.16, "purefiction": 1.14, "apocalyptic": 1.12}
+    },
+    {
+      "name": "欢愉战舰",
+      "paths": ["欢愉"],
+      "anchors": ["AeonAha", "Sparxie", "Evanescia", "SilverWolfLV999"],
+      "partners": [
+        "AeonAha", "Sparxie", "Evanescia", "YaoGuang", "Pearl",
+        "SilverWolfLV999", "StelleElation", "CaelumElation",
+        "DanHengPermansorTerrae", "Huohuo", "FuXuan", "Aventurine", "Tribbie", "Robin", "Sparkle"
+      ],
+      "requires_any": ["YaoGuang"],
+      "pair_bonus": 0.14,
+      "full_bonus": 0.30,
+      "mode_mult": {"memoryofchaos": 1.14, "purefiction": 1.14, "apocalyptic": 1.14}
+    },
+    {
+      "name": "大黑塔智识",
+      "paths": ["智识"],
+      "anchors": ["TheHerta", "HimekoNova"],
+      "partners": [
+        "TheHerta", "Jade", "Anaxa", "Herta", "HimekoNova", "RinTohsaka",
+        "Argenti", "Serval", "Tribbie", "Robin", "Sunday", "Sparkle", "Lingsha",
+        "FuXuan", "Huohuo", "Aventurine", "DanHengPermansorTerrae"
+      ],
+      "pair_bonus": 0.13,
+      "full_bonus": 0.24,
+      "mode_mult": {"memoryofchaos": 1.06, "purefiction": 1.24, "apocalyptic": 1.04}
+    },
+    {
+      "name": "超击破",
+      "paths": [],
+      "anchors": ["Firefly", "Rappa", "Boothill"],
+      "partners": [
+        "RuanMei", "Fugue", "TheDahlia", "StelleImaginary", "CaelumImaginary",
+        "Lingsha", "Gallagher"
+      ],
+      "requires_any": ["Fugue", "TheDahlia", "StelleImaginary", "CaelumImaginary"],
+      "pair_bonus": 0.14,
+      "full_bonus": 0.28,
+      "mode_mult": {"memoryofchaos": 1.06, "purefiction": 1.00, "apocalyptic": 1.20}
+    },
+    {
+      "name": "追击队",
+      "paths": [],
+      "anchors": ["Feixiao", "DrRatio", "Yunli", "Clara", "JingYuan"],
+      "partners": [
+        "Robin", "TopazandNumby", "Cipher", "Aventurine", "DanHengPermansorTerrae",
+        "Jade", "Tribbie", "Sunday", "Huohuo", "March7thImaginary", "Moze"
+      ],
+      "pair_bonus": 0.13,
+      "full_bonus": 0.22,
+      "mode_mult": {"memoryofchaos": 1.06, "purefiction": 1.00, "apocalyptic": 1.12}
+    },
+    {
+      "name": "黄泉虚无",
+      "paths": ["虚无"],
+      "anchors": ["Acheron"],
+      "partners": [
+        "Jiaoqiu", "Cipher", "Pela", "SilverWolf", "SilverWolfLV999",
+        "BlackSwan", "Guinaifen", "Aventurine", "Gallagher", "DanHengPermansorTerrae"
+      ],
+      "pair_bonus": 0.14,
+      "full_bonus": 0.24,
+      "mode_mult": {"memoryofchaos": 1.04, "purefiction": 1.08, "apocalyptic": 1.04}
+    },
+    {
+      "name": "DoT队",
+      "paths": [],
+      "anchors": ["Kafka", "BlackSwan", "Hysilens"],
+      "partners": [
+        "Kafka", "BlackSwan", "Hysilens", "RuanMei", "Robin",
+        "Jiaoqiu", "Huohuo", "Sampo", "Guinaifen"
+      ],
+      "pair_bonus": 0.14,
+      "full_bonus": 0.24,
+      "mode_mult": {"memoryofchaos": 1.05, "purefiction": 1.12, "apocalyptic": 1.02}
+    },
+    {
+      "name": "直伤拉条",
+      "paths": [],
+      "anchors": [
+        "Archer", "Saber", "Phainon", "HimekoNova", "DanHengImbibitorLunae",
+        "Seele", "Ashveil", "MortenaxBlade", "Gilgamesh", "Jingliu", "Blade"
+      ],
+      "partners": [
+        "RinTohsaka", "Sparkle", "Sunday", "Robin", "Tribbie", "Bronya",
+        "Cerydra", "RobinSummeretto", "RuanMei", "Tingyun", "Cipher",
+        "Huohuo", "DanHengPermansorTerrae", "FuXuan", "Aventurine", "Lingsha"
+      ],
+      "pair_bonus": 0.14,
+      "full_bonus": 0.24,
+      "mode_mult": {"memoryofchaos": 1.08, "purefiction": 1.00, "apocalyptic": 1.10}
+    }
+  ],
+  "mode_path_bonus": {
+    "memoryofchaos": {
+      "记忆": 1.08, "欢愉": 1.08, "毁灭": 1.04, "巡猎": 1.02,
+      "智识": 1.00, "同谐": 1.05, "虚无": 1.02, "存护": 1.02, "丰饶": 1.02
+    },
+    "purefiction": {
+      "智识": 1.22, "记忆": 1.12, "欢愉": 1.10, "毁灭": 0.98,
+      "虚无": 1.04, "同谐": 1.06, "巡猎": 0.78, "存护": 1.00, "丰饶": 1.00
+    },
+    "apocalyptic": {
+      "毁灭": 1.08, "巡猎": 1.10, "记忆": 1.08, "欢愉": 1.08,
+      "智识": 0.98, "同谐": 1.06, "虚无": 1.03, "存护": 1.02, "丰饶": 1.02
+    }
+  },
+  "mode_character_bonus": {
+    "purefiction": {
+      "TheHerta": 1.24, "Jade": 1.18, "Castorice": 1.18, "Evernight": 1.16,
+      "AeonAha": 1.16, "Sparxie": 1.14, "SilverWolfLV999": 1.14, "HimekoNova": 1.18,
+      "RinTohsaka": 1.14, "Rappa": 1.16, "Argenti": 1.16, "Himeko": 1.14, "Herta": 1.12,
+      "Anaxa": 1.16, "Tribbie": 1.16, "Cyrene": 1.16, "Robin": 1.10,
+      "Hyacine": 1.12, "Pearl": 1.12, "Lingsha": 1.12, "YaoGuang": 1.12
+    },
+    "apocalyptic": {
+      "Castorice": 1.14, "AeonAha": 1.14, "SilverWolfLV999": 1.16, "Firefly": 1.16,
+      "Boothill": 1.16, "Feixiao": 1.14, "Phainon": 1.14, "Archer": 1.14, "Rappa": 1.12,
+      "Evernight": 1.12, "Cyrene": 1.14, "RuanMei": 1.14, "Fugue": 1.14, "Sunday": 1.10,
+      "Tribbie": 1.10, "Robin": 1.10, "Sparkle": 1.08, "Hyacine": 1.10, "Pearl": 1.10, "Lingsha": 1.10
+    },
+    "memoryofchaos": {
+      "Castorice": 1.16, "Evernight": 1.14, "Cyrene": 1.16, "Hyacine": 1.14,
+      "AeonAha": 1.16, "SilverWolfLV999": 1.16, "Sparxie": 1.14, "Evanescia": 1.12,
+      "YaoGuang": 1.14, "Pearl": 1.14, "Phainon": 1.14, "TheHerta": 1.10,
+      "HimekoNova": 1.10, "Archer": 1.12, "Saber": 1.10, "Feixiao": 1.08,
+      "Firefly": 1.08, "Mydei": 1.10, "Aglaea": 1.10, "Tribbie": 1.12,
+      "RobinSummeretto": 1.12, "Sunday": 1.10, "Robin": 1.10, "Sparkle": 1.10,
+      "RuanMei": 1.08, "DanHengPermansorTerrae": 1.10, "Aventurine": 1.06,
+      "FuXuan": 1.08, "Lingsha": 1.08, "Huohuo": 1.08
+    }
+  },
+  "buff_keyword_rules": [
+    {"keywords": ["忆灵", "记忆", "消耗生命", "生命值上限"], "archetype": "记忆战舰", "paths": ["记忆"], "bonus": 0.18},
+    {"keywords": ["欢愉", "阿哈", "笑点"], "archetype": "欢愉战舰", "paths": ["欢愉"], "bonus": 0.18},
+    {"keywords": ["击破", "超击破", "削韧", "弱点击破"], "archetype": "超击破", "paths": [], "bonus": 0.18},
+    {"keywords": ["追加攻击", "追击"], "archetype": "追击队", "paths": [], "bonus": 0.16},
+    {"keywords": ["持续伤害", "裂伤", "灼烧", "风化", "触电"], "archetype": "DoT队", "paths": ["虚无"], "bonus": 0.18},
+    {"keywords": ["终结技", "群体攻击", "智识"], "archetype": "大黑塔智识", "paths": ["智识"], "bonus": 0.14},
+    {"keywords": ["普攻"], "archetype": "欢愉战舰", "paths": ["欢愉", "记忆"], "bonus": 0.10},
+    {"keywords": ["普攻", "战技"], "archetype": "直伤拉条", "paths": ["毁灭", "巡猎", "智识"], "bonus": 0.08}
+  ]
+}

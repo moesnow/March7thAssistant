@@ -21,6 +21,8 @@ class PureFiction(BaseChallenge):
 
     def run(self):
         '''执行挑战'''
+        self.regular_full_stars = False
+        self.regular_completed = False
         self.stellar.validate_teams()
         log.hr(f"准备{self.name}", 0)
         self._prepare_skipped = False
@@ -30,7 +32,9 @@ class PureFiction(BaseChallenge):
                 success = self.stellar.run_selected_levels() is not False
             else:
                 self.stellar.ensure_mode(False)
-                success = self.start_challenges() is not False
+                regular_ok = self.start_challenges()
+                self.regular_completed = bool(regular_ok)
+                success = regular_ok is not False
                 self.collect_rewards()
         else:
             success = bool(self._prepare_skipped)
@@ -47,11 +51,14 @@ class PureFiction(BaseChallenge):
 
         if not auto.find_element(self.name, "text", max_retries=10, crop=(689.0 / 1920, 285.0 / 1080, 970.0 / 1920, 474.0 / 1080), include=True):
             return False
-        # 星启模式改在关卡页判断最高关星数（StellarChallenge._open_highest_level）。
+        # 星启模式改在关卡页判断最高关星数（StellarChallenge._open_highest_level），未确认需开打前不提前刷新 Box。
         if not self.stellar.enabled and self.check_star_in_ocr_results(auto.ocr_result):
             self.save_timestamp_into_config()
             self._prepare_skipped = True
             return False
+
+        if not self.stellar.enabled and self.ensure_auto_team_box_fresh():
+            return self.prepare()
 
         if not auto.click_element("传送", "text", max_retries=10, need_ocr=False):
             return False
@@ -89,6 +96,11 @@ class PureFiction(BaseChallenge):
             log.info(f"第{level}层星数{stars}")
             if stars == self.max_star:
                 continue
+
+            if self.ensure_auto_team_box_fresh():
+                if not self.prepare():
+                    return False
+                self.stellar.ensure_mode(False)
 
             if not self.start_challenge(level):
                 log.error(f"第{level}层挑战失败")
@@ -153,6 +165,7 @@ class PureFiction(BaseChallenge):
         '''配置队伍'''
         if auto.find_element("./assets/images/forgottenhall/team1.png", "image", 0.8, max_retries=10, crop=(592.0 / 1920, 556.0 / 1080, 256.0 / 1920, 424.0 / 1080)):
             if status:
+                self.apply_stage_auto_teams(team_count=2)
                 auto.click_element("./assets/images/forgottenhall/reset.png", "image", 0.8, max_retries=10, crop=(617.0 / 1920, 432.0 / 1080, 1294.0 / 1920, 510.0 / 1080))
                 time.sleep(0.5)
                 self.character_list.begin(self.team1, self.team2)
