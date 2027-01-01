@@ -1,6 +1,6 @@
 # Tutorial
 
-> This document was translated from the Simplified Chinese version using AI. Last updated: 2026-05-03. If anything differs, the Simplified Chinese version takes precedence.
+> This document was translated from the Simplified Chinese version using AI. Last updated: 2027-01-01. If anything differs, the Simplified Chinese version takes precedence.
 
 ## Before You Run
 
@@ -8,11 +8,11 @@
 |------|---------|--------|
 | Windows | ✅ | ✅ |
 | macOS | ❌ | ✅ |
-| Linux | ❌ | ✅ |
+| Linux | ✅ | ✅ |
 | Docker | ❌ | ✅ |
 | Android (Termux) | ❌ | ✅ |
 
-Local game mode supports Windows only. You must use the PC client and run the game in a 1920×1080 window. If windowed mode is unavailable, use fullscreen instead.
+Local game mode supports Windows and Linux. On Linux, the game runs in Wine/Proton or Honkers Railway Launcher (Flatpak); see the [Linux guide](/assets/docs/linux.md). Linux local mode only supports foreground input. You must use the PC client and run the game in a 1920×1080 window. If windowed mode is unavailable, use fullscreen instead.
 
 The in-game language must be set to Simplified Chinese. You should also disable FPS monitoring HUDs, MSI Afterburner, GamePP, HDR, NVIDIA Freestyle filters, and similar tools that may overlay or alter the captured image.
 
@@ -321,9 +321,9 @@ Headless mode does not support Simulated Universe (not including Divergent Unive
 The `Miscellaneous` page mainly contains helper switches that improve stability and automation. Common ones include:
 
 - `Enable auto battle and 2x speed detection`: Try to enable auto battle and 2x speed before the game starts, and keep them active during built-in combat scenes such as Trailblaze Power farming.
-- `Enable automatic resolution change and disable Auto HDR`: For local tasks, the assistant tries to set the game window to 1920×1080. An already-running game is resized only if it is in a normal window that can fit the current display’s work area. The assistant disables Auto HDR when it launches the game for a task.
+- `Enable automatic resolution change and disable Auto HDR`: For local tasks, the assistant tries to set the game window to 1920×1080. An already-running game is resized only if it is in a normal window that can fit the current display’s work area. On Windows, the assistant disables Auto HDR when it launches the game for a task; on Linux, it only adjusts the window and does not change Auto HDR.
 - `Enable automatic game-path configuration`: Try to detect the path automatically from shortcuts, the official launcher, or a running game process.
-- `Prefer background screenshots`: Recommended by default. It can reduce interference from overlays and floating windows.
+- `Prefer background screenshots`: Recommended by default. It can reduce interference from overlays and floating windows. This option is shown only on Windows; the Linux local client uses background screenshots by default.
 - `Launch when user signs in`: Start through Windows Task Scheduler at sign-in. For truly unattended use, you usually also need to configure system auto-login yourself.
 
 About `OCR Acceleration Mode`: keeping it on `Auto` is recommended first. The modes work as follows:
@@ -382,9 +382,9 @@ Among them, the `Technique` hotkey mainly affects built-in tasks such as Trailbl
 
 If you need to modify hotkeys for Simulated Universe or field farming, check the documentation and config files of the corresponding third-party project.
 
-### Account Management (Windows only)
+### Multiple Accounts (Windows only)
 
-The `Account` page is shown only on Windows. It is mainly used to export and switch multiple local game accounts, and does not support `Cloud Honkai: Star Rail`.
+Multi-account management is supported only for the local client on Windows. Cloud, Android, macOS, and Linux run as a single account. The steps below apply to Windows.
 
 The recommended order is:
 
