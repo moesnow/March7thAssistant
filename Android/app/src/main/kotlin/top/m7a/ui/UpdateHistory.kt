@@ -1,5 +1,6 @@
 package top.m7a.ui
 
+import top.m7a.stripRedemptionCodesComments
 import java.net.URLEncoder
 import java.util.TreeMap
 
@@ -21,11 +22,19 @@ internal fun requireUpdateRange(installedVersion: String, targetVersion: String)
 }
 
 private val hiddenBlock = Regex("""<!--\s*m7a:hide\s*-->.*?<!--\s*/m7a:hide\s*-->""", RegexOption.DOT_MATCHES_ALL)
+private val announcementComment = Regex("""<!--\s*m7a:announcements(?:\s+.*?)?\s*-->""", RegexOption.DOT_MATCHES_ALL)
 private val image = Regex("""!\[.*?]\(.*?\)""")
 private val versionHeading = Regex("""^##[ \t]+([^ \t#]+)(?:[ \t]+#+)?[ \t]*$""")
 private val fenceStart = Regex("""^ {0,3}(`{3,}|~{3,})""")
 
-internal fun cleanUpdateNote(markdown: String) = image.replace(hiddenBlock.replace(markdown, ""), "").trim()
+internal fun cleanUpdateNote(markdown: String) =
+    image.replace(
+        announcementComment.replace(
+            stripRedemptionCodesComments(stripReleaseManifestComments(hiddenBlock.replace(markdown, ""))),
+            "",
+        ),
+        "",
+    ).trim()
 
 private fun parseChangelog(document: String): TreeMap<UpdateVersion, VersionNote> {
     val versions = TreeMap<UpdateVersion, VersionNote>()

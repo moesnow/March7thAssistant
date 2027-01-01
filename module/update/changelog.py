@@ -15,7 +15,10 @@ import xml.etree.ElementTree as ET
 
 import requests
 
+from module.update.announcement_manifest import strip_announcements_comments
 from module.update.download_proxy import get_update_download_requests_proxies
+from module.update.redemption_manifest import strip_redemption_codes_comments
+from module.update.release_manifest import strip_manifest_comments
 from module.update.version_check import GITHUB_API_BASE, GITHUB_API_BASES, GITHUB_REPO, get_github_api_auth_headers
 from utils.version import Version
 
@@ -29,6 +32,7 @@ _CACHE_TTL = 600
 _MAX_BYTES = 2 * 1024 * 1024
 _MD_LOCAL = threading.local()
 _BARE_HTTPS_PATTERN = r"(?<![A-Za-z0-9/.\-_])(https://[^\s<>\"'\u0080-\uffff]+)"
+_RAW_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 _RAW_IMG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 _RAW_LINK_OPEN_RE = re.compile(
     r"<a\b[^>]*\bhref\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))[^>]*>",
@@ -63,7 +67,12 @@ class ChangelogCancelled(Exception):
 
 
 def clean_release_body(body: str) -> str:
-    return _IMAGE_RE.sub("", _HIDDEN_BLOCK_RE.sub("", body))
+    cleaned = strip_announcements_comments(
+        strip_redemption_codes_comments(
+            strip_manifest_comments(_HIDDEN_BLOCK_RE.sub("", body))
+        )
+    )
+    return _IMAGE_RE.sub("", cleaned)
 
 
 def changelog_url(target_version: str) -> str:
@@ -340,6 +349,7 @@ def _get_markdown_renderer(*, demote_headings: bool):
 
 
 def _sanitize_raw_html(rendered: str) -> str:
+    rendered = _RAW_HTML_COMMENT_RE.sub("", rendered)
     rendered = _RAW_IMG_RE.sub("", rendered)
 
     def _check_link(match):
@@ -373,7 +383,7 @@ def _sanitize_raw_html(rendered: str) -> str:
                 out.append(replaced)
         pos = match.end()
     out.append(rendered[pos:])
-    return "".join(out)
+    return "".join(out).strip()
 
 
 def render_update_markdown(text: str, *, demote_headings: bool = False) -> str:

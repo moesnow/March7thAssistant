@@ -98,7 +98,6 @@ background_mouse_protection: false
  * [詳細な手順 by_Rin](https://www.bilibili.com/read/cv24286313/) で使うすべてのファイル：[ダウンロードリンク](https://github.com/CHNZYX/asu_version_latest/releases/download/RDP/LocalRemoteDesktop1.191_by_lin.zip)
    * 予備リンク
      * [百度網盤](https://pan.baidu.com/s/13aoll4n1gmKlPT9WwNYeEw?pwd=jbha) 抽出コード：jbha
-     * [GitHub ミラー](https://github.kotori.top/https://github.com/CHNZYX/asu_version_latest/releases/download/RDP/LocalRemoteDesktop1.191_by_lin.zip)
 
 アシスタントをリモートセッションで実行している間は、リモートデスクトップ接続を開いたままにし、セッションを切断しないでください。既定では、リモートデスクトップのウィンドウを最小化するとリモートセッションの描画が止まり、スクリーンショットに失敗することがあります。最小化したい場合は、現在のユーザーのレジストリ `HKEY_CURRENT_USER\Software\Microsoft\Terminal Server Client` に DWORD 値 `RemoteDesktop_SuppressWhenMinimized` を作成してデータを `2` にし、リモートデスクトップ接続を開き直してください。
 

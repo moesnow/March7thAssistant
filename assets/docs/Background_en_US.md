@@ -98,7 +98,6 @@ For setup, window controls and troubleshooting, see the [Desktop Twin guide (in 
  * All files used in the [detailed tutorial by_Rin](https://www.bilibili.com/read/cv24286313/): [download link](https://github.com/CHNZYX/asu_version_latest/releases/download/RDP/LocalRemoteDesktop1.191_by_lin.zip)
    * Alternative links
      * [Baidu Netdisk](https://pan.baidu.com/s/13aoll4n1gmKlPT9WwNYeEw?pwd=jbha) extraction code: jbha
-     * [GitHub mirror](https://github.kotori.top/https://github.com/CHNZYX/asu_version_latest/releases/download/RDP/LocalRemoteDesktop1.191_by_lin.zip)
 
 While the assistant runs in the remote session, keep the Remote Desktop connection open and do not disconnect the session. By default, the remote session stops drawing when the Remote Desktop window is minimized, which may make screenshots fail; if you need to minimize it, create a DWORD value `RemoteDesktop_SuppressWhenMinimized` with data `2` under `HKEY_CURRENT_USER\Software\Microsoft\Terminal Server Client` for your current user, then reopen the Remote Desktop connection.
 

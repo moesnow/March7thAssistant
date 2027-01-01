@@ -15,6 +15,7 @@ from module.update.version_check import (
     VersionCheckError,
     check_for_update,
     is_macos_bundle_update_supported,
+    recover_github_info_from_manifest,
     supports_in_app_update,
 )
 from module.update.changelog import (ChangelogCancelled, clean_release_body,
@@ -111,15 +112,81 @@ class UpdateThread(NetworkCheckThread):
             in_app_update = supports_in_app_update()
             macos_bundle = is_macos_bundle_update_supported()
             source = cfg.update_source
-            cdk = cfg.mirrorchyan_cdk
+            cdk = (cfg.mirrorchyan_cdk or "").strip()
             prerelease = cfg.update_prerelease_enable
             self.current_version = cfg.version
             self.prerelease = prerelease
-            full = cfg.update_full_enable or source == "MirrorChyan"
+            github_full = bool(cfg.update_full_enable)
 
-            # 始终先请求 GitHub，获取 html_url、更新日志等信息
+            # 更新源选择 Mirror酱 且 CDK 非空时，直接通过 Mirror酱 检查更新（不再先请求 GitHub API）。
+            if in_app_update and source == "MirrorChyan" and cdk:
+                mirror_unavailable = False
+                try:
+                    mirror_info = check_for_update(
+                        "MirrorChyan",
+                        cdk,
+                        prerelease,
+                        full=True,
+                        mirrorchyan_fallback=False,
+                        http=self.http,
+                    )
+                except VersionCheckError as mirror_error:
+                    if mirror_error.error_code == MIRRORCHYAN_ERROR_RESOURCE_NOT_FOUND:
+                        log.warning(f"Mirror酱 暂未提供当前平台或通道安装包，改用开源渠道检查更新: {mirror_error}")
+                        self.mirror_unavailable_reason = tr("该渠道暂未提供当前平台安装包，请稍后重试")
+                        mirror_info = None
+                        mirror_unavailable = True
+                    else:
+                        raise
+
+                if not mirror_unavailable:
+                    if mirror_info is None:
+                        self.updateSignal.emit(UpdateStatus.SUCCESS)
+                        return
+
+                    self.version = mirror_info.version
+                    self.html_url = mirror_info.html_url
+                    self.latest_note = mirror_info.release_note or ""
+                    self.api_base = mirror_info.api_base
+                    raw_has_dmg = getattr(mirror_info, "has_compatible_macos_dmg", None)
+                    self.has_compatible_macos_dmg = None if raw_has_dmg is None else bool(raw_has_dmg)
+                    self.mirrorchyan_assert_url = mirror_info.url
+                    self.mirrorchyan_assert_name = mirror_info.file_name
+                    self.mirrorchyan_assert_sha256 = mirror_info.sha256
+
+                    # 直接从 Mirror酱 返回的更新日志隐藏清单本地恢复 GitHub 下载信息，无需额外请求 GitHub API。
+                    try:
+                        github_from_manifest = recover_github_info_from_manifest(
+                            self.version,
+                            self.latest_note,
+                            full=github_full,
+                            require_asset=True,
+                            allow_missing_asset=macos_bundle,
+                        )
+                    except VersionCheckError:
+                        github_from_manifest = None
+
+                    if github_from_manifest is not None and github_from_manifest.url:
+                        self.github_assert_url = github_from_manifest.url
+                        self.github_assert_name = github_from_manifest.file_name
+                        self.github_assert_sha256 = github_from_manifest.sha256
+                        if (
+                            macos_bundle
+                            and self.github_assert_sha256
+                            and self.mirrorchyan_assert_sha256
+                            and self.mirrorchyan_assert_sha256 != self.github_assert_sha256
+                        ):
+                            self.mirrorchyan_assert_url = ""
+                            self.mirrorchyan_assert_name = ""
+                            self.mirrorchyan_assert_sha256 = ""
+                            self.mirror_version_mismatch = True
+
+                    self._emit_update_available()
+                    return
+
+            # 其他情况优先访问 GitHub API，失败后再自动回退到 Mirror酱 无 CDK 更新日志清单。
             if in_app_update:
-                github_kwargs = {"prerelease": prerelease, "full": full, "http": self.http}
+                github_kwargs = {"prerelease": prerelease, "full": github_full, "http": self.http}
                 if macos_bundle:
                     github_kwargs["allow_missing_asset"] = True
                 github_info = check_for_update("GitHub", **github_kwargs)
@@ -132,57 +199,14 @@ class UpdateThread(NetworkCheckThread):
                     require_asset=False,
                 )
 
-            macos_missing_dmg = (
-                macos_bundle
-                and github_info is not None
-                and getattr(github_info, "has_compatible_macos_dmg", None) is False
-            )
-
-            # 支持应用内自动更新的平台（Windows / macOS .app）在目标发布有包时请求 Mirror酱
-            if in_app_update and not macos_missing_dmg and source == "MirrorChyan" and cdk:
-                mirror_unavailable = False
-                try:
-                    mirror_info = check_for_update("MirrorChyan", cdk, prerelease, full=full,
-                                                   mirrorchyan_fallback=False, http=self.http)
-                except VersionCheckError as mirror_error:
-                    if (
-                        mirror_error.error_code == MIRRORCHYAN_ERROR_RESOURCE_NOT_FOUND
-                        and github_info is not None
-                    ):
-                        log.warning(f"Mirror酱 暂未提供当前平台或通道安装包，保留开源渠道更新: {mirror_error}")
-                        self.mirror_unavailable_reason = tr("该渠道暂未提供当前平台安装包，请稍后重试")
-                        mirror_info = None
-                        mirror_unavailable = True
-                    else:
-                        raise
-
-                if github_info is None:
-                    self.updateSignal.emit(UpdateStatus.SUCCESS)
-                    return
-
-                if not mirror_unavailable:
-                    if mirror_info is None:
-                        # Mirror酱 认为已是最新版本，以 Mirror酱 为准
-                        self.updateSignal.emit(UpdateStatus.SUCCESS)
-                        return
-
-                    same_version = Version(mirror_info.version) == Version(github_info.version)
-                    same_macos_digest = (
-                        not macos_bundle
-                        or not github_info.sha256
-                        or not mirror_info.sha256
-                        or mirror_info.sha256 == github_info.sha256
-                    )
-                    if same_version and same_macos_digest:
-                        self.mirrorchyan_assert_url = mirror_info.url
-                        self.mirrorchyan_assert_name = mirror_info.file_name
-                        self.mirrorchyan_assert_sha256 = mirror_info.sha256
-                    else:
-                        self.mirror_version_mismatch = True
-
             if github_info is None:
                 self.updateSignal.emit(UpdateStatus.SUCCESS)
                 return
+
+            macos_missing_dmg = (
+                macos_bundle
+                and getattr(github_info, "has_compatible_macos_dmg", None) is False
+            )
 
             if in_app_update and not macos_missing_dmg:
                 self.github_assert_url = github_info.url
@@ -204,18 +228,19 @@ class UpdateThread(NetworkCheckThread):
             raw_has_dmg = getattr(github_info, "has_compatible_macos_dmg", None)
             self.has_compatible_macos_dmg = None if raw_has_dmg is None else bool(raw_has_dmg)
 
-            # 构建更新日志（始终使用 GitHub 的 release notes）
-            raw_note = self.latest_note
-            clean_note = _parse_release_body(raw_note)
-            self.title = tr("发现新版本")
-            self.content = render_update_markdown(clean_note)
-            self.updateSignal.emit(UpdateStatus.UPDATE_AVAILABLE)
+            self._emit_update_available()
 
         except CancelledError:
             raise
         except Exception as e:
             self.error_msg = e.reason if isinstance(e, VersionCheckError) else str(e)
             self.updateSignal.emit(UpdateStatus.FAILURE)
+
+    def _emit_update_available(self):
+        clean_note = _parse_release_body(self.latest_note)
+        self.title = tr("发现新版本")
+        self.content = render_update_markdown(clean_note)
+        self.updateSignal.emit(UpdateStatus.UPDATE_AVAILABLE)
 
 
 def checkUpdate(self, timeout: int = 5, flag: bool = False, silent: bool = False):

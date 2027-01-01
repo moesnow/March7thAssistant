@@ -151,7 +151,8 @@ internal class UpdateCheckController(
     private fun samePackage(current: UpdateRelease, incoming: UpdateRelease): Boolean =
         current.version == incoming.version &&
             current.sha256 == incoming.sha256 &&
-            current.sizeBytes == incoming.sizeBytes
+            current.sizeBytes == incoming.sizeBytes &&
+            current.assetName == incoming.assetName
 
     private sealed interface CheckOutcome {
         data class Found(val release: UpdateRelease?) : CheckOutcome

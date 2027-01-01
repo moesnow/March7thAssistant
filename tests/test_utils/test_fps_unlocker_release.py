@@ -182,3 +182,18 @@ def test_stage_and_updater_extract_real_7z_archive(monkeypatch, tmp_path):
     assert installed.read_bytes() == b"MZ-real-7z-payload"
     assert not (cache_dir / "Genshin_StarRail_fps_unlocker.7z").exists()
     assert not (cache_dir / "Genshin_StarRail_fps_unlocker").exists()
+
+
+def test_fastest_mirror_uses_official_github_endpoints():
+    from tasks.base.fastest_mirror import FastestMirror
+
+    assert (
+        FastestMirror.get_github_api_mirror("winTEuser", "Genshin_StarRail_fps_unlocker")
+        == "https://api.github.com/repos/winTEuser/Genshin_StarRail_fps_unlocker/releases/latest"
+    )
+    assert (
+        FastestMirror.get_github_api_mirror("moesnow", "Auto_Simulated_Universe", latest=False)
+        == "https://api.github.com/repos/moesnow/Auto_Simulated_Universe/releases"
+    )
+    url = "https://github.com/moesnow/March7thAssistant/releases/download/v1.0.0/update.7z"
+    assert FastestMirror.get_github_mirror(url) == url

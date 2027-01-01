@@ -34,6 +34,7 @@ internal data class UpdateRelease(
     val notes: String,
     val sizeBytes: Long?,
     val sha256: String? = null,
+    val assetName: String = ANDROID_ASSET,
 )
 
 internal sealed interface UpdateState {

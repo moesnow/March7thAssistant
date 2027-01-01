@@ -39,3 +39,17 @@ class TestGenerateChangelog:
         assert _LEGACY_PROMO_RE.search(body)
         cleaned = _LEGACY_PROMO_RE.sub("", body)
         assert "mirrorchyan" not in cleaned
+
+    def test_embedded_release_manifest_keeps_legacy_regex_compatibility(self, tmp_path, monkeypatch):
+        from module.update import release_manifest
+
+        body = self._generate(tmp_path, monkeypatch, "v2026.12.26")
+        pkg = tmp_path / "update.7z"
+        pkg.write_bytes(b"update-archive-bytes")
+        manifest = release_manifest.build_release_manifest("v2026.12.26", [pkg])
+
+        with_manifest = release_manifest.embed_manifest_comment(body, manifest)
+        assert _LEGACY_PROMO_RE.search(with_manifest)
+        cleaned = _LEGACY_PROMO_RE.sub("", with_manifest)
+        assert "mirrorchyan" not in cleaned
+        assert release_manifest.parse_release_manifest(with_manifest, expected_tag="v2026.12.26") == manifest

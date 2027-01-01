@@ -108,16 +108,16 @@ def response(document=NETWORK_DOCUMENT, **overrides):
     return obj
 
 
-def test_fetch_pinned_ref_preferred_mirror_proxy_and_cache(network):
+def test_fetch_pinned_ref_official_api_auth_proxy_and_cache(network):
     network.return_value = response()
-    mirror = changelog.GITHUB_API_BASES[1]
-    assert changelog.fetch_changelog('v2026.10.16', preferred_base=mirror) == NETWORK_DOCUMENT
+    assert changelog.GITHUB_API_BASES == (changelog.GITHUB_API_BASE,)
+    assert changelog.fetch_changelog('v2026.10.16', preferred_base=changelog.GITHUB_API_BASE) == NETWORK_DOCUMENT
     args, kwargs = network.call_args
-    assert args[0] == mirror + '/contents/assets/docs/Changelog.md'
+    assert args[0] == changelog.GITHUB_API_BASE + '/contents/assets/docs/Changelog.md'
     assert kwargs['params'] == {'ref': 'v2026.10.16'}
     assert kwargs['proxies'] == {'https': 'http://proxy:1234'}
     assert kwargs['headers']['Accept'] == 'application/vnd.github+json'
-    assert 'Authorization' not in kwargs['headers']
+    assert kwargs['headers']['Authorization'] == 'Bearer test-token'
     assert changelog.fetch_changelog('v2026.10.16') == NETWORK_DOCUMENT
     assert network.call_count == 1
 
@@ -134,10 +134,14 @@ def test_releases_page_uses_official_raw_changelog(network):
     assert network.call_args.kwargs['allow_redirects'] is False
 
 
-def test_bad_response_falls_back_without_caching_failure(network):
-    network.side_effect = [response(encoding='none'), response()]
+def test_bad_response_does_not_cache_failure(network):
+    network.return_value = response(encoding='none')
+    with pytest.raises(RuntimeError):
+        changelog.fetch_changelog('v2026.10.16')
+    assert network.call_count == 1
+    assert not changelog._CACHE
+    network.return_value = response()
     assert changelog.fetch_changelog('v2026.10.16') == NETWORK_DOCUMENT
-    assert network.call_count == 2
     changelog._CACHE.clear()
     network.side_effect = OSError('offline')
     with pytest.raises(RuntimeError):
@@ -258,6 +262,23 @@ def test_render_update_markdown_sanitizes_unsafe_links_and_images():
     assert '<img' not in rendered
     assert '<span>脚本</span>' in rendered
     assert '<span>原始危险</span>' in rendered
+
+
+def test_render_update_markdown_strips_html_comments_but_keeps_code_examples():
+    source = (
+        "正文第一段\n\n"
+        "<!-- 普通隐藏注释 -->\n\n"
+        "```html\n"
+        "<!-- 代码示例注释 -->\n"
+        "```\n\n"
+        "行内<!-- 内联注释 -->保留\n"
+    )
+    rendered = changelog.render_update_markdown(source)
+    assert "普通隐藏注释" not in rendered
+    assert "内联注释" not in rendered
+    assert "<!--" not in rendered
+    assert "&lt;!-- 代码示例注释 --&gt;" in rendered
+    assert "<p>行内保留</p>" in rendered
 
 
 def test_render_update_sections_isolates_sections_and_demotes_inner_headings():

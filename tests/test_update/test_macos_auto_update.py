@@ -321,7 +321,9 @@ class TestMacosBundleCapabilityAndChannels:
 
 
 class TestMacosDualChannelGuiAndCli:
-    def test_update_thread_populates_both_github_and_mirrorchyan_on_macos_bundle(self, monkeypatch):
+    def test_update_thread_populates_both_github_and_mirrorchyan_directly_from_mirrorchyan_on_macos_bundle(self, monkeypatch):
+        from module.update import release_manifest
+
         _enable_macos_bundle_env(monkeypatch)
         config = Mock(
             update_source="MirrorChyan",
@@ -335,14 +337,15 @@ class TestMacosDualChannelGuiAndCli:
         monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
         monkeypatch.setattr(version_check, "get_update_requests_proxy_description", lambda: "")
         monkeypatch.setattr(version_check, "get_github_api_auth_headers", lambda: {})
-        monkeypatch.setattr(version_check, "_find_fastest_api", lambda urls, **kwargs: urls[0])
 
-        gh_release = {
-            "tag_name": "v2026.12.20",
-            "body": "- macOS 自动更新正式版",
-            "html_url": "https://github.com/moesnow/March7thAssistant/releases/tag/v2026.12.20",
-            "assets": MIXED_RELEASE_ASSETS,
-        }
+        manifest = release_manifest.ReleaseManifest(
+            version=1,
+            tag="v2026.12.20",
+            assets=(
+                release_manifest.ReleaseAssetMeta("March7thAssistant_full_macos_arm64.dmg", "macos", "arm64", "full", 223092224, "a" * 64),
+            ),
+        )
+        note = release_manifest.embed_manifest_comment("- macOS 自动更新正式版", manifest)
         mc_resp = {
             "code": 0,
             "data": {
@@ -350,22 +353,19 @@ class TestMacosDualChannelGuiAndCli:
                 "url": "https://cdn.mirrorchyan.com/dl/March7thAssistant_full_macos_arm64.dmg",
                 "sha256": "a" * 64,
                 "update_type": "full",
+                "release_note": note,
             },
         }
-        monkeypatch.setattr(
-            version_check.requests,
-            "get",
-            Mock(side_effect=[
-                Mock(status_code=200, json=Mock(return_value=gh_release)),
-                Mock(status_code=200, json=Mock(return_value=mc_resp)),
-            ]),
-        )
+        http_get = Mock(return_value=Mock(status_code=200, json=Mock(return_value=mc_resp)))
+        monkeypatch.setattr(version_check.requests, "get", http_get)
 
         thread = check_update.UpdateThread(5, False)
         statuses = []
         thread.updateSignal.connect(statuses.append)
         thread.run()
 
+        assert http_get.call_count == 1
+        assert "mirrorchyan.com" in http_get.call_args.args[0]
         assert statuses == [check_update.UpdateStatus.UPDATE_AVAILABLE]
         assert thread.github_assert_name == "March7thAssistant_full_macos_arm64.dmg"
         assert thread.github_assert_sha256 == "a" * 64
@@ -375,6 +375,8 @@ class TestMacosDualChannelGuiAndCli:
         assert thread.mirror_unavailable_reason == ""
 
     def test_update_thread_detects_macos_sha256_mismatch_and_8001_gracefully(self, monkeypatch):
+        from module.update import release_manifest
+
         _enable_macos_bundle_env(monkeypatch)
         config = Mock(
             update_source="MirrorChyan",
@@ -388,57 +390,98 @@ class TestMacosDualChannelGuiAndCli:
         monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
         monkeypatch.setattr(version_check, "get_update_requests_proxy_description", lambda: "")
         monkeypatch.setattr(version_check, "get_github_api_auth_headers", lambda: {})
-        monkeypatch.setattr(version_check, "_find_fastest_api", lambda urls, **kwargs: urls[0])
+
+        manifest = release_manifest.ReleaseManifest(
+            version=1,
+            tag="v2026.12.20",
+            assets=(
+                release_manifest.ReleaseAssetMeta("March7thAssistant_full_macos_arm64.dmg", "macos", "arm64", "full", 223092224, "a" * 64),
+            ),
+        )
+        note = release_manifest.embed_manifest_comment("- 更新日志", manifest)
 
         gh_release = {
             "tag_name": "v2026.12.20",
-            "body": "- 更新日志",
+            "body": note,
             "html_url": "https://github.com/moesnow/March7thAssistant/releases/tag/v2026.12.20",
             "assets": MIXED_RELEASE_ASSETS,
         }
-        # 1) 同版本号但 SHA-256 不同 -> 标记 mirror_version_mismatch，保留 GitHub 渠道
-        monkeypatch.setattr(
-            version_check.requests,
-            "get",
-            Mock(side_effect=[
-                Mock(status_code=200, json=Mock(return_value=gh_release)),
-                Mock(status_code=200, json=Mock(return_value={
-                    "code": 0,
-                    "data": {
-                        "version_name": "v2026.12.20",
-                        "url": "https://cdn.mirrorchyan.com/dl/March7thAssistant_full_macos_arm64.dmg",
-                        "sha256": "f" * 64,
-                        "update_type": "full",
-                    },
-                })),
-            ]),
-        )
+        # 1) Mirror酱直连返回与日志清单不一致的 SHA-256 -> 标记 mirror_version_mismatch，保留从清单恢复的 GitHub 渠道
+        http_get_1 = Mock(return_value=Mock(status_code=200, json=Mock(return_value={
+            "code": 0,
+            "data": {
+                "version_name": "v2026.12.20",
+                "url": "https://cdn.mirrorchyan.com/dl/March7thAssistant_full_macos_arm64.dmg",
+                "sha256": "f" * 64,
+                "update_type": "full",
+                "release_note": note,
+            },
+        })))
+        monkeypatch.setattr(version_check.requests, "get", http_get_1)
         t1 = check_update.UpdateThread(5, False)
         s1 = []
         t1.updateSignal.connect(s1.append)
         t1.run()
+        assert http_get_1.call_count == 1
         assert s1 == [check_update.UpdateStatus.UPDATE_AVAILABLE]
         assert t1.mirror_version_mismatch is True
         assert t1.mirrorchyan_assert_url == ""
         assert t1.github_assert_url.endswith(".dmg")
+        assert t1.github_assert_sha256 == "a" * 64
 
-        # 2) MirrorChyan 返回 8001（平台/通道尚未上传）-> 不阻断整个检测，保留 GitHub 更新
-        monkeypatch.setattr(
-            version_check.requests,
-            "get",
-            Mock(side_effect=[
-                Mock(status_code=200, json=Mock(return_value=gh_release)),
-                Mock(status_code=404, json=Mock(return_value={"code": 8001, "msg": "not found"})),
-            ]),
-        )
+        # 2) MirrorChyan 返回 8001（平台/通道尚未上传）-> 回退到 GitHub 查询，保留 GitHub 更新
+        http_get_2 = Mock(side_effect=[
+            Mock(status_code=404, json=Mock(return_value={"code": 8001, "msg": "not found"})),
+            Mock(status_code=200, json=Mock(return_value=gh_release)),
+        ])
+        monkeypatch.setattr(version_check.requests, "get", http_get_2)
         t2 = check_update.UpdateThread(5, False)
         s2 = []
         t2.updateSignal.connect(s2.append)
         t2.run()
+        assert http_get_2.call_count == 2
+        assert "mirrorchyan.com" in http_get_2.call_args_list[0].args[0]
+        assert "api.github.com" in http_get_2.call_args_list[1].args[0]
         assert s2 == [check_update.UpdateStatus.UPDATE_AVAILABLE]
         assert t2.mirror_unavailable_reason != ""
         assert t2.mirrorchyan_assert_url == ""
         assert t2.github_assert_url.endswith(".dmg")
+
+    def test_macos_github_failure_recovers_dmg_from_mirrorchyan_without_cdk(self, monkeypatch):
+        from module.update import release_manifest
+
+        _enable_macos_bundle_env(monkeypatch)
+        monkeypatch.setattr(version_check, "get_local_version", lambda: "v2026.12.12")
+        monkeypatch.setattr(version_check, "get_update_download_requests_proxies", lambda: None)
+        monkeypatch.setattr(version_check, "get_update_requests_proxy_description", lambda: "")
+        monkeypatch.setattr(version_check, "get_github_api_auth_headers", lambda: {})
+
+        manifest = release_manifest.ReleaseManifest(
+            version=1,
+            tag="v2026.12.20",
+            assets=(
+                release_manifest.ReleaseAssetMeta("March7thAssistant_full_macos_arm64.dmg", "macos", "arm64", "full", 223092224, "a" * 64),
+            ),
+        )
+        note = release_manifest.embed_manifest_comment("- macOS 无 CDK 回退", manifest)
+        http_get = Mock(side_effect=[
+            OSError("github unreachable"),
+            Mock(status_code=200, json=Mock(return_value={
+                "code": 0,
+                "data": {"version_name": "v2026.12.20", "release_note": note},
+            })),
+        ])
+        monkeypatch.setattr(version_check.requests, "get", http_get)
+
+        info = version_check.check_for_update("GitHub", prerelease=False)
+
+        assert http_get.call_count == 2
+        assert "cdk=" not in http_get.call_args_list[1].args[0]
+        assert info is not None
+        assert info.source == "GitHub"
+        assert info.file_name == "March7thAssistant_full_macos_arm64.dmg"
+        assert info.sha256 == "a" * 64
+        assert info.has_compatible_macos_dmg is True
 
     def test_settings_and_dialog_enable_dual_channel_on_macos_bundle(self, qtbot, tmp_path, monkeypatch):
         from ruamel.yaml import YAML

@@ -1,0 +1,107 @@
+name: Sync Redemption Codes to Release
+
+# 兑换码文件变更后，自动将有效兑换码以隐藏 HTML 注释写入当前最新正式版 Release，
+# 再调用 MirrorChyan Release Note 工作流完成国内边缘节点同步。
+# 注意：workflow 名称不要包含 "Build"，避免被发版监控脚本归为关键发版流水线。
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 目标 GitHub Release 标签（留空时自动取最新正式版）
+        type: string
+        required: false
+  push:
+    branches:
+      - main
+    paths:
+      - "assets/config/redemption_codes.json"
+      - "module/update/redemption_manifest.py"
+      - ".github/workflows/17.sync_redemption_codes_release.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-release-hidden-comments
+  cancel-in-progress: false
+
+jobs:
+  update-release:
+    name: Update Release Redemption Comment
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.sync.outputs.tag }}
+      changed: ${{ steps.sync.outputs.changed }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          submodules: "false"
+          persist-credentials: false
+
+      - name: Attach redemption codes comment to latest release
+        id: sync
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_TAG" ]]; then
+            if [[ ! "$INPUT_TAG" =~ ^v[0-9]+(\.[0-9]+)+(-[a-zA-Z0-9.-]+)?$ ]]; then
+              echo "::error::无效的 Release 标签：$INPUT_TAG"
+              exit 1
+            fi
+            release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$INPUT_TAG")
+            if jq -e '.draft' <<< "$release" >/dev/null; then
+              echo "::error::目标 Release $INPUT_TAG 仍为草稿，不能同步兑换码。"
+              exit 1
+            fi
+          else
+            release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")
+          fi
+
+          tag=$(jq -r '.tag_name' <<< "$release")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          jq -r '.body // ""' <<< "$release" > current_body.md
+
+          sync_now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          python3 module/update/redemption_manifest.py attach \
+            --codes assets/config/redemption_codes.json \
+            --body current_body.md \
+            --output updated_body.md \
+            --now "$sync_now"
+
+          if cmp -s current_body.md updated_body.md; then
+            echo "Release $tag 的隐藏兑换码注释已是最新，无需更新正文。"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          gh release edit "$tag" --notes-file updated_body.md
+          updated_release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag")
+
+          python3 module/update/redemption_manifest.py verify \
+            --codes assets/config/redemption_codes.json \
+            --now "$sync_now" <<< "$updated_release"
+
+          if jq -r '.body // ""' <<< "$updated_release" | grep -q "m7a:release-manifest"; then
+            python3 module/update/release_manifest.py verify --tag "$tag" <<< "$updated_release"
+          fi
+
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  sync-mirrorchyan:
+    name: Sync Release Note to MirrorChyan
+    needs: [update-release]
+    if: ${{ !cancelled() && (needs.update-release.outputs.changed == 'true' || github.event_name == 'workflow_dispatch') }}
+    uses: ./.github/workflows/5.upload_mirrorchyan_release_note.yml
+    permissions:
+      contents: read
+    with:
+      tag: ${{ needs.update-release.outputs.tag }}
+    secrets:
+      MirrorChyanUploadToken: ${{ secrets.MirrorChyanUploadToken }}

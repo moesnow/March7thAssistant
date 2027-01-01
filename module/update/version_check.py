@@ -31,6 +31,7 @@ from module.update.download_proxy import (
     get_update_requests_proxy_description,
 )
 from module.update.extractor import to_windows_long_path
+from module.update.release_manifest import parse_release_manifest
 from utils.version import Version
 
 
@@ -58,11 +59,11 @@ class VersionCheckError(RuntimeError):
         self.error_code = error_code
 
 
-# ── GitHub API 镜像列表 ──────────────────────────────────────────────
+# ── GitHub API 地址 ──────────────────────────────────────────────────
 
 GITHUB_REPO = "moesnow/March7thAssistant"
 GITHUB_API_BASE = f"https://api.github.com/repos/{GITHUB_REPO}"
-GITHUB_API_BASES = (GITHUB_API_BASE, f"https://github.kotori.top/{GITHUB_API_BASE}")
+GITHUB_API_BASES = (GITHUB_API_BASE,)
 OFFICIAL_DOWNLOAD_URL = "https://m7a.top"
 
 _GITHUB_API_URLS = [base + "/releases/latest" for base in GITHUB_API_BASES]
@@ -70,6 +71,10 @@ _GITHUB_API_URLS = [base + "/releases/latest" for base in GITHUB_API_BASES]
 _GITHUB_API_PRERELEASE_URLS = [base + "/releases?per_page=1" for base in GITHUB_API_BASES]
 _GITHUB_RELEASES_PATH = f"/{GITHUB_REPO}/releases"
 _GITHUB_RELEASES_URL = f"https://github.com{_GITHUB_RELEASES_PATH}"
+
+
+def _github_release_html_url(version: str) -> str:
+    return f"{_GITHUB_RELEASES_URL}/tag/{quote(version, safe='')}"
 
 
 def pick_macos_dmg_asset(
@@ -338,6 +343,12 @@ def _check_mirrorchyan(
     version_name = str(payload.get("version_name") or "").strip()
     if not version_name:
         raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: missing version_name")
+    try:
+        parsed_version = Version(version_name.lstrip("v"))
+    except Exception as exc:
+        raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: invalid version_name") from exc
+    if not prerelease and parsed_version.is_prerelease:
+        raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: unexpected prerelease version")
 
     if not is_update_available(version_name, current_version):
         log.info(f"Mirror酱 确认已是最新版本: {current_version}")
@@ -348,8 +359,10 @@ def _check_mirrorchyan(
     if not dl_url:
         raise VersionCheckError(tr("Mirror酱 未返回下载地址，请检查 CDK 是否有效"))
     sha256 = normalize_sha256(payload.get("sha256"))
-    release_note = payload.get("release_note", "")
+    raw_note = payload.get("release_note")
+    release_note = raw_note if isinstance(raw_note, str) else ""
     update_type = str(payload.get("update_type") or "").strip().lower()
+    html_url = _github_release_html_url(version_name)
 
     if macos_bundle:
         if update_type and update_type != "full":
@@ -363,6 +376,8 @@ def _check_mirrorchyan(
             version=version_name,
             sha256=sha256,
             release_note=release_note,
+            html_url=html_url,
+            api_base=None,
             has_compatible_macos_dmg=True,
         )
 
@@ -375,7 +390,95 @@ def _check_mirrorchyan(
         version=version_name,
         sha256=sha256,
         release_note=release_note,
+        html_url=html_url,
+        api_base=None,
     )
+
+
+def recover_github_info_from_manifest(
+    version: str,
+    release_note: str,
+    full: bool = True,
+    *,
+    require_asset: bool = True,
+    allow_missing_asset: bool = False,
+) -> UpdateInfo | None:
+    """从更新日志隐藏清单注释中恢复 GitHub 下载信息。
+
+    当 ``require_asset=True`` 且日志中缺少与 ``version`` 匹配的合法清单时返回 ``None``；
+    当清单存在但缺少当前平台兼容安装包且 ``allow_missing_asset=False`` 时，
+    按与 GitHub API 一致的语义抛出 ``VersionCheckError``。
+    """
+    manifest = parse_release_manifest(release_note, expected_tag=version)
+    if manifest is None:
+        if not require_asset:
+            return _github_update_info(
+                version,
+                None,
+                full,
+                html_url=_github_release_html_url(version),
+                release_note=release_note,
+                api_base=None,
+                require_asset=False,
+            )
+        return None
+
+    return _github_update_info(
+        manifest.tag,
+        manifest.to_github_assets(),
+        full,
+        html_url=manifest.html_url(),
+        release_note=release_note,
+        api_base=None,
+        require_asset=require_asset,
+        allow_missing_asset=allow_missing_asset,
+    )
+
+
+def _fetch_mirrorchyan_release_note(
+    prerelease: bool,
+    current_version: str,
+    proxies: dict[str, str] | None = None,
+    *,
+    http=requests,
+) -> tuple[str, str] | None:
+    """无 CDK 请求 Mirror酱 公开接口，返回 ``(version_name, release_note)``；已是最新时返回 ``None``。"""
+    user_agent = _mirrorchyan_user_agent()
+    # 不传 cdk、os/arch 与 current_version：与 GitHub /releases/latest 语义对齐，
+    # 且避免服务端因同版本返回 placeholder 而丢失更新日志内容。
+    api_url = (
+        "https://mirrorchyan.com/api/resources/March7thAssistant/latest"
+        f"?user_agent={user_agent}"
+    )
+    if prerelease:
+        api_url += "&channel=beta"
+
+    log.debug(f"Mirror酱 无 CDK 备选 API: {api_url}")
+    try:
+        resp = http.get(api_url, timeout=10, proxies=proxies)
+    except concurrent.futures.CancelledError:
+        raise
+    except Exception as exc:
+        raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: {exc}") from exc
+
+    payload = _parse_mirrorchyan_response(resp)
+    version_name = str(payload.get("version_name") or "").strip()
+    if not version_name:
+        raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: missing version_name")
+    try:
+        parsed_version = Version(version_name.lstrip("v"))
+    except Exception as exc:
+        raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: invalid version_name") from exc
+    if not prerelease and parsed_version.is_prerelease:
+        raise VersionCheckError(f"{tr('Mirror酱 API 请求失败')}: unexpected prerelease version")
+
+    if not is_update_available(version_name, current_version):
+        log.info(f"Mirror酱（无 CDK 备选）确认已是最新版本: {current_version}")
+        return None
+
+    raw_note = payload.get("release_note")
+    release_note = raw_note if isinstance(raw_note, str) else ""
+    return version_name, release_note
 
 
 def validate_mirrorchyan_cdk(
@@ -433,16 +536,18 @@ def _check_github(
     *, http=requests,
     require_asset: bool = True,
     allow_missing_asset: bool = False,
+    mirrorchyan_manifest_fallback: bool = True,
 ) -> UpdateInfo | None:
-    """通过 GitHub API 检测更新。
+    """通过 GitHub API 检测更新；访问失败时可选回退至 Mirror酱 无 CDK 更新日志清单。
 
     返回 UpdateInfo 如果有新版本；返回 None 如果已是最新。
     """
     urls = _GITHUB_API_PRERELEASE_URLS if prerelease else _GITHUB_API_URLS
     auth_headers = get_github_api_auth_headers()
-    first_api = urls[0] if auth_headers else _find_fastest_api(urls, proxies=proxies, http=http)
+    first_api = urls[0] if (auth_headers or len(urls) <= 1) else _find_fastest_api(urls, proxies=proxies, http=http)
     last_error = None
     http_error = ""
+    rate_limited_api = ""
     # 测速成功只代表 HTTP 可达；响应内容异常时依次尝试其他接口，每个地址只请求一次。
     for api_url in dict.fromkeys([first_api, *urls]):
         log.debug(f"GitHub API: {api_url}")
@@ -452,6 +557,7 @@ def _check_github(
                 auth = {"headers": auth_headers, "allow_redirects": False}
             resp = http.get(api_url, timeout=10, proxies=proxies, **auth)
             if resp.status_code == 403:
+                rate_limited_api = api_url
                 break
             if resp.status_code != 200:
                 http_error = f"HTTP {resp.status_code}"
@@ -489,25 +595,73 @@ def _check_github(
             require_asset=require_asset,
             allow_missing_asset=allow_missing_asset,
         )
+
+    github_error: VersionCheckError
+    if rate_limited_api:
+        log.warning(f"GitHub 更新接口返回 HTTP 403，改用 GitHub Releases 页面: {rate_limited_api}")
+        try:
+            page_result = _fetch_github_releases_page(
+                prerelease, current_version, proxies, http=http, require_asset=require_asset,
+            )
+        except concurrent.futures.CancelledError:
+            raise
+        except Exception as error:
+            message = tr("读取 GitHub Releases 页面失败（GitHub API 返回 HTTP 403）")
+            reason = error.reason if isinstance(error, VersionCheckError) else str(error)
+            github_error = VersionCheckError(f"{message} · {error}", reason=f"{message} · {reason}")
+            github_error.__cause__ = error
+        else:
+            if page_result is None:
+                return None
+            page_version, page_assets, page_html_url = page_result
+            return _github_update_info(
+                page_version, page_assets, full, html_url=page_html_url,
+                require_asset=require_asset, allow_missing_asset=allow_missing_asset,
+            )
     else:
         detail = f" ({http_error})" if http_error else ""
-        raise VersionCheckError(
+        github_error = VersionCheckError(
             f"{tr('检测更新失败')}: {tr('更新接口未返回有效版本信息，请稍后重试')}{detail}",
             reason=tr("更新接口未返回有效版本信息") + detail,
-        ) from last_error
+        )
+        github_error.__cause__ = last_error
 
-    log.warning(f"GitHub 更新接口返回 HTTP 403，改用 GitHub Releases 页面: {api_url}")
+    if not mirrorchyan_manifest_fallback:
+        raise github_error
+
+    log.warning(f"GitHub 检测更新失败，尝试通过 Mirror酱 无 CDK 获取更新日志清单: {github_error}")
     try:
-        return _check_github_releases_page(
-            prerelease, current_version, full, proxies, http=http,
-            require_asset=require_asset, allow_missing_asset=allow_missing_asset,
+        fetched = _fetch_mirrorchyan_release_note(
+            prerelease, current_version, proxies, http=http,
         )
     except concurrent.futures.CancelledError:
         raise
-    except Exception as error:
-        message = tr("读取 GitHub Releases 页面失败（GitHub API 返回 HTTP 403）")
-        reason = error.reason if isinstance(error, VersionCheckError) else str(error)
-        raise VersionCheckError(f"{message} · {error}", reason=f"{message} · {reason}") from error
+    except Exception as fallback_error:
+        log.warning(f"Mirror酱 无 CDK 备选检测失败: {fallback_error}")
+        raise github_error
+
+    if fetched is None:
+        return None
+    fallback_version, fallback_note = fetched
+    manifest = parse_release_manifest(fallback_note, expected_tag=fallback_version)
+    if manifest is None and require_asset:
+        log.warning(f"Mirror酱 无 CDK 备选返回的更新日志缺少有效清单（版本 {fallback_version}）")
+        raise github_error
+
+    html_url = manifest.html_url() if manifest is not None else _github_release_html_url(fallback_version)
+    assets = manifest.to_github_assets() if manifest is not None else None
+    info = _github_update_info(
+        fallback_version,
+        assets,
+        full,
+        html_url=html_url,
+        release_note=fallback_note,
+        api_base=None,
+        require_asset=require_asset,
+        allow_missing_asset=allow_missing_asset,
+    )
+    log.info(f"Mirror酱（无 CDK 备选）已从更新日志清单恢复 GitHub 更新信息: {info.version}")
+    return info
 
 
 def _github_update_info(version: str, assets: list[dict] | None, full: bool, *,
@@ -636,10 +790,14 @@ class _GitHubReleasesParser(HTMLParser):
             self._asset = None
 
 
-def _check_github_releases_page(prerelease: bool, current_version: str, full: bool,
-                                proxies: dict[str, str] | None, *, http=requests,
-                                require_asset: bool = True,
-                                allow_missing_asset: bool = False) -> UpdateInfo | None:
+def _fetch_github_releases_page(
+    prerelease: bool,
+    current_version: str,
+    proxies: dict[str, str] | None,
+    *,
+    http=requests,
+    require_asset: bool = True,
+) -> tuple[str, list[dict] | None, str] | None:
     # 正式版由 /latest 重定向指定，公测频道取发布列表的第一项（可能是正式版）。
     url = _GITHUB_RELEASES_URL if prerelease else _GITHUB_RELEASES_URL + "/latest"
     page = http.get(url, timeout=10, proxies=proxies, allow_redirects=False)
@@ -663,7 +821,7 @@ def _check_github_releases_page(prerelease: bool, current_version: str, full: bo
     tag = quote(version, safe="")
     html_url = f"{_GITHUB_RELEASES_URL}/tag/{tag}"
     if not require_asset:
-        return _github_update_info(version, None, full, html_url=html_url, require_asset=False)
+        return version, None, html_url
 
     assets = http.get(f"{_GITHUB_RELEASES_URL}/expanded_assets/{tag}", timeout=10,
                       proxies=proxies, allow_redirects=False)
@@ -671,9 +829,22 @@ def _check_github_releases_page(prerelease: bool, current_version: str, full: bo
         raise VersionCheckError(f"HTTP {assets.status_code}")
     parser = _GitHubReleasesParser(version)
     parser.feed(assets.text)
+    return version, parser.assets, html_url
+
+
+def _check_github_releases_page(prerelease: bool, current_version: str, full: bool,
+                                proxies: dict[str, str] | None, *, http=requests,
+                                require_asset: bool = True,
+                                allow_missing_asset: bool = False) -> UpdateInfo | None:
+    fetched = _fetch_github_releases_page(
+        prerelease, current_version, proxies, http=http, require_asset=require_asset,
+    )
+    if fetched is None:
+        return None
+    version, assets, html_url = fetched
     return _github_update_info(
-        version, parser.assets, full, html_url=html_url,
-        require_asset=True, allow_missing_asset=allow_missing_asset,
+        version, assets, full, html_url=html_url,
+        require_asset=require_asset, allow_missing_asset=allow_missing_asset,
     )
 
 
@@ -710,18 +881,19 @@ def check_for_update(
         VersionCheckError: 检测失败。mirrorchyan_fallback=False 时 Mirror酱 错误会直接抛出。
     """
     need_asset = supports_in_app_update() if require_asset is None else bool(require_asset)
+    clean_cdk = (cdk or "").strip()
     current_version = get_local_version()
     request_proxies = get_update_download_requests_proxies()
     proxy_desc = get_update_requests_proxy_description()
     log.debug(f"版本检测: source={source}, prerelease={prerelease}, "
-              f"current={current_version}, cdk={'***' if cdk else 'empty'}, require_asset={need_asset}")
+              f"current={current_version}, cdk={'***' if clean_cdk else 'empty'}, require_asset={need_asset}")
     if proxy_desc:
         log.info(f"更新检测使用代理: {proxy_desc}")
 
-    # 优先尝试 Mirror酱（仅支持应用内下载更新包时启用）
-    if need_asset and source == "MirrorChyan" and cdk:
+    # 当更新源选择 Mirror酱 且 CDK 非空（且平台支持应用内更新）时，直接通过 Mirror酱 检查更新。
+    if need_asset and source == "MirrorChyan" and clean_cdk:
         try:
-            result = _check_mirrorchyan(cdk, prerelease, current_version, request_proxies, http=http)
+            result = _check_mirrorchyan(clean_cdk, prerelease, current_version, request_proxies, http=http)
             if result is not None:
                 log.debug(f"Mirror酱 检测结果: {result}")
                 return result
@@ -734,7 +906,7 @@ def check_for_update(
                 raise
             log.warning(f"Mirror酱 检测失败，回退到 GitHub: {e}")
 
-    # GitHub（含 source == "GitHub"、非自动更新平台或 Mirror酱 失败的回退）
+    # 其他情况优先访问 GitHub API，失败后再尝试通过 Mirror酱 无 CDK 请求更新并从更新日志清单恢复信息。
     result = _check_github(
         prerelease, current_version, full, request_proxies, http=http,
         require_asset=need_asset, allow_missing_asset=allow_missing_asset,

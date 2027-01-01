@@ -82,8 +82,9 @@ internal object GitHubUpdateReleases {
 
 internal fun githubApkDownload(release: UpdateRelease): ApkDownload {
     val version = URI(null, null, "/${release.version}", null).rawPath.substring(1)
+    val asset = URI(null, null, "/${release.assetName}", null).rawPath.substring(1)
     return apkDownload(
-        "${UpdateSource.GITHUB.pageUrl}/download/$version/$ANDROID_ASSET",
+        "${UpdateSource.GITHUB.pageUrl}/download/$version/$asset",
         release.sizeBytes ?: 0L, release.sha256.orEmpty(),
     )
 }
