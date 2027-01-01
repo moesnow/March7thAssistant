@@ -187,6 +187,7 @@ _REQUIRED_PURE_MODULES = (
     'module.update.version_check',
     'module.update.download_proxy',
     'requests',
+    'truststore',
     'urllib3.contrib.socks',
     'socks',
     'psutil',
