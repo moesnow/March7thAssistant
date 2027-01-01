@@ -30,6 +30,7 @@ from module.config.platform import (
 
 
 _screenshot_retry_timeout = ContextVar("screenshot_retry_timeout", default=60.0)
+_FALLBACK_CACHE_LOCK = threading.Lock()
 _STALE_CLICK_SCREENSHOT_AGE = 15.0
 _FOCUS_RECOVERY_GRACE_SECONDS = 6.0
 _TOUCH_UNSUPPORTED_INPUTS = (
@@ -80,6 +81,9 @@ class Automation(metaclass=SingletonMeta):
             # 设置页可以先打开并修复配置，实际发出输入前仍须解析有效连接。
             pass
         self.img_cache = {}
+        self._img_cache_lock = threading.Lock()
+        self._screenshot_cache_lock = threading.Lock()
+        self._screenshot_cache = None
         self._stats_lock = threading.Lock()
         self.template_match_time = 0.0
         self.template_match_count = 0
@@ -142,6 +146,7 @@ class Automation(metaclass=SingletonMeta):
         self.shutdown_debug()
         self.window_title = cfg.get_value('game_title_name')
         self.screenshot = None
+        self._clear_screenshot_cache()
         self.ocr_result = []
         self._init_input()
 
@@ -293,6 +298,7 @@ class Automation(metaclass=SingletonMeta):
                 )
                 if result:
                     self.screenshot, self.screenshot_pos, self.screenshot_scale_factor = result
+                    self._clear_screenshot_cache()
                     self._last_screenshot_at = time.monotonic()
                     self._screenshot_seq = getattr(self, "_screenshot_seq", 0) + 1
                     # 调试模式：清除上一帧的矩形框，并显示裁剪区域
@@ -360,6 +366,82 @@ class Automation(metaclass=SingletonMeta):
         bottom_right = (top_left[0] + int(width / scale_factor), top_left[1] + int(height / scale_factor))
         return top_left, bottom_right
 
+    def _clear_screenshot_cache(self):
+        """清理当前截图对应的 OpenCV 数组缓存。"""
+        lock = getattr(self, "_screenshot_cache_lock", None) or _FALLBACK_CACHE_LOCK
+        with lock:
+            self._screenshot_cache = None
+
+    def _get_screenshot_bgr(self):
+        """获取当前截图的 BGR 数组；同一 PIL 截图对象重复调用时直接复用只读缓存。"""
+        img = self.screenshot
+        if not isinstance(img, Image.Image):
+            return cv2.cvtColor(np.array(img), cv2.COLOR_BGR2RGB)
+        lock = getattr(self, "_screenshot_cache_lock", None) or _FALLBACK_CACHE_LOCK
+        with lock:
+            cached = getattr(self, "_screenshot_cache", None)
+            if cached is not None and cached[0] is img and cached[1] is not None:
+                return cached[1]
+            bgr = cv2.cvtColor(np.array(img), cv2.COLOR_BGR2RGB)
+            bgr.flags.writeable = False
+            gray = cached[2] if (cached is not None and cached[0] is img) else None
+            self._screenshot_cache = (img, bgr, gray)
+            return bgr
+
+    def _get_screenshot_gray(self):
+        """获取当前截图的灰度数组；同一 PIL 截图对象重复调用时直接复用只读缓存。"""
+        img = self.screenshot
+        if not isinstance(img, Image.Image):
+            return cv2.cvtColor(np.array(img), cv2.COLOR_BGR2GRAY)
+        lock = getattr(self, "_screenshot_cache_lock", None) or _FALLBACK_CACHE_LOCK
+        with lock:
+            cached = getattr(self, "_screenshot_cache", None)
+            if cached is not None and cached[0] is img and cached[2] is not None:
+                return cached[2]
+            gray = cv2.cvtColor(np.array(img), cv2.COLOR_BGR2GRAY)
+            gray.flags.writeable = False
+            bgr = cached[1] if (cached is not None and cached[0] is img) else None
+            self._screenshot_cache = (img, bgr, gray)
+            return gray
+
+    def _get_template_and_mask(self, target, cacheable=True):
+        """线程安全地读取并缓存模板图像及其透明掩码。"""
+        cache = getattr(self, "img_cache", None)
+        lock = getattr(self, "_img_cache_lock", None) or _FALLBACK_CACHE_LOCK
+        if cacheable and isinstance(cache, dict):
+            with lock:
+                entry = cache.get(target)
+                if entry is not None and "template" in entry:
+                    return entry["mask"], entry["template"]
+        mask = ImageUtils.read_template_with_mask(target)  # 读取模板图片掩码
+        template = ImageUtils.read_image(target)  # 读取模板图片
+        if template is None:
+            raise ValueError(f"读取图片失败：{target}")
+        if cacheable and isinstance(cache, dict):
+            with lock:
+                entry = cache.setdefault(target, {})
+                entry["mask"] = mask
+                entry["template"] = template
+        return mask, template
+
+    def _get_grayscale_template(self, target, cacheable=True):
+        """线程安全地读取并缓存灰度模板图像。"""
+        cache = getattr(self, "img_cache", None)
+        lock = getattr(self, "_img_cache_lock", None) or _FALLBACK_CACHE_LOCK
+        if cacheable and isinstance(cache, dict):
+            with lock:
+                entry = cache.get(target)
+                if entry is not None and "gray" in entry:
+                    return entry["gray"]
+        template = ImageUtils.read_image(target, cv2.IMREAD_GRAYSCALE)
+        if template is None:
+            raise ValueError(f"读取图片失败：{target}")
+        if cacheable and isinstance(cache, dict):
+            with lock:
+                entry = cache.setdefault(target, {})
+                entry["gray"] = template
+        return template
+
     @pause_guard
     def find_image_element(self, target, threshold, scale_range, relative=False, cacheable=True):
         """
@@ -375,17 +457,8 @@ class Automation(metaclass=SingletonMeta):
         if profile.name == "touch_720":
             scale_range = None
         try:
-            if cacheable and target in self.img_cache:
-                mask = self.img_cache[target]['mask']
-                template = self.img_cache[target]['template']
-            else:
-                mask = ImageUtils.read_template_with_mask(target)  # 读取模板图片掩码
-                template = ImageUtils.read_image(target)  # 读取模板图片
-                if template is None:
-                    raise ValueError(f"读取图片失败：{target}")
-                if cacheable:
-                    self.img_cache[target] = {'mask': mask, 'template': template}
-            screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2RGB)  # 将截图转换为RGB
+            mask, template = self._get_template_and_mask(target, cacheable=cacheable)
+            screenshot = self._get_screenshot_bgr()
             match_started = time.monotonic()
             if mask is not None:
                 matchVal, matchLoc = ImageUtils.scale_and_match_template(screenshot, template, threshold, scale_range, mask)  # 执行缩放并匹配模板
@@ -432,7 +505,7 @@ class Automation(metaclass=SingletonMeta):
         返回:
         - 黑白图数组。
         """
-        screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2RGB)
+        screenshot = self._get_screenshot_bgr()
         bw_map = np.zeros(screenshot.shape[:2], dtype=np.uint8)
         bw_map[np.sum((screenshot - pixel_bgr) ** 2, axis=-1) <= 800] = 255
         return bw_map
@@ -450,9 +523,7 @@ class Automation(metaclass=SingletonMeta):
         """
         target = get_ui_profile(cfg).resolve_image_path(target)
         try:
-            template = ImageUtils.read_image(target, cv2.IMREAD_GRAYSCALE)
-            if template is None:
-                raise ValueError(f"读取图片失败：{target}")
+            template = self._get_grayscale_template(target)
             bw_map = self.generate_black_white_map(pixel_bgr)
             match_started = time.monotonic()
             cnt = ImageUtils.count_template_matches(bw_map, template, threshold)
@@ -470,10 +541,8 @@ class Automation(metaclass=SingletonMeta):
         if profile.name == "touch_720":
             scale_range = None
         try:
-            template = ImageUtils.read_image(target, cv2.IMREAD_GRAYSCALE)
-            if template is None:
-                raise ValueError(f"读取图片失败：{target}")
-            screenshot = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_BGR2GRAY)
+            template = self._get_grayscale_template(target)
+            screenshot = self._get_screenshot_gray()
             match_started = time.monotonic()
             matches = ImageUtils.scale_and_match_template_with_multiple_targets(
                 screenshot, template, threshold, scale_range, mask_top_right_ratio=mask_top_right_ratio
@@ -693,8 +762,7 @@ class Automation(metaclass=SingletonMeta):
         :return: (top_left, bottom_right) 或 (None, None)。
         """
         lower, upper = target
-        img = np.array(self.screenshot)
-        img_bgr = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+        img_bgr = self._get_screenshot_bgr()
         hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
         mask = cv2.inRange(hsv, lower, upper)
 
@@ -862,7 +930,7 @@ class Automation(metaclass=SingletonMeta):
             model_path, names, target_class, input_size = self._get_yolo_target_config(target)
 
             session = self._get_yolo_session(model_path)
-            img = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_RGB2BGR)
+            img = self._get_screenshot_bgr()
             input_size = self._resolve_yolo_input_size(session, input_size)
             input_tensor, scale = self._yolo_preprocess(img, input_size)
 
@@ -896,7 +964,7 @@ class Automation(metaclass=SingletonMeta):
             model_path, names, target_class, input_size = self._get_yolo_target_config(target)
 
             session = self._get_yolo_session(model_path)
-            img = cv2.cvtColor(np.array(self.screenshot), cv2.COLOR_RGB2BGR)
+            img = self._get_screenshot_bgr()
             input_size = self._resolve_yolo_input_size(session, input_size)
             input_tensor, scale = self._yolo_preprocess(img, input_size)
 
@@ -1451,4 +1519,5 @@ class Automation(metaclass=SingletonMeta):
             self.logger.warning("未找到有效的 crop 区域，截图未修改")
 
         self.screenshot = Image.fromarray(img_np)
+        self._clear_screenshot_cache()
         return self.screenshot
