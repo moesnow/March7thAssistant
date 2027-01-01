@@ -11,6 +11,7 @@ from module.config import cfg
 from module.logger import log
 from tasks.base.list_drag import drag_list
 from tasks.base.task_steps import optional_reward
+from tasks.power.battle import PCAutoBattleMonitor
 
 
 class MemoryOfChaos(BaseChallenge):
@@ -216,6 +217,7 @@ class MemoryOfChaos(BaseChallenge):
 
         start_time = time.monotonic()
         stall_nudges = 0
+        auto_battle = PCAutoBattleMonitor()
         while time.monotonic() - start_time < timeout:
             if first_room and auto.find_element("./assets/images/purefiction/prepare_fight.png", "image", 200000,
                                                 crop=(0, 0, 300 / 1920, 300 / 1080)):
@@ -251,7 +253,7 @@ class MemoryOfChaos(BaseChallenge):
                         time.sleep(0.4)
                     time.sleep(2.0)
                     continue
-            if self.auto_battle_detect_enable and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.9, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
+            if self.auto_battle_detect_enable and auto_battle.check(auto, cfg)[0]:
                 log.info("尝试开启自动战斗")
                 auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
 

@@ -717,6 +717,41 @@ def test_change_auto_battle_uses_bound_account_uid_and_client_path(monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 注册表设置接口")
+@pytest.mark.parametrize(
+    "status,expected_writes",
+    [
+        (True, [
+            ("auto", True, {"registry_path": r"REG::D:\CN\StarRail.exe"}),
+            ("save", True, {"registry_path": r"REG::D:\CN\StarRail.exe"}),
+        ]),
+        (False, []),
+    ],
+    ids=["enable-creates-missing", "disable-skips-missing"],
+)
+def test_change_auto_battle_handles_missing_registry_values(monkeypatch, status, expected_writes):
+    import tasks.game.starrailcontroller as src
+
+    writes = []
+    monkeypatch.setattr(src, "get_registry_key_path", lambda game_path=None: f"REG::{game_path}")
+    monkeypatch.setattr(src, "get_auto_battle_open_setting", lambda **kw: None)
+    monkeypatch.setattr(src, "set_auto_battle_open_setting", lambda v, **kw: writes.append(("auto", v, kw)))
+    monkeypatch.setattr(src, "get_is_save_battle_speed_setting", lambda **kw: None)
+    monkeypatch.setattr(src, "set_is_save_battle_speed_setting", lambda v, **kw: writes.append(("save", v, kw)))
+    monkeypatch.setattr(src, "get_user_speed_up_open_setting", lambda uid, **kw: None)
+    monkeypatch.setattr(src, "set_user_speed_up_open_setting", lambda uid, v, **kw: writes.append(("speed", uid, v, kw)))
+    monkeypatch.setattr(src, "gamereg_uid", lambda _=None: None)
+
+    controller = object.__new__(src.StarRailController)
+    controller.game_path = r"D:\CN\StarRail.exe"
+    controller._config = SimpleNamespace(bound_account=None)
+    controller.logger = Mock()
+
+    controller.change_auto_battle(status)
+
+    assert writes == expected_writes
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="需要 Windows 注册表设置接口")
 def test_change_resolution_and_auto_hdr_skip_write_when_backup_fails(monkeypatch):
     import tasks.game.starrailcontroller as src
 

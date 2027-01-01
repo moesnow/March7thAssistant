@@ -9,6 +9,7 @@ from module.automation import auto
 from module.config import cfg
 from module.logger import log
 from tasks.base.task_steps import optional_reward
+from tasks.power.battle import PCAutoBattleMonitor
 
 
 class Apocalyptic(BaseChallenge):
@@ -311,6 +312,7 @@ class Apocalyptic(BaseChallenge):
             return self.check_stellar_settlement(timeout)
         time.sleep(5)
         start_time = time.monotonic()
+        auto_battle = PCAutoBattleMonitor(legacy_threshold=0.8)
         while time.monotonic() - start_time < timeout:
             # 一节点完成
             if auto.find_element("./assets/images/apocalyptic/next_node.png", "image", 0.9):
@@ -334,7 +336,7 @@ class Apocalyptic(BaseChallenge):
                         return True
                     else:
                         return False
-            elif self.auto_battle_detect_enable and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.8, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
+            elif self.auto_battle_detect_enable and auto_battle.check(auto, cfg)[0]:
                 log.info("尝试开启自动战斗")
                 auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
 
@@ -348,13 +350,14 @@ class Apocalyptic(BaseChallenge):
         time.sleep(5)
         title_crop = (0.3, 0.15, 0.4, 0.3)
         start_time = time.monotonic()
+        auto_battle = PCAutoBattleMonitor(legacy_threshold=0.8)
         while time.monotonic() - start_time < timeout:
             if auto.find_element("失败", "text", crop=title_crop, include=True):
                 return False
             # 零分结算的标题是“挑战结束”，同样不能记为通关。
             if auto.find_element(["挑战结束", "挑战成功", "挑战失败"], "text", crop=title_crop, include=False):
                 return auto.matched_text == "挑战成功"
-            if self.auto_battle_detect_enable and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.8, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
+            if self.auto_battle_detect_enable and auto_battle.check(auto, cfg)[0]:
                 log.info("尝试开启自动战斗")
                 auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
 

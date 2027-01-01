@@ -9,7 +9,7 @@ from module.logger import log
 from module.screen import screen
 from tasks.base.list_drag import changed_ratio, drag_list, drag_to_edge
 from tasks.base.task_steps import FATAL_GAME_ERRORS, GameRecoveryError
-from tasks.power.battle import battle_speed_visible, ensure_double_speed
+from tasks.power.battle import PCAutoBattleMonitor, battle_speed_visible, ensure_double_speed
 from tasks.power.policy import (
     BATTLE_TIMEOUT, ENTRY_TIMEOUT, CRIMSON_CALYX, ECHO, ORNAMENT,
     InstanceTeamUnavailable, InstanceUnavailable, PowerError, RelicBagFull, parse_echo_rewards,
@@ -475,6 +475,7 @@ class Instance:
         next_popup_check = 0.0
         next_controls = 0.0
         reconnects = 0
+        auto_battle = PCAutoBattleMonitor()
         while time.monotonic() < deadline:
             victory = auto.find_element(FIGHT_AGAIN, "image", 0.88)
             if victory and (not repeated or in_battle):
@@ -496,17 +497,19 @@ class Instance:
                     if not auto.click_element("尝试重连", "text", include=True,
                                               take_screenshot=False, need_ocr=False):
                         auto.click_element(CONFIRM, "image", 0.9, take_screenshot=False)
+                    auto_battle.reset()
                     time.sleep(5)
                     continue
             if result_visible:
+                auto_battle.reset()
                 time.sleep(0.55)
                 continue
 
             pause = auto.find_element(PAUSE, "image", 0.88, crop=(0.95, 0, 0.05, 0.09), scale_range=(0.65, 1.05))
             controls_due = now >= next_controls and game_option_enabled(cfg, "auto_battle_detect_enable")
-            disabled_auto = controls_due and auto.find_element(
-                AUTO_DISABLED, "image", 0.9, crop=(0, 903 / 1080, 144 / 1920, 120 / 1080),
-            )
+            disabled_auto = False
+            if controls_due:
+                disabled_auto, _ = auto_battle.check(auto, cfg)
             speed_visible = False
             if not in_battle and not pause and not disabled_auto:
                 try:
@@ -522,6 +525,7 @@ class Instance:
                     deadline = now + BATTLE_TIMEOUT
                 if controls_due:
                     if disabled_auto:
+                        log.info("尝试开启自动战斗")
                         auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
                     if not speed_visible:
                         try:
