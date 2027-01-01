@@ -516,3 +516,36 @@ def test_touch_720_get_current_screen_dismisses_character_claim_popup_with_real_
         ("crop", "reveal", (1080 / 1280, 360 / 720, 0, 0)),
         ("pos", "reward", 641, 568),
     ]
+
+
+@pytest.mark.parametrize('lines_by_shape,expected', [
+    # 主页标题 OCR 可能把“末日幻影”读成“末白幻影”，三区域联合校验仍应命中。
+    ({(212, 552): '末白幻影', (160, 370): '规则说明', (120, 400): '当期信息>'}, True),
+    ({(212, 552): '末日幻影', (160, 370): '规则说明', (120, 400): '当期信息>'}, True),
+    # 缺任一区域都不能误认，例如指南页只有标题、节点详情没有主页锚点组合。
+    ({(212, 552): '末日幻影', (160, 370): '规则说明'}, False),
+    ({(212, 552): '末日幻影', (120, 400): '当期信息>'}, False),
+    ({(160, 370): '规则说明', (120, 400): '当期信息>'}, False),
+])
+def test_apocalyptic_home_text_fallback_requires_all_regions(monkeypatch, lines_by_shape, expected):
+    screen_module = importlib.import_module("module.screen.screen")
+    automation_module = importlib.import_module("module.automation.automation")
+    config = SimpleNamespace(control_backend="local", ui_profile="pc_1080")
+    monkeypatch.setattr(screen_module, "cfg", config)
+    monkeypatch.setattr(automation_module, "cfg", config)
+
+    auto = object.__new__(Automation)
+    auto.logger = Mock()
+    auto.screenshot = Image.new("RGB", (1920, 1080), (80, 90, 100))
+    monkeypatch.setattr(screen_module, "auto", auto)
+
+    def fake_ocr(pixels):
+        text = lines_by_shape.get(pixels.shape[:2])
+        return [_ocr_line(text, 0, 0, 10, 10)] if text else []
+
+    monkeypatch.setattr(screen_module.ocr, "recognize_multi_lines", fake_ocr)
+    screen = object.__new__(Screen)
+    screen.__init__("assets/config/screens.json", Mock())
+    definition = screen.screen_map["apocalyptic"]
+    assert len(definition["text_fallback"]) == 3
+    assert screen._matches_text_fallback(definition) is expected

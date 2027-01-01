@@ -348,13 +348,32 @@ class Apocalyptic(BaseChallenge):
         time.sleep(5)
         title_crop = (0.3, 0.15, 0.4, 0.3)
         start_time = time.monotonic()
+        ambiguous_deadline = None
         while time.monotonic() - start_time < timeout:
             if auto.find_element("失败", "text", crop=title_crop, include=True):
                 return False
-            # 零分结算的标题是“挑战结束”，同样不能记为通关。
+            # 达标结算的标题同样是“挑战结束”，点击返回后还会出现限时通关勋章页；
+            # 零分结算也是“挑战结束”但没有勋章页。只凭标题无法区分，
+            # 需要推进到勋章页或主页再判定，不能把所有“挑战结束”改判成功。
+            if self._medal_page_visible():
+                return True
+            if ambiguous_deadline is not None:
+                # 已推进过结算页：回到主页且没有勋章页，按未达标处理。
+                if screen.check_screen('apocalyptic'):
+                    return False
+                if time.monotonic() >= ambiguous_deadline:
+                    return False
             if auto.find_element(["挑战结束", "挑战成功", "挑战失败"], "text", crop=title_crop, include=False):
-                return auto.matched_text == "挑战成功"
-            if self.auto_battle_detect_enable and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.8, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
+                if auto.matched_text == "挑战成功":
+                    return True
+                if auto.matched_text == "挑战失败":
+                    return False
+                if ambiguous_deadline is None:
+                    ambiguous_deadline = time.monotonic() + 30
+                # 推进结算页，等待勋章页或主页出现后再判定。
+                if not auto.click_element("返回末日幻影", "text", crop=(0.5, 0.8, 0.3, 0.12), include=False):
+                    auto.click_element("返回", "text", crop=(0.2, 0.75, 0.6, 0.25), include=True)
+            elif self.auto_battle_detect_enable and auto.find_element("./assets/images/share/base/not_auto.png", "image", 0.8, crop=(0.0 / 1920, 903.0 / 1080, 144.0 / 1920, 120.0 / 1080)):
                 log.info("尝试开启自动战斗")
                 auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
 
@@ -362,6 +381,14 @@ class Apocalyptic(BaseChallenge):
 
         log.error("战斗超时")
         raise RuntimeError("等待末日幻影星启最终结算超时")
+
+    @staticmethod
+    def _medal_page_visible():
+        """限时通关勋章页：勋章标题与底部关闭提示同时成立才算，避免误认其他页面。"""
+        if not auto.find_element("获得限时通关勋章", "text", crop=(0.3, 0.2, 0.4, 0.25), include=True):
+            return False
+        return bool(auto.find_element("点击空白处关闭", "text", crop=(0.3, 0.75, 0.4, 0.2),
+                                      include=False, need_ocr=False))
 
     def click_message_box(self):
         '''等待游戏加载并点击弹窗'''
@@ -373,15 +400,34 @@ class Apocalyptic(BaseChallenge):
 
     def return_to_stage_list(self):
         '''点击结算返回按钮，回到末日幻影主页'''
-        for _ in range(5):
+        medal_attempts = 0
+        home_seen = False
+        for _ in range(8):
+            if self._medal_page_visible():
+                # 星启达标后返回途中会出现限时通关勋章页，点关闭提示收起后继续验主页。
+                medal_attempts += 1
+                if medal_attempts > 3:
+                    raise RuntimeError("限时通关勋章页未能关闭，已保留画面")
+                auto.click_element("点击空白处关闭", "text", crop=(0.3, 0.75, 0.4, 0.2), include=False)
+                home_seen = False
+                time.sleep(1)
+                continue
             if screen.check_screen('apocalyptic'):
-                return
+                if home_seen:
+                    return
+                # 奖励弹窗可能在主页短暂出现后才弹出，首次见主页后留稳定期复查，
+                # 避免带着未处理弹窗误判已返回。
+                home_seen = True
+                time.sleep(2)
+                continue
+            home_seen = False
             if not auto.click_element("返回末日幻影", "text", crop=(0.5, 0.8, 0.3, 0.12), include=False):
                 # 失败结算的按钮位置可能不同，沿用星启失败时的“返回”识别范围。
                 auto.click_element("返回", "text", crop=(0.2, 0.75, 0.6, 0.25), include=True)
             time.sleep(2)
-        if not screen.check_screen('apocalyptic'):
-            raise RuntimeError("结算后返回末日幻影失败")
+        if home_seen and screen.check_screen('apocalyptic'):
+            return
+        raise RuntimeError("结算后返回末日幻影失败")
 
     @optional_reward("末日幻影奖励")
     def collect_rewards(self):

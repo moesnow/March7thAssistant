@@ -269,7 +269,10 @@ def test_stuck_return_stops_before_recording_result_or_collecting_rewards(apocal
 def test_returns_using_screenshot_button_and_retries_until_home(apocalyptic):
     globals_ = apocalyptic.run.__func__.__globals__
     screen, auto = globals_['screen'], globals_['auto']
-    screen.check_screen.side_effect = [False, False, True]
+    # 首次见主页后还要稳定复查一次，确认没有延迟弹窗才算返回。
+    screen.check_screen.side_effect = [False, False, True, True]
+    auto.find_element.side_effect = None
+    auto.find_element.return_value = False
     auto.click_element.side_effect = None
     auto.click_element.return_value = True
     apocalyptic.return_to_stage_list()
@@ -280,7 +283,9 @@ def test_returns_using_screenshot_button_and_retries_until_home(apocalyptic):
 def test_return_falls_back_to_failure_return_button(apocalyptic):
     globals_ = apocalyptic.run.__func__.__globals__
     screen, auto = globals_['screen'], globals_['auto']
-    screen.check_screen.side_effect = [False, True]
+    screen.check_screen.side_effect = [False, True, True]
+    auto.find_element.side_effect = None
+    auto.find_element.return_value = False
     auto.click_element.side_effect = lambda target, *args, **kwargs: target == '返回'
     apocalyptic.return_to_stage_list()
     assert [c.args[0] for c in auto.click_element.call_args_list] == ['返回末日幻影', '返回']
@@ -510,3 +515,122 @@ def test_missing_regular_team_node_does_not_click_or_scroll(apocalyptic):
     assert apocalyptic.select_characters([['CastoriceGossamerFlutter', 0]], 'team1') is False
     auto.click_element.assert_not_called()
     auto.drag_mouse.assert_not_called()
+
+
+def _return_home_scenario(apocalyptic, pages):
+    """按页面序列模拟返回主页：pages 为每轮的页面名，返回点击记录。"""
+    globals_ = apocalyptic.run.__func__.__globals__
+    screen, auto = globals_['screen'], globals_['auto']
+    state = {'index': 0}
+    clicks = []
+
+    def page():
+        return pages[min(state['index'], len(pages) - 1)]
+
+    def find(target, *args, **kwargs):
+        if page() == '勋章':
+            return target in ('获得限时通关勋章', '点击空白处关闭')
+        return False
+
+    def click(target, *args, **kwargs):
+        clicks.append(target)
+        state['index'] += 1
+        return True
+
+    auto.find_element.side_effect = find
+    auto.click_element.side_effect = click
+    screen.check_screen.side_effect = lambda name: page() == '主页'
+    return clicks, state
+
+
+def test_return_dismisses_medal_page_then_confirms_home(apocalyptic):
+    clicks, _ = _return_home_scenario(apocalyptic, ['勋章', '主页'])
+    apocalyptic.return_to_stage_list()
+    assert clicks == ['点击空白处关闭']
+
+
+def test_return_rechecks_home_for_delayed_medal_page(apocalyptic):
+    # 主页短暂出现后才弹出勋章页时，不能在首次见主页就误判已返回。
+    globals_ = apocalyptic.run.__func__.__globals__
+    screen, auto = globals_['screen'], globals_['auto']
+    pages = iter(['主页', '勋章', '主页', '主页'])
+    current = {'page': next(pages)}
+    clicks = []
+
+    def find(target, *args, **kwargs):
+        return current['page'] == '勋章' and target in ('获得限时通关勋章', '点击空白处关闭')
+
+    def check(name):
+        result = current['page'] == '主页'
+        if result:
+            current['page'] = next(pages, '主页')
+        return result
+
+    def click(target, *args, **kwargs):
+        clicks.append(target)
+        current['page'] = next(pages, '主页')
+        return True
+
+    auto.find_element.side_effect = find
+    auto.click_element.side_effect = click
+    screen.check_screen.side_effect = check
+    apocalyptic.return_to_stage_list()
+    assert clicks == ['点击空白处关闭']
+
+
+def test_return_stuck_medal_page_raises_instead_of_collecting(apocalyptic):
+    clicks, _ = _return_home_scenario(apocalyptic, ['勋章'])
+    with pytest.raises(RuntimeError, match='勋章页未能关闭'):
+        apocalyptic.return_to_stage_list()
+    assert clicks == ['点击空白处关闭'] * 3
+
+
+def test_return_unknown_overlay_times_out_without_home(apocalyptic):
+    clicks, _ = _return_home_scenario(apocalyptic, ['未知'])
+    with pytest.raises(RuntimeError, match='结算后返回末日幻影失败'):
+        apocalyptic.return_to_stage_list()
+    assert clicks == ['返回末日幻影'] * 8
+
+
+def test_ambiguous_settlement_title_uses_medal_page_as_success_evidence(apocalyptic):
+    globals_ = apocalyptic.run.__func__.__globals__
+    screen, auto = globals_['screen'], globals_['auto']
+    state = {'page': '结算'}
+    clicks = []
+
+    def find(target, *args, **kwargs):
+        if state['page'] == '勋章':
+            return target in ('获得限时通关勋章', '点击空白处关闭')
+        if isinstance(target, list):
+            auto.matched_text = '挑战结束'
+            return True
+        return False
+
+    def click(target, *args, **kwargs):
+        clicks.append(target)
+        state['page'] = '勋章'
+        return True
+
+    auto.find_element.side_effect = find
+    auto.click_element.side_effect = click
+    screen.check_screen.side_effect = lambda name: False
+    assert apocalyptic.check_fight(60, final=True) is True
+    assert clicks == ['返回末日幻影']
+
+
+def test_ambiguous_settlement_title_without_medal_is_not_success(apocalyptic):
+    globals_ = apocalyptic.run.__func__.__globals__
+    screen, auto = globals_['screen'], globals_['auto']
+    state = {'page': '结算'}
+
+    def find(target, *args, **kwargs):
+        if isinstance(target, list) and state['page'] == '结算':
+            auto.matched_text = '挑战结束'
+            return True
+        return False
+
+    auto.find_element.side_effect = find
+    auto.click_element.side_effect = (
+        lambda target, *args, **kwargs: state.update(page='主页') or True)
+    screen.check_screen.side_effect = lambda name: state['page'] == '主页'
+    assert apocalyptic.check_fight(60, final=True) is False
