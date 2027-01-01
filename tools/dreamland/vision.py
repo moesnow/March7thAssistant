@@ -142,7 +142,9 @@ def tactical_pos(idx: int) -> tuple[float, float]:
 def in_battle(bgr: np.ndarray) -> bool:
     """判定当前是否处于战斗中（兼容常规波次条、Boss 血条与无尽模式，排除备战选人界面）。"""
     dock = bgr[1025:1060, 500:1400]
-    if not (25.0 < float(dock.mean()) < 75.0 and float(dock.std()) < 25.0):
+    # 卡槽底条为深色：陆地关约 40，泳池/千星沙滩关实测约 21（仍是低方差纯色条），
+    # 下限放到 12 才能兼容两套主题；纯黑转场均值接近 0 且顶部按钮条件也不满足。
+    if not (12.0 < float(dock.mean()) < 75.0 and float(dock.std()) < 25.0):
         return False
     # 战斗中左上角有圆形 i 详情按钮，右上角有圆形二倍速按钮；备战界面均无这两个按钮。
     ibtn = bgr[45:105, 160:220]

@@ -120,7 +120,8 @@ def test_early_confirmation_warns_without_skipping_wait(qtbot, monkeypatch):
     assert box.isVisible() and not box._confirm_waited_long_enough()
     assert bar.icon == InfoBarIcon.WARNING and isinstance(bar.iconWidget, NoticeIcon)
     assert bar.duration == 5000
-    messagebox_custom.time.monotonic.return_value = now + 11
+    # 留出 1 秒余量：now+11 与 now+1 在 Linux 大单调时钟值上相减可能因浮点误差略小于 10
+    messagebox_custom.time.monotonic.return_value = now + 12
     assert box._confirm_waited_long_enough()
     box.reject()
     assert bar.isHidden()

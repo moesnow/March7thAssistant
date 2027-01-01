@@ -653,6 +653,12 @@ def _verify_carried_board(
     return cleaned
 
 
+def _battle_with_guide_visible(frame: Frame) -> bool:
+    """HUD 被教学遮罩压暗时的战局兜底判定：复用 inspect_screen 的同一条件（卡槽底条压暗 + 青色引导格）。"""
+    return (float(frame.bgr[1025:1060, 500:1400].mean()) < 75.0
+            and bool(detect_cyan_guide_cells(frame.bgr)))
+
+
 def run_battle(
     *,
     max_seconds: float = 360.0,
@@ -675,10 +681,14 @@ def run_battle(
     carried_pool: bool | None = known_pool
     loadout_underfull_retries = 0
     prep_steps = 0
-    while prep_steps < 30:
+    while prep_steps < 30 and work_clock() - started < max_seconds:
         prep_steps += 1
         frame = wait_for_frame(30.0)
         if in_battle(frame.bgr) or has_gold_4star_card(frame.bgr):
+            break
+        # 选完邦布/关闭教学弹窗后可能停在压暗的布阵引导画面：in_battle 因顶部按钮被遮罩压暗返回 False，
+        # 旧逻辑会继续空转到 30 步后报 event。这里提前交给主循环走教学引导处理。
+        if _battle_with_guide_visible(frame):
             break
         lines = ocr_frame(frame)
         text = joined_text(lines)
@@ -750,7 +760,7 @@ def run_battle(
         sleep_work(0.8)
         frame = wait_for_frame(30.0)
 
-    if not in_battle(frame.bgr):
+    if not in_battle(frame.bgr) and not _battle_with_guide_visible(frame):
         return BattleOutcome(
             status="event",
             elapsed=round(work_clock() - started, 1),
@@ -759,8 +769,8 @@ def run_battle(
             is_pool=carried_pool,
         )
 
-    # 开启二倍速（橙色 = 已开启，白色 = 1x）。
-    if not is_speed_2x(frame.bgr):
+    # 开启二倍速（橙色 = 已开启，白色 = 1x）。教学遮罩压暗时不盲点顶部按钮。
+    if in_battle(frame.bgr) and not is_speed_2x(frame.bgr):
         click_xy(frame, 1854, 73)
         sleep_work(0.25)
         frame = wait_for_frame(20.0)

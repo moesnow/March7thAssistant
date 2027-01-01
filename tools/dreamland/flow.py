@@ -485,6 +485,8 @@ def run_story_chapters(*, max_stages: int = 14, echo: Callable[[str], None] | No
     """按顺序推进剧情模式全部未通关关卡，直到 10 关打完（遇到尾声回旋跑图则抛出 EpilogueWalkRequired）。"""
     log = echo or (lambda _m: None)
     retries = 0
+    event_streak = 0
+    streak_chapter = ""
     skip_chapters: set[str] = set()
     chapter_fails: dict[str, int] = {}
     stay_in_deep_dive = False
@@ -556,6 +558,9 @@ def run_story_chapters(*, max_stages: int = 14, echo: Callable[[str], None] | No
                 return not skip_chapters
 
             ch_name, rx, ry = target
+            if ch_name != streak_chapter:
+                event_streak = 0
+                streak_chapter = ch_name
             last_ch_name = ch_name
             click_x, click_y = float(rx), float(ry)
             if chapter_fails.get(ch_name, 0) > 0:
@@ -626,6 +631,32 @@ def run_story_chapters(*, max_stages: int = 14, echo: Callable[[str], None] | No
                 echo=echo,
             )
             log(f"剧情战斗结束：{outcome.status}（耗时 {outcome.elapsed}s，4星召唤 {outcome.summons_4star} 次）")
+            if outcome.status == "event":
+                event_streak += 1
+                if event_streak >= 3:
+                    raise RuntimeError(
+                        f"剧情关卡「{ch_name or last_ch_name or '当前关卡'}」连续 {event_streak} 次未进入战斗就返回 event，"
+                        "已停止空转；请确认游戏停在选人/布阵/教学引导界面后重试"
+                    )
+                # run_battle 在选人/布阵/战斗教学阶段退出时关卡还没结束：先原地确认当前界面，
+                # 仍在布阵/战斗就沿用刚才识别的编队继续，退回信号追踪页就直接点「开始深潜」重进，
+                # 不再回外层重走 _ensure_hub -> 深潜探索 -> 选区，避免每轮静默空转约 1 分钟。
+                cur = wait_for_frame(20.0)
+                cur_lines = ocr_frame(cur)
+                kind = inspect_screen(cur, cur_lines)
+                if kind in ("briefing", "battle"):
+                    carry_combat = outcome.picked_combat
+                    carry_tactical = outcome.picked_tactical
+                    carry_pool = outcome.is_pool
+                    continue
+                start_btn = find_line(cur_lines, "开始深潜")
+                if start_btn is not None:
+                    click_xy(cur, start_btn.cx, start_btn.cy)
+                    sleep_work(2.2)
+                    continue
+                # 其它界面（结算/剧情/主界面）沿用原有战后流程处理。
+            else:
+                event_streak = 0
             if outcome.status == "timeout":
                 after_to = wait_for_frame(20.0)
                 if inspect_screen(after_to, ocr_frame(after_to)) == "battle":
