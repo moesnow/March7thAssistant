@@ -184,6 +184,10 @@ public final class DeviceService implements Watchdog.Host {
                     return new Message(swipe(session, header));
                 case "touch":
                     return new Message(touch(session, header));
+                case "unlock_touch":
+                    return new Message(unlockTouch(session, header));
+                case "unlock_key":
+                    return new Message(unlockKey(session, header));
                 case "key":
                     return new Message(key(header));
                 case "clipboard":
@@ -269,7 +273,7 @@ public final class DeviceService implements Watchdog.Host {
                 "screen_power", "mute", "stop_app", "events", "focus", "frame_after_ns", "keep_awake", "auto_wake",
                 "startup_snapshot", "display_focus_recovery", "clipboard", "multiple_main_activities",
                 "sdk_exit_recovery", "game_exit_diagnostics", "launch_user", "stale_hidden_task_recovery",
-                "cloud_cold_start", "sdk_virtual_manual_timeout")));
+                "cloud_cold_start", "sdk_virtual_manual_timeout", "unlock_input")));
         out.put("default_tap_ms", DEFAULT_TAP_MS);
         return out;
     }
@@ -947,6 +951,39 @@ public final class DeviceService implements Watchdog.Host {
             throw new CommandException(Protocol.E_UNSUPPORTED, "cannot set device clipboard: " + Logger.describe(error));
         }
         return inputResult(request, displayId, true);
+    }
+
+    /** 解锁手势回放：直接向主屏注入触点，不受锁屏时禁止注入的检查限制。 */
+    private JSONObject unlockTouch(Session session, JSONObject request) throws CommandException, JSONException {
+        String action = request.optString("action", "");
+        int code;
+        switch (action) {
+            case "down":
+                code = MotionEvent.ACTION_DOWN;
+                break;
+            case "move":
+                code = MotionEvent.ACTION_MOVE;
+                break;
+            case "up":
+                code = MotionEvent.ACTION_UP;
+                break;
+            default:
+                throw new CommandException(Protocol.E_BAD_REQUEST, "action must be down, move or up");
+        }
+        float x = (float) request.getDouble("x");
+        float y = (float) request.getDouble("y");
+        boolean delivered = injector.touch(0, code, 0, x, y, session.id, null);
+        return inputResult(request, 0, delivered);
+    }
+
+    /** 解锁 PIN 回放：只允许数字键和回车，向主屏注入。 */
+    private JSONObject unlockKey(Session session, JSONObject request) throws CommandException, JSONException {
+        int code = request.getInt("keycode");
+        if (!((code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) || code == KeyEvent.KEYCODE_ENTER)) {
+            throw new CommandException(Protocol.E_BAD_REQUEST, "keycode must be a digit or ENTER");
+        }
+        boolean delivered = injector.key(0, code, null);
+        return inputResult(request, 0, delivered).put("keycode", code);
     }
 
     private JSONObject key(JSONObject request) throws CommandException, JSONException {

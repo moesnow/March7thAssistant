@@ -28,8 +28,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -50,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -57,7 +60,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.m7a.GameState
 import top.m7a.HandOff
 import top.m7a.LogCategory
@@ -69,8 +74,17 @@ import top.m7a.RunRecord
 import top.m7a.TaskPhase
 import top.m7a.TaskState
 import top.m7a.handOff
+import top.m7a.schedule.ExecutionResult
+import top.m7a.schedule.ScheduleManager
+import top.m7a.schedule.ScheduleTriggerLogger
+import top.m7a.schedule.TriggerLogEntry
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private enum class LogsSection { LOG, HELP }
+private const val MAX_SCHEDULE_LOGS = 20
 
 /** 只有出错时才在日志页顶部显示版本和机型，方便截图反馈；重新开始任务、成功、主动停止或停下来等用户处理时隐藏。 */
 internal fun shouldShowRunEnvironment(state: TaskState, lastRun: RunRecord?): Boolean {
@@ -204,79 +218,146 @@ private fun LogList(state: TaskState, logs: List<LogEntry>, onHelp: () -> Unit) 
             color = LocalBrand.current.card,
             border = BorderStroke(1.dp, scheme.outlineVariant),
         ) {
-            if (shown.isEmpty()) {
-                Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    MascotImage(R.drawable.chibi_ok, themeArt(R.drawable.chibi_ok), null, Modifier.width(150.dp))
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        tr(if (logs.isEmpty()) R.string.logs_empty else R.string.logs_no_match),
-                        style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
-                    )
-                    BodyText(tr(if (logs.isEmpty()) R.string.logs_empty_detail else R.string.logs_no_match_detail))
-                }
-            } else {
-                LogLines(shown)
-            }
+            LogLines(shown, query, logs.isEmpty())
         }
     }
 }
 
 @Composable
-private fun LogLines(shown: List<LogEntry>) {
+private fun LogLines(shown: List<LogEntry>, query: String, noLogs: Boolean) {
     val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val manager = remember { ScheduleManager.get(context) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val expanded = remember { mutableStateMapOf<LogEntry, Boolean>() }
     // 停在底部时跟随新日志，用户往上翻看时不打扰。
     var follow by remember { mutableStateOf(true) }
+
+    var scheduleSummaries by remember { mutableStateOf<List<ScheduleTriggerLogger.TriggerLogSummary>?>(null) }
+    var expandedScheduleFile by remember { mutableStateOf<String?>(null) }
+    var scheduleDetailFile by remember { mutableStateOf<String?>(null) }
+    var scheduleDetail by remember { mutableStateOf<List<TriggerLogEntry>?>(null) }
+    var deleteScheduleFile by remember { mutableStateOf<String?>(null) }
+    var showClearSchedule by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        scheduleSummaries = withContext(Dispatchers.IO) { manager.logger.getLogSummaries() }
+    }
+
+    val term = query.trim()
+    val scheduleShown = remember(scheduleSummaries, term) {
+        val all = scheduleSummaries.orEmpty()
+        val filtered = if (term.isEmpty()) {
+            all
+        } else {
+            all.filter { summary ->
+                summary.header.strategyName.contains(term, ignoreCase = true) ||
+                    summary.footer?.message?.contains(term, ignoreCase = true) == true
+            }
+        }
+        filtered.take(MAX_SCHEDULE_LOGS)
+    }
+    val showSchedule = scheduleSummaries != null && scheduleShown.isNotEmpty()
+    val scheduleOffset = if (showSchedule) 1 else 0
+    val scheduleTotal = scheduleSummaries.orEmpty().size
+
     LaunchedEffect(list) {
         var scrolled = false
         snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
             if (scrolling) scrolled = true else if (scrolled) follow = !list.canScrollForward
         }
     }
-    LaunchedEffect(shown) {
-        if (follow && shown.isNotEmpty()) list.scrollToItem(shown.lastIndex)
+    LaunchedEffect(shown, scheduleOffset) {
+        if (follow && shown.isNotEmpty()) list.scrollToItem(scheduleOffset + shown.lastIndex)
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(vertical = 8.dp)) {
-            items(shown.size) { index ->
-                val entry = shown[index]
-                if (entry.heading) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        HorizontalDivider(color = scheme.outlineVariant)
-                        Text(
-                            entry.message, Modifier.padding(top = 8.dp),
-                            style = MaterialTheme.typography.titleSmall, color = scheme.primary,
-                        )
-                    }
-                } else {
-                    val open = expanded[entry] == true
-                    val tint = when (entry.level) {
-                        LogLevel.INFO, LogLevel.DEBUG -> scheme.onSurface
-                        LogLevel.WARNING -> LocalBrand.current.warning
-                        LogLevel.ERROR -> scheme.error
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().clickable { expanded[entry] = !open }.padding(horizontal = 12.dp, vertical = 5.dp),
+            if (showSchedule) {
+                item(key = "schedule-logs") {
+                    ScheduleTriggerLogBlock(
+                        summaries = scheduleShown,
+                        total = scheduleTotal,
+                        expandedFile = expandedScheduleFile,
+                        detailFile = scheduleDetailFile,
+                        detail = scheduleDetail,
+                        onToggle = { summary ->
+                            if (expandedScheduleFile == summary.fileName) {
+                                expandedScheduleFile = null
+                                scheduleDetailFile = null
+                                scheduleDetail = null
+                            } else {
+                                expandedScheduleFile = summary.fileName
+                                scheduleDetailFile = null
+                                scheduleDetail = null
+                                scope.launch {
+                                    val entries = withContext(Dispatchers.IO) {
+                                        manager.logger.readLogFile(summary.fileName)
+                                    }
+                                    if (expandedScheduleFile == summary.fileName) {
+                                        scheduleDetailFile = summary.fileName
+                                        scheduleDetail = entries
+                                    }
+                                }
+                            }
+                        },
+                        onDelete = { deleteScheduleFile = it },
+                        onClear = { showClearSchedule = true },
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = scheme.outlineVariant)
+                }
+            }
+            if (shown.isEmpty()) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
+                        MascotImage(R.drawable.chibi_ok, themeArt(R.drawable.chibi_ok), null, Modifier.width(150.dp))
+                        Spacer(Modifier.height(12.dp))
                         Text(
-                            entry.time ?: tr(R.string.logs_app_line),
-                            Modifier.width(62.dp),
-                            style = LogStyle, fontFamily = FontFamily.Monospace,
-                            color = if (entry.level == LogLevel.INFO) scheme.onSurfaceVariant else tint,
+                            tr(if (noLogs) R.string.logs_empty else R.string.logs_no_match),
+                            style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center,
                         )
-                        Text(
-                            entry.message, Modifier.weight(1f),
-                            style = LogStyle, color = tint,
-                            fontWeight = if (entry.level == LogLevel.INFO) FontWeight.Normal else FontWeight.Medium,
-                            maxLines = if (open) Int.MAX_VALUE else 4,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        BodyText(tr(if (noLogs) R.string.logs_empty_detail else R.string.logs_no_match_detail))
+                    }
+                }
+            } else {
+                items(shown.size) { index ->
+                    val entry = shown[index]
+                    if (entry.heading) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            HorizontalDivider(color = scheme.outlineVariant)
+                            Text(
+                                entry.message, Modifier.padding(top = 8.dp),
+                                style = MaterialTheme.typography.titleSmall, color = scheme.primary,
+                            )
+                        }
+                    } else {
+                        val open = expanded[entry] == true
+                        val tint = when (entry.level) {
+                            LogLevel.INFO, LogLevel.DEBUG -> scheme.onSurface
+                            LogLevel.WARNING -> LocalBrand.current.warning
+                            LogLevel.ERROR -> scheme.error
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().clickable { expanded[entry] = !open }.padding(horizontal = 12.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                entry.time ?: tr(R.string.logs_app_line),
+                                Modifier.width(62.dp),
+                                style = LogStyle, fontFamily = FontFamily.Monospace,
+                                color = if (entry.level == LogLevel.INFO) scheme.onSurfaceVariant else tint,
+                            )
+                            Text(
+                                entry.message, Modifier.weight(1f),
+                                style = LogStyle, color = tint,
+                                fontWeight = if (entry.level == LogLevel.INFO) FontWeight.Normal else FontWeight.Medium,
+                                maxLines = if (open) Int.MAX_VALUE else 4,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -289,11 +370,12 @@ private fun LogLines(shown: List<LogEntry>) {
             }
         }
         if (!follow) {
+            val footerIndex = scheduleOffset + if (shown.isEmpty()) 1 else shown.size
             Box(
                 Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp).clip(CircleShape).background(scheme.primary)
                     .clickable(role = Role.Button, onClickLabel = tr(R.string.logs_to_bottom)) {
                         follow = true
-                        scope.launch { list.scrollToItem(shown.size) }
+                        scope.launch { list.scrollToItem(footerIndex) }
                     },
                 contentAlignment = Alignment.Center,
             ) {
@@ -301,7 +383,187 @@ private fun LogLines(shown: List<LogEntry>) {
             }
         }
     }
+
+    deleteScheduleFile?.let { fileName ->
+        ConfirmDialog(
+            tr(R.string.schedule_log_delete_title),
+            tr(R.string.schedule_log_delete_message),
+            onConfirm = {
+                scope.launch {
+                    withContext(Dispatchers.IO) { manager.logger.deleteLog(fileName) }
+                    scheduleSummaries = scheduleSummaries?.filter { it.fileName != fileName }
+                    if (expandedScheduleFile == fileName) {
+                        expandedScheduleFile = null
+                        scheduleDetailFile = null
+                        scheduleDetail = null
+                    }
+                }
+                deleteScheduleFile = null
+            },
+            onDismiss = { deleteScheduleFile = null },
+        )
+    }
+
+    if (showClearSchedule) {
+        ConfirmDialog(
+            tr(R.string.schedule_log_clear_title),
+            tr(R.string.schedule_log_clear_message),
+            onConfirm = {
+                scope.launch {
+                    withContext(Dispatchers.IO) { manager.logger.clearAll() }
+                    scheduleSummaries = emptyList()
+                    expandedScheduleFile = null
+                    scheduleDetailFile = null
+                    scheduleDetail = null
+                }
+                showClearSchedule = false
+            },
+            onDismiss = { showClearSchedule = false },
+        )
+    }
 }
+
+@Composable
+private fun ScheduleTriggerLogBlock(
+    summaries: List<ScheduleTriggerLogger.TriggerLogSummary>,
+    total: Int,
+    expandedFile: String?,
+    detailFile: String?,
+    detail: List<TriggerLogEntry>?,
+    onToggle: (ScheduleTriggerLogger.TriggerLogSummary) -> Unit,
+    onDelete: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                tr(R.string.schedule_trigger_log_title),
+                Modifier.weight(1f).padding(top = 4.dp),
+                style = MaterialTheme.typography.titleSmall, color = scheme.primary,
+            )
+            IconButton(onClick = onClear) {
+                Icon(M7Icons.Delete, tr(R.string.schedule_log_clear_title), tint = scheme.onSurfaceVariant)
+            }
+        }
+        if (total > summaries.size) {
+            Text(
+                tr(R.string.schedule_log_recent_limited, summaries.size),
+                Modifier.padding(bottom = 4.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+        for (summary in summaries) {
+            val open = expandedFile == summary.fileName
+            val footer = summary.footer
+            val resultLabel = if (footer == null) {
+                tr(R.string.schedule_result_in_progress)
+            } else {
+                scheduleExecutionResultLabel(footer.result)
+            }
+            Column(Modifier.fillMaxWidth().clickable { onToggle(summary) }.padding(vertical = 5.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        formatTriggerClock(summary.header.actualTimeMs),
+                        Modifier.width(86.dp),
+                        style = LogStyle, fontFamily = FontFamily.Monospace, color = scheme.onSurfaceVariant,
+                    )
+                    Text(
+                        buildString {
+                            append(summary.header.strategyName)
+                            append(" · ")
+                            append(resultLabel)
+                            footer?.message?.takeIf { it.isNotBlank() }?.let { append("：").append(it) }
+                        },
+                        Modifier.weight(1f),
+                        style = LogStyle,
+                        color = when (footer?.result) {
+                            ExecutionResult.FAILED_VALIDATION, ExecutionResult.FAILED_START -> scheme.error
+                            ExecutionResult.STARTED -> scheme.primary
+                            else -> scheme.onSurface
+                        },
+                        maxLines = if (open) Int.MAX_VALUE else 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(
+                        M7Icons.ChevronRight, null,
+                        Modifier.size(16.dp),
+                        tint = scheme.onSurfaceVariant,
+                    )
+                }
+                if (open) {
+                    if (detailFile == summary.fileName && detail != null) {
+                        for (entry in detail) {
+                            when (entry) {
+                                is TriggerLogEntry.Header -> {
+                                    Text(
+                                        tr(R.string.schedule_log_scheduled_time, formatTriggerFull(entry.scheduledTimeMs)),
+                                        style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                    Text(
+                                        tr(R.string.schedule_log_triggered_time, formatTriggerFull(entry.actualTimeMs)),
+                                        style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                                is TriggerLogEntry.Log -> Row(Modifier.padding(top = 2.dp)) {
+                                    Text(
+                                        formatTriggerShort(entry.time),
+                                        Modifier.width(62.dp),
+                                        style = LogStyle, fontFamily = FontFamily.Monospace, color = scheme.onSurfaceVariant,
+                                    )
+                                    Text(entry.message, Modifier.weight(1f), style = LogStyle, color = scheme.onSurface)
+                                }
+                                is TriggerLogEntry.Footer -> Row(Modifier.padding(top = 2.dp)) {
+                                    Text(
+                                        formatTriggerShort(entry.time),
+                                        Modifier.width(62.dp),
+                                        style = LogStyle, fontFamily = FontFamily.Monospace, color = scheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        tr(R.string.schedule_log_result, scheduleExecutionResultLabel(entry.result)) +
+                                            (entry.message?.takeIf { it.isNotBlank() }?.let { "：$it" } ?: ""),
+                                        Modifier.weight(1f), style = LogStyle,
+                                        color = when (entry.result) {
+                                            ExecutionResult.FAILED_VALIDATION, ExecutionResult.FAILED_START -> scheme.error
+                                            ExecutionResult.STARTED -> scheme.primary
+                                            else -> scheme.onSurface
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { onDelete(summary.fileName) }) {
+                                Text(tr(R.string.schedule_log_delete_title))
+                            }
+                        }
+                    } else {
+                        CircularProgressIndicator(
+                            Modifier.padding(start = 62.dp, top = 6.dp).size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.4f))
+        }
+    }
+}
+
+private val triggerClockFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.ROOT)
+private val triggerFullFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
+private val triggerShortFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
+
+private fun formatTriggerClock(epochMs: Long): String =
+    if (epochMs <= 0) "--" else Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(triggerClockFormatter)
+
+private fun formatTriggerFull(epochMs: Long): String =
+    if (epochMs <= 0) "--" else Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(triggerFullFormatter)
+
+private fun formatTriggerShort(epochMs: Long): String =
+    if (epochMs <= 0) "--" else Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(triggerShortFormatter)
 
 @Composable
 private fun LevelChip(label: String, count: Int, selected: Boolean, tone: Tone, onClick: () -> Unit) {
