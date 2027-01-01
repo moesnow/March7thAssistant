@@ -1,4 +1,5 @@
 """Font preferences applied once, before building the desktop interface."""
+import ctypes
 import sys
 
 from PySide6.QtGui import QFontDatabase
@@ -9,9 +10,115 @@ _FONT_KEYS = ("ui_font", "code_font")
 _active_families = {}
 
 
+class _WindowsLogFont(ctypes.Structure):
+    """LOGFONTW subset used to let GDI resolve English and localized font aliases."""
+    _fields_ = [
+        ("lfHeight", ctypes.c_long),
+        ("lfWidth", ctypes.c_long),
+        ("lfEscapement", ctypes.c_long),
+        ("lfOrientation", ctypes.c_long),
+        ("lfWeight", ctypes.c_long),
+        ("lfItalic", ctypes.c_ubyte),
+        ("lfUnderline", ctypes.c_ubyte),
+        ("lfStrikeOut", ctypes.c_ubyte),
+        ("lfCharSet", ctypes.c_ubyte),
+        ("lfOutPrecision", ctypes.c_ubyte),
+        ("lfClipPrecision", ctypes.c_ubyte),
+        ("lfQuality", ctypes.c_ubyte),
+        ("lfPitchAndFamily", ctypes.c_ubyte),
+        ("lfFaceName", ctypes.c_wchar * 32),
+    ]
+
+
+class _WindowsEnumLogFont(ctypes.Structure):
+    """Prefix of ENUMLOGFONTEXW: GDI's family field can truncate long names."""
+    _fields_ = [("logfont", _WindowsLogFont), ("full_name", ctypes.c_wchar * 64)]
+
+
 def normalize_font_family(value):
     family = value.strip() if isinstance(value, str) else ""
     return family if family and family.casefold() != AUTO_FONT else AUTO_FONT
+
+
+def _windows_font_names(family):
+    """Return only names confirmed by GDI, never a substituted default font."""
+    if sys.platform != "win32" or not family or "\x00" in family:
+        return ()
+    try:
+        if len(family.encode("utf-16-le")) > 31 * 2:
+            return ()
+        user32 = ctypes.WinDLL("user32")
+        gdi32 = ctypes.WinDLL("gdi32")
+        callback_type = ctypes.WINFUNCTYPE(
+            ctypes.c_int,
+            ctypes.POINTER(_WindowsEnumLogFont),
+            ctypes.c_void_p,
+            ctypes.c_uint,
+            ctypes.c_ssize_t,
+        )
+        found = []
+
+        @callback_type
+        def _record_first(ptr, _font_type, _bits, _lparam):
+            name = ptr.contents.logfont.lfFaceName
+            if name:
+                found.append(name)
+                # Only expand a truncated family if Windows supplies the full
+                # name. Do not guess by prefix or treat a style as a family.
+                full = ptr.contents.full_name
+                if len(name) == 31 and len(full) > 31 and full.startswith(name):
+                    found.append(full)
+            return 0
+
+        user32.GetDC.argtypes = (ctypes.c_void_p,)
+        user32.GetDC.restype = ctypes.c_void_p
+        user32.ReleaseDC.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+        user32.ReleaseDC.restype = ctypes.c_int
+        gdi32.EnumFontFamiliesExW.argtypes = (
+            ctypes.c_void_p,
+            ctypes.POINTER(_WindowsLogFont),
+            callback_type,
+            ctypes.c_ssize_t,
+            ctypes.c_uint,
+        )
+        gdi32.EnumFontFamiliesExW.restype = ctypes.c_int
+        hdc = user32.GetDC(None)
+        if not hdc:
+            return ()
+        try:
+            logfont = _WindowsLogFont()
+            logfont.lfCharSet = 1  # DEFAULT_CHARSET
+            logfont.lfFaceName = family
+            gdi32.EnumFontFamiliesExW(hdc, ctypes.byref(logfont), _record_first, 0, 0)
+        finally:
+            user32.ReleaseDC(None, hdc)
+        return tuple(found)
+    except (AttributeError, OSError, TypeError, ValueError, ctypes.ArgumentError):
+        return ()
+
+
+def gdi_supports_saved_fonts():
+    """Probe before QApplication, after data layout selection but before single-instance checks."""
+    from ruamel.yaml import YAML
+    from utils import paths
+
+    # Importing cfg here could save or repair the file in a second launcher.
+    # QFontDatabase cannot be used until the platform has already been chosen.
+    try:
+        with open(paths.config_path(), encoding="utf-8-sig") as stream:
+            settings = YAML(typ="safe").load(stream)
+    except FileNotFoundError:
+        return True  # first launch: both preferences default to auto
+    except Exception:
+        # On I/O or YAML errors leave recovery to the regular config loader.
+        return False
+    if not isinstance(settings, dict):
+        return False
+    for key in _FONT_KEYS:
+        family = normalize_font_family(settings.get(key))
+        if family != AUTO_FONT and not _windows_font_names(family):
+            return False
+    return True
 
 
 def installed_font_families():
@@ -23,12 +130,34 @@ def installed_font_families():
     }
 
 
+def resolve_font_family(family, installed=None):
+    """Return a selectable canonical family, including GDI's localized aliases."""
+    normalized = normalize_font_family(family)
+    if normalized == AUTO_FONT:
+        return AUTO_FONT
+    if installed is None:
+        installed = installed_font_families()
+    if canonical := installed.get(normalized.casefold()):
+        return canonical
+    for alias in _windows_font_names(normalized):
+        if canonical := installed.get(alias.casefold()):
+            return canonical
+    return None
+
+
 def load_font_preferences(config):
     """Keep the startup selection; a later settings save only affects the next launch."""
     global _active_families
-    selected = {key: normalize_font_family(config.get_value(key)).casefold() for key in _FONT_KEYS}
+    selected = {key: normalize_font_family(config.get_value(key)) for key in _FONT_KEYS}
     installed = installed_font_families() if any(v != AUTO_FONT for v in selected.values()) else {}
-    _active_families = {key: installed[family] for key, family in selected.items() if family in installed}
+    active = {}
+    for key, family in selected.items():
+        if family == AUTO_FONT:
+            continue
+        canonical = resolve_font_family(family, installed)
+        if canonical is not None:
+            active[key] = canonical
+    _active_families = active
 
 
 def _prepend(family, defaults):

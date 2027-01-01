@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtGui import QIcon
 from qfluentwidgets import ComboBox, FluentIconBase, SettingCard
 
-from app.common.fonts import AUTO_FONT, installed_font_families, normalize_font_family
+from app.common.fonts import AUTO_FONT, installed_font_families, normalize_font_family, resolve_font_family
 from module.config import cfg
 from module.localization import tr
 
@@ -32,7 +32,8 @@ class FontSettingCard(SettingCard):
     def setConfigValue(self, value):
         """Show the saved value even if that font is no longer installed."""
         value = normalize_font_family(value)
-        value = self._installed.get(value.casefold(), value)
+        if value != AUTO_FONT:
+            value = resolve_font_family(value, self._installed) or value
         with QSignalBlocker(self.comboBox):
             if self._extra_value is not None:
                 index = self.comboBox.findData(self._extra_value)
