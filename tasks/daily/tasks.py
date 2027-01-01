@@ -27,6 +27,7 @@ class Tasks:
         self.task_mappings = self._load_config(config_example_path)
         self.daily_tasks = {}
         self.claimable = {}
+        self.power_progress = set()
 
     def _load_config(self, config_example_path):
         try:
@@ -54,6 +55,14 @@ class Tasks:
         log.debug(f"每日实训分栏拼接的文本: {merged_texts}")
         progress_pattern = re.compile(r'(\d+)\s*[/／]\s*(\d+)')  # 用于匹配“X/Y”格式的正则表达式
         for text in merged_texts:
+            # 消耗决策只接受同一张任务卡的完整标题和唯一进度，不沿用普通任务的关键词模糊匹配。
+            compact = re.sub(r"\s+", "", text)
+            if "累计消耗120点开拓力" in compact:
+                compact = re.sub(r"[+＋]200", "", compact)
+                meter = re.search(r"(?<!\d)(0|[1-9][0-9]{0,2})[/／]120(?!\d)", compact)
+                if "已领取" in compact or len(re.findall("[/／]", compact)) != 1:
+                    meter = None
+                self.power_progress.add(int(meter[1]) if meter else None)
             match = progress_pattern.search(text)
             claimed = "已领取" in text
             # “差分宇宙或货币战争”卡优先匹配货币战争，避免短关键词误分类。

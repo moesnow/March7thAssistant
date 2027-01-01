@@ -90,6 +90,8 @@ SETTINGS = (
     _plan('useReservedTrailblazePowerEnableCard', '使用后备开拓力', 'power', 'refill',
         ('use_reserved_trailblaze_power',), doc='doc:Reference#开拓力不够时'),
     _plan('useFuelEnableCard', '使用燃料', 'power', 'refill', ('use_fuel',), doc='doc:Reference#开拓力不够时'),
+    _plan('dailyRefillOnlyCard', '仅为每日实训补充开拓力', 'power', 'refill',
+        ('daily_refill_only',), doc='doc:Reference#开拓力不够时'),
     _plan('preferFuelTicketsCard', '优先使用助燃券（实验）', 'power', 'refill', ('prefer_fuel_tickets',)),
     _plan('weeklyRelicCleanupEnableCard', '每周清理遗器', 'assets', 'relics',
         ('break_down_level_four_relicset', 'weekly_relic_cleanup_day_of_week')),
