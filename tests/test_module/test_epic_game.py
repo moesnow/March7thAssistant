@@ -324,8 +324,7 @@ def _write_manifest(directory, name, **item):
 
 
 @pytest.mark.parametrize("main_game_name", ["StarRailApp", ""])
-def test_manifest_installation_matching(tmp_path, monkeypatch, main_game_name):
-    monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
+def test_manifest_installation_matching(tmp_path, legacy_epic_only, main_game_name):
     manifests = tmp_path / "Epic/EpicGamesLauncher/Data/Manifests"
     manifests.mkdir(parents=True)
     _write_manifest(manifests, "starrail", InstallLocation=INSTALL_ROOT, AppName="StarRailApp",
@@ -344,16 +343,14 @@ def test_manifest_installation_matching(tmp_path, monkeypatch, main_game_name):
         epic.find_epic_install(GAME_PATH)
 
 
-def test_manifest_without_catalog_ids_uses_app_name(tmp_path, monkeypatch):
-    monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
+def test_manifest_without_catalog_ids_uses_app_name(tmp_path, legacy_epic_only):
     manifests = tmp_path / "Epic/EpicGamesLauncher/Data/Manifests"
     manifests.mkdir(parents=True)
     _write_manifest(manifests, "legacy", InstallLocation=INSTALL_ROOT, AppName="StarRailApp")
     assert epic.find_epic_install(GAME_PATH) == (INSTALL_ROOT.lower(), "StarRailApp")
 
 
-def test_missing_manifest_directory(tmp_path, monkeypatch):
-    monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
+def test_missing_manifest_directory(legacy_epic_only):
     assert epic.find_epic_install(GAME_PATH) is None
 
 

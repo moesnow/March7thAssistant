@@ -56,9 +56,8 @@ def test_bad_source_does_not_hide_others(tmp_path, monkeypatch, broken):
     assert found[0].source == "configured"
 
 
-def test_manifest_conflict_and_non_windows(tmp_path, monkeypatch):
+def test_manifest_conflict_and_non_windows(tmp_path, monkeypatch, legacy_epic_only):
     monkeypatch.setattr(search, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
     directory = tmp_path / "Epic/EpicGamesLauncher/Data/Manifests"
     directory.mkdir(parents=True)
     root = r"D:\Epic\TestInstall"
