@@ -144,6 +144,13 @@ internal object M7Icons {
     )
     // Material Icons: signal_cellular_alt.
     val MobileData by icon("M17,4h3v16h-3V4zM5,14h3v6H5v-6zM11,9h3v11h-3V9z")
+    // Material Icons: dns.
+    val Server by icon(
+        "M20,13H4c-0.55,0 -1,0.45 -1,1v6c0,0.55 0.45,1 1,1h16c0.55,0 1,-0.45 1,-1v-6c0,-0.55 -0.45,-1 -1,-1z" +
+            "M7,19c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2z" +
+            "M20,3H4c-0.55,0 -1,0.45 -1,1v6c0,0.55 0.45,1 1,1h16c0.55,0 1,-0.45 1,-1V4c0,-0.55 -0.45,-1 -1,-1z" +
+            "M7,9c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2z"
+    )
     val Add by icon("M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z")
     val Remove by icon("M19,13H5v-2h14v2z")
     val Notifications by icon(
