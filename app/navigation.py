@@ -67,6 +67,8 @@ def navigate(window, link: str) -> bool:
             return False
         window.switchTo(page)
         if kind == 'run':
+            if target.item is not None:
+                return bool(page.locate(target.item))
             if name in ("current", "history"):
                 return page.showPage(name)
             if name == "schedule":

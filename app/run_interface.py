@@ -234,6 +234,14 @@ class RunInterface(QWidget):
         self.showPage("schedule")
         return item_id is None or self.schedulePage.reveal(item_id)
 
+    def locate(self, setting):
+        from app.content.visibility import setting_visible
+        if not setting_visible(setting):
+            return False
+        if setting.section == "schedule":
+            return bool(self.showSchedule())
+        return bool(self.showPage(setting.section))
+
     def _edit(self, item_id):
         self.schedule.edit(item_id, self.window_)
 

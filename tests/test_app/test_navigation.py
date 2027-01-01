@@ -190,7 +190,7 @@ def test_every_settings_link_respects_visibility_and_highlights(host, qtbot):
             if not visible:
                 continue
             if item.page == "run":
-                assert host.logInterface.page() == "schedule", case
+                assert host.logInterface.page() == item.section, case
                 continue
             elif item.page in host.settingInterface.pages:
                 page = host.settingInterface.pages[item.page]

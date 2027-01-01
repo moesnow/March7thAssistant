@@ -15138,3 +15138,7 @@ msgstr "オフ"
 #: utils/christmas.py:8
 msgid "圣诞节"
 msgstr "クリスマス"
+
+#: app/content/settings_state.py:110
+msgid "是否在游戏界面上显示实时日志浮窗（仅 Windows），由运行页管理"
+msgstr "ゲーム画面上にリアルタイムログオーバーレイを表示するか（Windows のみ）、実行ページで管理します"

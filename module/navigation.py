@@ -71,7 +71,7 @@ def resolve_link(link):
         item = find_setting(name if kind == "setting" else anchor)
         page = item.page if item else name
         if page == "run":
-            return Target("logInterface", "schedule", kind="run")
+            return Target("logInterface", item.section, item, kind="run")
         attr = {"task": "taskInterface", "special": "specialInterface"}.get(PAGE_BY_ID[page].kind, "settingInterface")
         return Target(attr, page, item, kind=kind)
     if kind == "page":

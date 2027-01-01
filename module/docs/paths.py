@@ -76,6 +76,10 @@ def _registry():
             else:
                 items[key] = dest
     paths.update(items)
+    current = (PAGE_BY_ID["run"].name, GROUP_BY_ID["run", "current"].title)
+    paths[current] = Destination(current, "run:current")
+    overlay = (*current, "在游戏内显示日志")
+    paths[overlay] = Destination(overlay, "run:current")
     schedule = (PAGE_BY_ID["run"].name, GROUP_BY_ID["run", "schedule"].title)
     paths[schedule] = paths[("运行", "定时任务")] = Destination(schedule, "run:schedule")
     return paths

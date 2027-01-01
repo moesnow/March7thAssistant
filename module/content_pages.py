@@ -130,6 +130,7 @@ PAGES = (
         Group("recovery", "时限与恢复", True),
     )),
     Page("run", "运行", "page", "FIF.PLAY", "", (
+        Group("current", "当前运行"),
         Group("schedule", "定时计划"),
     )),
 )

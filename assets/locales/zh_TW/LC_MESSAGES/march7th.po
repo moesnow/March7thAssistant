@@ -14981,3 +14981,7 @@ msgstr "關閉"
 #: utils/christmas.py:8
 msgid "圣诞节"
 msgstr "聖誕節"
+
+#: app/content/settings_state.py:110
+msgid "是否在游戏界面上显示实时日志浮窗（仅 Windows），由运行页管理"
+msgstr "是否在遊戲介面上顯示即時日誌浮窗（僅 Windows），由執行頁管理"

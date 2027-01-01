@@ -218,7 +218,7 @@ class SearchIndex:
             if kinds is not None and entry.result.kind not in kinds:
                 continue
             if settings_only and (entry.setting is None or
-                                  PAGE_BY_ID[entry.setting.page].kind != "setting" and entry.result.link != "run:schedule"):
+                                  PAGE_BY_ID[entry.setting.page].kind != "setting" and entry.setting.page != "run"):
                 continue
             score = 0
             for word, aliases in tokens:

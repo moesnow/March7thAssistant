@@ -15167,3 +15167,7 @@ msgstr "끄기"
 #: utils/christmas.py:8
 msgid "圣诞节"
 msgstr "크리스마스"
+
+#: app/content/settings_state.py:110
+msgid "是否在游戏界面上显示实时日志浮窗（仅 Windows），由运行页管理"
+msgstr "게임 화면에 실시간 로그 오버레이를 표시할지 여부(Windows 전용), 실행 페이지에서 관리합니다"
