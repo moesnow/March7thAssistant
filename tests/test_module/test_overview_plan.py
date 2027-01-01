@@ -298,6 +298,48 @@ def test_custom_order_runs_in_that_order_and_claims_again_at_the_end(monkeypatch
     assert [row.id for row in cards.preview(cfg, NOW)] == list(plan.plan_order(cfg))
 
 
+@pytest.mark.parametrize("only, initial, final, expected", [
+    (None, 300, 500, True), (None, 300, 300, False), ("daily", 300, None, False),
+    (None, None, 500, False),
+])
+def test_daily_completion_is_checked_on_the_last_scheduled_claim(monkeypatch, only, initial, final, expected):
+    from tasks.base import task_steps
+    from tasks.daily import daily
+    from tasks.reward import quest
+
+    cfg = Config(**DEFAULT)
+    for key in vars(cfg):
+        if key.endswith("_enable"):
+            setattr(cfg, key, False)
+    cfg.daily_enable = cfg.reward_enable = cfg.reward_quest_enable = cfg.currencywars_enable = True
+    cfg.last_run_timestamp = cfg.currencywars_timestamp = 0
+    cfg.full_run_order = ["prepare", "daily", "weekly_currencywars", "reward"]
+    cfg.set_value, cfg.save_timestamp = Mock(), Mock()
+    monkeypatch.setattr(daily, "cfg", cfg)
+    monkeypatch.setattr(quest, "cfg", cfg)
+    monkeypatch.setattr(daily.Daily, "prepare_daily", Mock(return_value=True))
+    monkeypatch.setattr(daily.reward, "start", Mock(return_value=True))
+    monkeypatch.setattr(quest, "claimable_milestones", Mock(return_value=()))
+    monkeypatch.setattr(quest, "screen", Mock())
+    monkeypatch.setattr(task_steps, "raise_if_cloud_floating_ball", Mock())
+    monkeypatch.setattr(task_steps, "save_error_screenshot", Mock())
+    monkeypatch.setattr(task_steps, "screen", Mock())
+    events = []
+
+    def scan(*args, **kwargs):
+        activity = final if "currencywars" in events else initial
+        events.append(activity)
+        if activity is None:
+            raise RuntimeError("实训识别失败")
+        return activity, {}, 0
+
+    monkeypatch.setattr(quest.Quest, "scan", scan)
+    monkeypatch.setattr(daily.Daily, "_run_currency_wars", lambda: events.append("currencywars"))
+    assert daily.Daily.start(only=only) is expected
+    assert events == ([initial] if only else [initial, "currencywars", final])
+    assert cfg.save_timestamp.called is (final == 500)
+
+
 def test_wrap_up_claims_only_what_later_tasks_can_still_add(monkeypatch):
     from tasks.daily import daily
     cfg = Config(**DEFAULT)
@@ -315,21 +357,21 @@ def test_wrap_up_claims_only_what_later_tasks_can_still_add(monkeypatch):
     cfg.full_run_order = ["prepare", "daily", "weekly_currencywars", "reward"]
     assert plan.wrap_up_claims(cfg) == ("daily",)
     assert daily.Daily.wrap_up() is True
-    settle.assert_called_once_with()
+    settle.assert_called_once_with(complete=cfg.daily_enable)
     srpass.assert_not_called()
 
     # 实训今天已满：只剩实训要领时不再进实训页。
     cfg.last_run_timestamp = datetime.now().timestamp()
     assert plan.detail_state("wrap_up", cfg) == "done_day"
     assert daily.Daily.wrap_up() is True
-    settle.assert_called_once_with()
+    settle.assert_called_once_with(complete=cfg.daily_enable)
 
     cfg.full_run_order = ["prepare", "reward", "weekly_currencywars", "daily"]
     assert plan.wrap_up_claims(cfg) == ("srpass",)
     assert plan.detail_state("wrap_up", cfg) == "pending"
     assert daily.Daily.wrap_up() is True
     srpass.assert_called_once_with("srpass")
-    settle.assert_called_once_with()
+    settle.assert_called_once_with(complete=cfg.daily_enable)
 
     cfg.reward_srpass_enable = False
     assert plan.entry_state("wrap_up", cfg) == "disabled"

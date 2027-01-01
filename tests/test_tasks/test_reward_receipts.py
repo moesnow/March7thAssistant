@@ -441,6 +441,34 @@ def test_pc_sms_rejects_an_ocr_error_as_confirmation_of_popup_close(monkeypatch)
     auto.find_element.assert_not_called()
 
 
+@pytest.mark.parametrize("entry", ["pc", "touch"])
+@pytest.mark.parametrize("complete, activity, expected", [(True, 300, False), (True, 500, True), (False, 300, True)])
+def test_training_distinguishes_claimed_rewards_from_completion(monkeypatch, entry, complete, activity, expected):
+    module = quest if entry == "pc" else daily
+    config = SimpleNamespace(
+        daily_enable=True, daily_material_enable=False, reward_enable=True, reward_quest_enable=True,
+        set_value=Mock(), save_timestamp=Mock(), notify_template={"DailyPracticeCompleted": "每日实训已完成"},
+    )
+    monkeypatch.setattr(module, "cfg", config)
+    monkeypatch.setattr(module, "claimable_milestones", Mock(return_value=()))
+    monkeypatch.setattr(module, "notify_reward", Mock())
+    summaries = []
+    if entry == "pc":
+        monkeypatch.setattr(quest.Quest, "scan", Mock(return_value=(activity, {}, 1)))
+        result = quest.Quest.settle(complete=complete, on_summary=summaries.append)
+    else:
+        monkeypatch.setattr(daily, "screen", Mock())
+        monkeypatch.setattr(daily, "read_activity", Mock(return_value=activity))
+        monkeypatch.setattr(daily, "scan_cards", Mock(return_value=(activity, False, 1, {})))
+        result = daily.run(complete_training=complete, on_summary=summaries.append)
+
+    assert result is expected
+    assert f"{activity}/500" in summaries[0]
+    assert config.set_value.call_args.args[1]["value"] == activity
+    assert config.save_timestamp.called is (activity == 500)
+    module.notify_reward.assert_called_once()
+
+
 @pytest.mark.parametrize("action_ok", [False, True])
 def test_pc_training_does_not_rescan_after_the_last_action_when_collection_is_disabled(monkeypatch, action_ok):
     monkeypatch.setattr(quest, "cfg", SimpleNamespace(reward_enable=False, reward_quest_enable=False))

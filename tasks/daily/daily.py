@@ -149,7 +149,11 @@ class Daily:
             "daily": lambda: Daily.run(full_run=True),
             "wrap_up": Daily.wrap_up,
         }
-        steps = plan.select_steps(plan.main_order(cfg), cfg, actions, only=only)
+        order = plan.main_order(cfg)
+        # 仅完整运行且实际安排了实训补领时，才把满分检查留到收尾。
+        if only is None and "wrap_up" in order and "daily" in plan.wrap_up_claims(cfg):
+            actions["daily"] = lambda: Daily.run(full_run=True, defer_activity=True)
+        steps = plan.select_steps(order, cfg, actions, only=only)
         return run_steps(steps) if steps or only is None else False
 
     @staticmethod
@@ -160,7 +164,8 @@ class Daily:
         success = True
         if "daily" in claims:
             if plan.due("day", cfg.last_run_timestamp, cfg.refresh_hour):
-                success = Quest.settle()
+                # 收尾不重复补做动作，但启用了每日实训时必须确认最终活跃度。
+                success = Quest.settle(complete=cfg.daily_enable)
             else:
                 log.info("今天的实训活跃度已满，不用再领")
         if "srpass" in claims:
@@ -185,7 +190,7 @@ class Daily:
         return False
 
     @staticmethod
-    def run(*, full_run=False, on_summary=None):
+    def run(*, full_run=False, on_summary=None, defer_activity=False):
         actions = []
         if cfg.daily_memory_one_enable:
             ch = _lazy("challenge")
@@ -200,6 +205,5 @@ class Daily:
         if cfg.daily_material_enable:
             actions.append((MATERIAL_TASK, Synthesis.material))
         actions.append(("拍照1次", Photo.photograph))
-        if on_summary is None:
-            return Quest.settle(complete=can_complete(cfg, full_run=full_run), actions=actions)
-        return Quest.settle(complete=can_complete(cfg, full_run=full_run), actions=actions, on_summary=on_summary)
+        return Quest.settle(complete=can_complete(cfg, full_run=full_run), actions=actions,
+                            on_summary=on_summary, defer_activity=defer_activity)
