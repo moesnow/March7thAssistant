@@ -105,8 +105,13 @@ def interruption(text):
         return "rate_limited"
     if re.search(r"(?:网络|连接).{0,8}(?:断开|中断|异常|失败)|掉线|重新连接|重连|(?:已经|已)自动退出", text):
         return "disconnected"
-    if re.search(r"排队|前面还有|预计等待", text):
+    # 全页文本也包含“免排队”广告、入口按钮和选区时的预计等待时间。
+    # 已入队的状态和退出按钮优先，即使选区弹窗仍在遮罩后面。
+    if re.search(r"(?:正在(?:为您|为你)?|已进入|取消|退出|离开)排队|排队中", text):
         return "queue"
+    if "请选择服务器" not in text and "进入游戏" not in text:
+        if re.search(r"前面还有\s*\d+\s*(?:人|位|名|个玩家)|预计等待(?:时间)?[：:\s]*\d+\s*(?:小时|分钟|秒)", text):
+            return "queue"
     return None
 
 
@@ -343,7 +348,8 @@ class NeteaseCloudController(GameControllerBase):
             if status == "queue":
                 if queue_started is None:
                     queue_started = time.monotonic()
-                    self.log_info("网易星铁正在排队")
+                    stage = "播放器" if "/run.html" in self.driver.current_url else "游戏入口"
+                    self.log_info(f"网易星铁正在排队（{stage}，累计最多等待 {max_queue:g} 秒）")
                 if queue_elapsed + time.monotonic() - queue_started >= max_queue:
                     raise NeteaseCloudError("queue_timeout", tr("网易星铁排队超时，请稍后重试"))
                 self._sleep(1)
@@ -351,6 +357,7 @@ class NeteaseCloudController(GameControllerBase):
             if queue_started is not None:
                 queue_elapsed += time.monotonic() - queue_started
                 queue_started = None
+                self.log_info(f"网易排队提示已消失，累计等待 {queue_elapsed:.0f} 秒")
             if "/run.html" in self.driver.current_url:
                 entered = True
                 if not mobile:

@@ -46,6 +46,18 @@ def test_independent_backend_uses_touch_tasks():
     ("由于长时间不操作，已经自动退出", "disconnected"),
     ("您的操作过于频繁", "rate_limited"),
     ("正在排队，预计等待3分钟", "queue"),
+    ("排队中，请稍候", "queue"),
+    ("前面还有 18 位玩家", "queue"),
+    ("预计等待时间：3 分钟", "queue"),
+    ("请选择服务器\n正在为您排队", "queue"),
+    ("开通会员免排队\n取消排队", "queue"),
+    ("普通区免费时长已耗尽\n退出排队", "time_exhausted"),
+    ("开通会员享免排队特权，立即开通", None),
+    ("无需排队\n立即游玩", None),
+    ("高峰期可能需要排队，是否继续？", None),
+    ("请选择服务器\n普通区 预计等待3分钟\n马上游玩", None),
+    ("目前可限时体验\n预计等待 10 分钟\n进入游戏", None),
+    ("前面还有 3 个任务", None),
     ("剩余30分钟高配体验时长", None),
     ("您今日剩余免费时长不足2分钟，【菜单】开通会员无限畅玩！", None),
     ("您今日剩余免费时长不足1分钟", None),
@@ -291,6 +303,27 @@ def test_clipboard_aborts_on_deadline_reconnect_or_expiration(controller, monkey
         controller.copy("THIRD")
     assert caught.value.code == "time_exhausted"
     assert run.call_count == 2
+
+
+def test_server_choice_with_queue_advert_can_enter_normal_server(controller, monkeypatch):
+    clock = entry_clock(controller, monkeypatch, queue_timeout=2)
+    controller.driver.current_url = "https://cg.163.com/"
+    server = "请选择服务器\n高配会员免排队\n普通区 预计等待 3 分钟\n马上游玩"
+    monkeypatch.setattr(controller, "_text", lambda: server if clock[0] < 1 else "游戏加载中")
+    select = Mock()
+    monkeypatch.setattr(controller, "_select_normal_server", select)
+
+    def start(label):
+        assert label == "马上游玩"
+        controller.driver.current_url = "https://cg.163.com/run.html"
+        return True
+
+    monkeypatch.setattr(controller, "_click", start)
+    monkeypatch.setattr(controller, "_video_ready", lambda: True)
+    controller._enter(deadline=5)
+    select.assert_called_once_with()
+    controller._mode.assert_called_once_with(True)
+    assert clock[0] < 2
 
 
 def test_queue_has_its_own_budget_and_leaves_time_for_player(controller, monkeypatch):
