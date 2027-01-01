@@ -10,6 +10,8 @@ _dispatch_observer = ContextVar("input_dispatch_observer", default=None)
 # 本线程内后台输入的阻塞等待上限（秒），包括等待鼠标空闲和等待窗口恢复；
 # None 表示任务进程的默认行为：鼠标一直等到空闲、窗口最多等 WINDOW_WAIT_SECONDS（可随时暂停或停止）。
 _input_wait_limit = ContextVar("background_input_wait_limit", default=None)
+# 截图重试使用短超时时，允许后台模式在确认窗口最小化后按更长的还原等待上限处理（仍受 input_deadline 约束）。
+_expand_minimized_window_wait = ContextVar("expand_minimized_window_wait", default=False)
 
 
 class InputInterrupted(RuntimeError):
