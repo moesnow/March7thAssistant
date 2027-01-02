@@ -48,6 +48,36 @@ OCR_MODE_CHOICES = {
     OCR_MODE_ONNX_CPU,
 }
 
+_CONDITIONAL_PUNCTUATION = "「」『』\"'“”‘’—-·:：，,。"
+_CONDITIONAL_DECORATION = f"[{re.escape(_CONDITIONAL_PUNCTUATION)}]*"
+
+
+def _compile_conditional_replacements(conditional):
+    """将 conditional 替换规则预编译为 (old_str, new_str, compiled_regex) 列表。"""
+    compiled = []
+    for old_str, new_str in conditional.items():
+        if not old_str:
+            continue
+        pattern = re.escape(old_str)
+        if old_str in new_str:
+            prefix, _, suffix = new_str.partition(old_str)
+
+            def affix_pattern(parts):
+                # 最长重叠优先；标点可以缺失或错读，主体只匹配规范名称已有的字。
+                return "(?:" + "|".join(
+                    "".join(
+                        _CONDITIONAL_DECORATION if char in _CONDITIONAL_PUNCTUATION else re.escape(char)
+                        for char in part
+                    )
+                    for part in parts
+                ) + ")"
+
+            before = affix_pattern(prefix[index:] for index in range(len(prefix) + 1))
+            after = affix_pattern(suffix[:length] for length in range(len(suffix), -1, -1))
+            pattern = before + pattern + after
+        compiled.append((old_str, new_str, re.compile(pattern)))
+    return compiled
+
 
 class OCR:
     def __init__(self, logger: Optional[Logger] = None, replacements=None):
@@ -55,6 +85,7 @@ class OCR:
         self.ocr = None
         self.logger = logger
         self.replacements = replacements
+        self._compiled_conditional_cache = None
         self._use_dml = None  # None 表示未初始化，True/False 表示是否使用 DML
         self._dml_fallback = False  # 是否已降级到 CPU 模式
         self._selected_mode = OCR_MODE_AUTO  # 配置中的 OCR 模式
@@ -846,7 +877,26 @@ class OCR:
 
     def _infer(self, img, recognition_only=False):
         if not recognition_only:
-            return self.ocr(img).to_json()
+            output = self.ocr(img)
+            if type(output).__name__ == "RapidOCROutput":
+                try:
+                    boxes = output.boxes
+                    txts = output.txts
+                    scores = output.scores
+                    if boxes is None or txts is None or scores is None:
+                        return None
+                    return [
+                        {
+                            "box": box.tolist() if hasattr(box, "tolist") else box,
+                            "txt": txt,
+                            "score": score,
+                        }
+                        for box, txt, score in zip(boxes, txts, scores)
+                    ]
+                finally:
+                    output.img = None
+                    output.boxes = None
+            return output.to_json()
         # 已定位的单行可直接进入识别模型，避免孤立数字被检测器漏掉。
         # 不切换 RapidOCR 的 use_det 属性，以免影响随后或并发的普通 OCR。
         pixels = self.ocr.load_img(img)
@@ -1014,6 +1064,15 @@ class OCR:
             report_memory(self.logger, f"OCR({getattr(self, '_resolved_mode', 'unknown')})", error=e)
             raise
 
+    def _get_compiled_conditional(self, conditional):
+        key = tuple(conditional.items())
+        cached = getattr(self, "_compiled_conditional_cache", None)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        compiled = _compile_conditional_replacements(conditional)
+        self._compiled_conditional_cache = (key, compiled)
+        return compiled
+
     def replace_strings(self, results):
         """替换OCR结果中的错误字符串，并记录所有替换详情到日志"""
         if results is None or len(results) == 0:
@@ -1023,6 +1082,7 @@ class OCR:
         if self.replacements is not None:
             direct = self.replacements.get("direct", {}) or {}
             conditional = self.replacements.get("conditional", {}) or {}
+            compiled_conditional = self._get_compiled_conditional(conditional) if conditional else ()
             for item in results:
                 # 跳过没有文本键的项
                 if not isinstance(item, dict) or "txt" not in item:
@@ -1033,7 +1093,7 @@ class OCR:
 
                 # 直接替换：无条件替换所有匹配项
                 for old_str, new_str in direct.items():
-                    if not old_str:
+                    if not old_str or old_str not in new_text:
                         continue
                     count = new_text.count(old_str)
                     if count > 0:
@@ -1041,26 +1101,10 @@ class OCR:
                         details.append(f'direct: "{old_str}" -> "{new_str}" ({count}次)')
 
                 # 补全短词干时一并吸收已有的前后缀，避免缺引号时重复补上整段地名。
-                for old_str, new_str in conditional.items():
-                    if not old_str or old_str not in new_text:
+                for old_str, new_str, regex in compiled_conditional:
+                    if old_str not in new_text:
                         continue
-                    pattern = re.escape(old_str)
-                    if old_str in new_str:
-                        prefix, _, suffix = new_str.partition(old_str)
-                        punctuation = "「」『』\"'“”‘’—-·:：，,。"
-                        decoration = f"[{re.escape(punctuation)}]*"
-
-                        def affix_pattern(parts):
-                            # 最长重叠优先；标点可以缺失或错读，主体只匹配规范名称已有的字。
-                            return "(?:" + "|".join(
-                                "".join(decoration if char in punctuation else re.escape(char) for char in part)
-                                for part in parts
-                            ) + ")"
-
-                        before = affix_pattern(prefix[index:] for index in range(len(prefix) + 1))
-                        after = affix_pattern(suffix[:length] for length in range(len(suffix), -1, -1))
-                        pattern = before + pattern + after
-                    corrected, count = re.subn(pattern, lambda _: new_str, new_text)
+                    corrected, count = regex.subn(lambda _m, rep=new_str: rep, new_text)
                     if corrected != new_text:
                         new_text = corrected
                         details.append(f'conditional: "{old_str}" -> "{new_str}" ({count}次)')
