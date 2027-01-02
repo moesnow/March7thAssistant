@@ -116,6 +116,38 @@ class TestRecognitionOnly:
         ocr.ocr.assert_called_once_with("image")
         ocr.ocr.recognize_txt.assert_not_called()
 
+    def test_rapidocr_output_bypasses_to_json_and_releases_image(self, monkeypatch):
+        import numpy as np
+        from rapidocr.utils.output import RapidOCROutput
+
+        output = RapidOCROutput(
+            img=np.zeros((16, 16, 3), dtype=np.uint8),
+            boxes=np.array([[[0, 0], [10, 0], [10, 10], [0, 10]]]),
+            txts=("开拓力",),
+            scores=(0.98,),
+        )
+        empty = RapidOCROutput(img=np.zeros((8, 8, 3), dtype=np.uint8))
+
+        def fail_to_json(self):
+            raise AssertionError("RapidOCROutput 不应再调用 to_json()")
+
+        monkeypatch.setattr(RapidOCROutput, "to_json", fail_to_json)
+
+        ocr = OCR.__new__(OCR)
+        ocr.ocr = lambda _img: output
+        assert ocr._infer("image") == [{
+            "box": [[0, 0], [10, 0], [10, 10], [0, 10]],
+            "txt": "开拓力",
+            "score": 0.98,
+        }]
+        assert output.img is None
+        assert output.boxes is None
+
+        ocr.ocr = lambda _img: empty
+        assert ocr._infer("image") is None
+        assert empty.img is None
+        assert empty.boxes is None
+
     def test_recognition_only_keeps_existing_cpu_fallback(self):
         from unittest.mock import MagicMock
 
@@ -242,6 +274,30 @@ class TestOCRReplaceStrings:
         ocr.replacements = json.loads(config.read_text(encoding="utf-8"))
         rows = [{"txt": "苏乐达T热砂海选会场"}]
         assert ocr.replace_strings(rows)[0]["txt"] == "苏乐达™热砂海选会场"
+
+    def test_conditional_regexes_are_cached_and_recompiled_on_change(self, monkeypatch):
+        ocr_module = import_module("module.ocr.ocr")
+        compile_calls = 0
+        original_compile = ocr_module._compile_conditional_replacements
+
+        def spy_compile(conditional):
+            nonlocal compile_calls
+            compile_calls += 1
+            return original_compile(conditional)
+
+        monkeypatch.setattr(ocr_module, "_compile_conditional_replacements", spy_compile)
+
+        ocr = self._create_ocr_with_mock_logger()
+        ocr.replacements = {"direct": {}, "conditional": {"世界尽头": "「世界尽头」酒馆"}}
+
+        assert ocr.replace_strings([{"txt": "世界尽头酒馆"}])[0]["txt"] == "「世界尽头」酒馆"
+        assert ocr.replace_strings([{"txt": "世界尽头"}])[0]["txt"] == "「世界尽头」酒馆"
+        assert compile_calls == 1
+
+        # 原地修改规则后自动重新编译。
+        ocr.replacements["conditional"]["世界尽头"] = "「世界尽头」酒吧"
+        assert ocr.replace_strings([{"txt": "世界尽头"}])[0]["txt"] == "「世界尽头」酒吧"
+        assert compile_calls == 2
 
 
 class TestDisableOpenVINOTelemetry:
