@@ -635,6 +635,111 @@ def test_cn_in_game_waits_until_main_screen_before_clicking():
     assert game.clicks == [(76, 80)]
 
 
+def test_cn_in_game_phone_click_uses_template_and_retries_once():
+    """主线式点手机：只在确认主界面且非手机菜单时点，没打开菜单最多补发一次，不反复点同一位置。"""
+    class Game:
+        def __init__(self):
+            self.time = 0.0
+            self.phone_clicks = []
+            self.clicks = []
+
+        def frame(self):
+            self.time += 2
+            return [line("12+", 52, 67, 86, 56)]
+
+        def phone_click(self):
+            self.phone_clicks.append(round(self.time))
+            return True  # 模板定位点一次，但界面始终留在主界面
+
+        def click(self, x, y):
+            self.clicks.append((round(x), round(y)))
+
+    game = Game()
+    switch = LoginSwitch(TARGET, logout=True, in_game=True, frame=game.frame, click=game.click,
+                         checked=lambda keep, clear: (True, False), clock=lambda: game.time,
+                         in_game_main=lambda: True, in_game_menu=lambda: False,
+                         phone_click=game.phone_click, page_error_after=10)
+    assert switch.step() == "acted"  # stage=phone 模板定位点一次
+    assert switch.step() == "acted"  # stage=exit 确认仍在 main，按主线补发一次
+    for _ in range(8):
+        assert switch.step() == "waiting"
+    assert len(game.phone_clicks) == 2
+    assert game.clicks == []
+
+
+def test_cn_in_game_menu_icon_does_not_repeat_phone_click():
+    """点开手机后菜单页同位置图标也命中主界面模板，但菜单互斥后不再重复点手机，直接走菜单退出。"""
+    class Game:
+        def __init__(self):
+            self.time = 0.0
+            self.phone_clicks = 0
+            self.clicks = []
+            self.in_menu = False
+
+        def frame(self):
+            self.time += 1
+            return ([line("好友", 880, 300, 60, 26)] if self.in_menu
+                    else [line("12+", 52, 67, 86, 56)])
+
+        def phone_click(self):
+            self.phone_clicks += 1
+            self.in_menu = True
+            return True
+
+        def click(self, x, y):
+            self.clicks.append((round(x), round(y)))
+
+    game = Game()
+    # 菜单页左上角图标导致两个模板同时命中：主界面与手机菜单必须互斥，菜单优先
+    switch = LoginSwitch(TARGET, logout=True, in_game=True, frame=game.frame, click=game.click,
+                         checked=lambda keep, clear: (True, False), clock=lambda: game.time,
+                         in_game_main=lambda: True, in_game_menu=lambda: game.in_menu,
+                         phone_click=game.phone_click, page_error_after=10)
+    assert switch.step() == "acted"  # 首次点手机
+    assert switch.step() == "waiting"  # 菜单已展开，等待 2 秒后再点退出
+    assert switch.step() == "acted"  # 按手机菜单退出按钮兜底
+    assert switch._cn_entry == "confirm"
+    assert game.phone_clicks == 1
+    assert game.clicks == [(1856, 975)]
+
+
+def test_cn_in_game_unknown_page_triggers_page_error():
+    """点过手机后卡在既非主界面也非手机菜单的异常页，超时报 account_page_unknown 交回保底。"""
+    class Game:
+        def __init__(self):
+            self.time = 0.0
+            self.phone_clicks = 0
+            self.clicks = []
+            self.unknown = False
+
+        def frame(self):
+            self.time += 30
+            return ([line("限时活动", 400, 300, 80, 30)] if self.unknown
+                    else [line("12+", 52, 67, 86, 56)])
+
+        def phone_click(self):
+            self.phone_clicks += 1
+            self.unknown = True
+            return True
+
+        def click(self, x, y):
+            self.clicks.append((round(x), round(y)))
+
+    game = Game()
+    switch = LoginSwitch(TARGET, logout=True, in_game=True, frame=game.frame, click=game.click,
+                         checked=lambda keep, clear: (True, False), clock=lambda: game.time,
+                         in_game_main=lambda: not game.unknown, in_game_menu=lambda: False,
+                         phone_click=game.phone_click, page_error_after=60)
+    assert switch.step() == "acted"  # t=30 点手机进入 exit
+    assert switch.step() == "waiting"  # t=60 异常页开始计时
+    assert switch.step() == "waiting"  # t=90 还没到 60 秒
+    with pytest.raises(AccountError) as error:
+        switch.step()  # t=120 超过 60 秒触发保底
+    assert error.value.reason == "account_page_unknown"
+    assert game.phone_clicks == 1
+    assert game.clicks == []
+
+
 def test_boot_screens_are_not_misread_as_login_records():
     """健康游戏忠告/启动 logo 的成段文字不能当成登录记录列表去滑动或点账号。"""
     boot = [line("抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。", 300, 380, 1300, 26),

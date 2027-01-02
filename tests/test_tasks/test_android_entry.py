@@ -1841,6 +1841,32 @@ def test_error_frames_keep_the_first_and_the_latest_two(entry, tmp_path):
     assert not (tmp_path / "again").exists()
 
 
+def test_error_frames_append_per_account_in_rotation(entry, tmp_path):
+    """多账号轮转：每个账号各自按 3 张上限追加，不覆盖前面账号的出错画面。"""
+    for account, color in (("小天", (10, 20, 30)), ("华晨", (40, 50, 60))):
+        handler = entry._TaskLog(Bridge())
+        for number in range(1, 5):
+            handler.remember_screen(full_screen((color[0] + number, color[1], color[2])))
+            handler.emit(record(logging.ERROR, f"{account} 第 {number} 次出错"))
+        saved = handler.save_frames(tmp_path, append=True)
+        assert [item["message"] for item in saved] == [
+            f"{account} 第 1 次出错", f"{account} 第 3 次出错", f"{account} 第 4 次出错",
+        ]
+    index = json.loads((tmp_path / "frames.json").read_text(encoding="utf-8"))
+    assert len(index) == 6
+    assert [item["file"] for item in index] == [f"error-{n}.png" for n in range(1, 7)]
+    assert sorted(path.name for path in tmp_path.iterdir()) == (
+        [f"error-{n}.png" for n in range(1, 7)] + ["frames.json"]
+    )
+    # 单账号模式（append=False）仍沿用覆盖语义，只保留本轮截图索引。
+    handler = entry._TaskLog(Bridge())
+    handler.remember_screen(full_screen((99, 99, 99)))
+    handler.emit(record(logging.ERROR, "单账号出错"))
+    single = handler.save_frames(tmp_path)
+    assert [item["file"] for item in single] == ["error-1.png"]
+    assert json.loads((tmp_path / "frames.json").read_text(encoding="utf-8")) == single
+
+
 def test_errors_before_the_first_full_screen_keep_no_frame(entry, tmp_path):
     handler = entry._TaskLog(Bridge())
     handler.emit(record(logging.ERROR, "OCR 模型校验失败"))
@@ -2480,6 +2506,13 @@ def test_in_game_switch_mode_allowed_for_all_local_clients(entry):
     assert entry._resolve_switch_mode(None, "cn") == "restart"
 
 
+def test_direct_launch_mode_allowed_for_all_clients(entry):
+    assert entry._resolve_switch_mode("direct", "cn") == "direct"
+    assert entry._resolve_switch_mode("direct", "bilibili") == "direct"
+    assert entry._resolve_switch_mode("direct", "global") == "direct"
+    assert entry._resolve_switch_mode("direct", "cloud") == "direct"
+
+
 def rotation_account(**changes):
     info = {"login_hint": "138******66", "uid": "", "switch_mode": "in_game",
             "resume_session": False, "keep_session": True}
@@ -2548,6 +2581,20 @@ def test_resumed_in_game_account_reuses_the_kept_device_session(entry, device, m
         assert any("沿用 1280×720 虚拟屏" in line for line in log_lines)
     finally:
         entry._drop_carried_client()
+
+
+def test_direct_launch_skips_account_switch(entry, device, monkeypatch):
+    """单账号「直接进入游戏」：不切号、不核对账号身份，直接启动游戏执行任务。"""
+    bridge = Bridge()
+    monkeypatch.setattr(rewards, "run_daily_training", Mock(return_value=True))
+    fake_switch = Mock()
+    monkeypatch.setattr("module.accounts.android_switch.AndroidAccountSwitch", fake_switch)
+    assert run_rotation_account(entry, bridge, rotation_account(switch_mode="direct")) == "success"
+    fake_switch.assert_not_called()
+    assert not any(
+        call[0] == "gameEvent" and call[1] in ("account_switch_start", "account_switch_done")
+        for call in bridge.calls
+    )
 
 
 def test_first_account_uses_title_login_switch_instead_of_in_game(entry, device, monkeypatch):

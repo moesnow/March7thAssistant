@@ -57,6 +57,9 @@ CN_IN_GAME_CONFIRM = (1162, 601)  # 「确认切换账号？」弹窗的「确�
 CN_IN_GAME_LOGOUT_AREA = (1700, 100, 220, 500)  # 标题页右侧「登出/登入」
 CN_IN_GAME_LOGOUT = (1805, 260)  # 未登录标题页右侧「登入」
 CN_IN_GAME_TITLE_LOGOUT = (1806, 381)  # 已登录标题页右侧「登出」
+# 已进入登录流程的画面：出现这些画面就交回常规登录记录流程，不再按游戏内入口处理。
+CN_IN_GAME_LOGIN_SCREENS = ("return_login", "confirm_switch", "logout_dialog", "credentials", "logged_out",
+                            "record_box", "record_list", "welcome", "verification", "bilibili")
 # 原尺寸识别时，星号旁边的数字偶尔被吞掉（155******22 认成 155*****2），这两块有号码时放大重认一次。
 ZOOM_AREAS = (DIALOG, BANNER)
 
@@ -323,7 +326,7 @@ class LoginSwitch:
     def __init__(self, hint, *, logout, frame, click, checked, allow_password=False, on_expired=None,
                  bilibili=False, in_game=False, triangle_x=TRIANGLE_X, swipe=None,
                  scroll_path=(960, 820, 960, 480), trace=None, clock=time.monotonic, timeout=SWITCH_TIMEOUT,
-                 in_game_main=None, in_game_menu=None, page_error_after=None):
+                 in_game_main=None, in_game_menu=None, phone_click=None, page_error_after=None):
         self.hint = hint or ""
         self.need_logout = bool(logout)
         self.allow_password = allow_password
@@ -352,7 +355,11 @@ class LoginSwitch:
         self._on_expired, self._trace, self._traced = on_expired, trace, None
         self._in_game_main = in_game_main or (lambda: False)
         self._in_game_menu = in_game_menu or (lambda: False)
+        # 仅 Android 传入：复用主线 screen.click_screen('main') 按模板定位手机图标点一次，
+        # 不用固定坐标反复点同一位置（手机菜单页同位置也有图标，容易多点点错）。
+        self._phone_click = phone_click
         self._cn_phone_at = None
+        self._cn_phone_retried = False
         self._clock, self._timeout = clock, timeout
         self._deadline = None
         self._tries, self._last = {}, {}
@@ -449,44 +456,79 @@ class LoginSwitch:
         if self._deadline is not None and self._clock() > self._deadline:
             raise AccountError("account_switch_failed", "游戏内切换账号超时，已保留游戏现场")
         stage = self._cn_entry
+        # 主界面/手机菜单都由图像识别互斥判定；手机页面里同一位置也有图标，不能靠单个模板猜主界面。
+        # 菜单页的 OCR 可能被误判成登录记录，所以图像判定不能按 OCR 分类跳过。
+        if stage in ("phone", "exit"):
+            in_menu, in_main = self._in_game_menu(), self._in_game_main()
+        else:
+            in_menu, in_main = False, False
+        if stage == "exit" and self._page_error_after is not None and screen == "other" \
+                and not in_menu and not in_main:
+            # 点过手机后既不是手机菜单也不是主界面，卡在异常页面（如活动弹窗）时触发保底，
+            # 不再继续盲点坐标；stage == "phone" 时主界面 OCR 常只有「12+」被判为 other，不能计时。
+            now = self._clock()
+            if self._other_since is None:
+                self._other_since = now
+            elif now - self._other_since >= self._page_error_after:
+                raise AccountError(
+                    "account_page_unknown",
+                    "切换账号时画面长时间无法识别，可能被异常页面挡住，已保留游戏现场",
+                )
+        elif screen != "other":
+            self._other_since = None
         if stage == "phone":
-            if self._in_game_main():
+            if in_main and not in_menu:
                 self._require_hint()
                 if self._deadline is None:
                     self._deadline = self._clock() + self._timeout
                 self._trace_stage("cn_phone")
+                if self._phone_click is not None:
+                    # 复用主线 screen.click_screen('main')：按模板定位手机图标中心点一次，
+                    # 匹配不到就不点，不用固定坐标在同一位置反复点。
+                    if self._phone_click():
+                        self._cn_phone_at = self._clock()
+                        self._cn_entry = "exit"
+                        return "acted"
+                    return "waiting"
                 result = self._act("cn_phone", 3, 10, *CN_IN_GAME_PHONE)
                 if result == "acted":
                     self._cn_phone_at = self._clock()
                     self._cn_entry = "exit"
                 return result
-            if screen in ("return_login", "confirm_switch", "logout_dialog", "credentials", "logged_out",
-                          "record_box", "record_list", "welcome", "verification", "bilibili"):
+            if screen in CN_IN_GAME_LOGIN_SCREENS:
                 return None
             return "idle"
         if stage == "exit":
             exit_line = self._exit_line(lines)
-            if exit_line is not None:
+            if exit_line is not None and (in_menu or not self._phone_click):
                 self._trace_stage("cn_exit")
                 result = self._act("cn_exit", 4, 6, exit_line.cx, exit_line.cy)
                 if result == "acted":
                     self._cn_entry = "confirm"
                 return result
-            if self._in_game_menu() and self._clock() - (self._cn_phone_at or 0) >= 2:
+            if in_menu and self._clock() - (self._cn_phone_at or 0) >= 2:
                 # 手机菜单已经展开但没读到「退出」文字，按实机量出的按钮坐标兜底。
+                # 菜单页左上角同位置图标可能同时命中主界面模板，菜单优先，不能因此卡住。
                 self._trace_stage("cn_exit")
                 result = self._act("cn_exit_btn", 3, 8, *CN_IN_GAME_EXIT)
                 if result == "acted":
                     self._cn_entry = "confirm"
                 return result
-            if self._in_game_main():
-                # 手机图标没点开菜单：同一入口再点。
+            if in_main and not in_menu and not self._cn_phone_retried:
+                # 抄主线 wait_for_screen_change：确认仍在原界面才补发一次，最多补发一次，
+                # 不再用固定坐标反复点同一位置（手机页面同位置也有图标，容易点错）。
+                self._cn_phone_retried = True
+                self._trace_stage("cn_phone")
+                if self._phone_click is not None:
+                    clicked = bool(self._phone_click())
+                    if clicked:
+                        self._cn_phone_at = self._clock()
+                    return "acted" if clicked else "waiting"
                 result = self._act("cn_phone", 3, 10, *CN_IN_GAME_PHONE)
                 if result == "acted":
                     self._cn_phone_at = self._clock()
                 return result
-            if screen in ("return_login", "confirm_switch", "logout_dialog", "credentials", "logged_out",
-                          "record_box", "record_list", "welcome", "verification", "bilibili"):
+            if screen in CN_IN_GAME_LOGIN_SCREENS:
                 return None
             return "waiting"
         if stage == "confirm":

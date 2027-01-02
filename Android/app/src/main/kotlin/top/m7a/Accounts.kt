@@ -62,15 +62,20 @@ internal val ACCOUNT_ROTATION_ORDER = listOf(GameClient.CN, GameClient.BILIBILI,
 internal fun supportsAccountSwitch(client: GameClient, runMode: RunMode): Boolean =
     runMode == RunMode.ADB
 
-/** 切号方式：默认重启切号（与电脑版一致），官服/B 服/国际服可选不杀进程的游戏内切换。 */
+/** 切号方式：默认重启切号（与电脑版一致），官服/B 服/国际服可选不杀进程的游戏内切换；区服只有 1 个账号时可选直接进游戏。 */
 internal enum class SwitchMode(val wire: String) {
     RESTART("restart"),
     IN_GAME("in_game"),
+    DIRECT("direct"),
 }
 
 /** 只有云游戏 App 不适用游戏内切换，固定使用重启切号；官服、B 服、国际服均可选择。 */
 internal fun supportsInGameSwitch(client: GameClient): Boolean =
     client != GameClient.CLOUD
+
+/** 该区服只有 1 个账号时，「直接进入游戏」才可用；有 2 个及以上账号时自动隐藏并失效。 */
+internal fun directLaunchAvailable(items: List<MobileAccount>, client: GameClient): Boolean =
+    items.count { it.client == client } == 1
 
 /**
  * 云游戏账号的「使用付费时长」「最长排队时间」按账号单独覆盖，不依赖「使用独立任务配置」开关；
@@ -177,8 +182,8 @@ internal class AccountStore(context: Context) {
             .distinctBy { it.id }
     }
 
-    fun save(accounts: List<MobileAccount>): Boolean =
-        prefs.edit().putString(
+    fun save(accounts: List<MobileAccount>): Boolean {
+        val editor = prefs.edit().putString(
             KEY_ACCOUNTS,
             Json.encode(accounts.map {
                 mapOf(
@@ -193,7 +198,13 @@ internal class AccountStore(context: Context) {
                     "cloudQueueMinutes" to it.cloudQueueMinutes,
                 )
             }),
-        ).commit()
+        )
+        // 区服账号变成 2 个及以上时，自动关闭「直接进入游戏」，避免下一次运行跳过切号。
+        GameClient.entries.forEach { client ->
+            if (accounts.count { it.client == client } != 1) editor.remove(directLaunchKey(client))
+        }
+        return editor.commit()
+    }
 
     /** 多账号总开关：开启后才按已填账号跨服依次执行，关闭时按首页单账号运行。 */
     fun multiAccountEnabled(): Boolean = prefs.getBoolean(KEY_MULTI_ACCOUNT, true)
@@ -201,8 +212,16 @@ internal class AccountStore(context: Context) {
     fun setMultiAccountEnabled(enabled: Boolean): Boolean =
         prefs.edit().putBoolean(KEY_MULTI_ACCOUNT, enabled).commit()
 
-    fun switchMode(client: GameClient): SwitchMode =
-        if (!supportsInGameSwitch(client)) SwitchMode.RESTART
+    fun directLaunch(client: GameClient, items: List<MobileAccount> = load()): Boolean =
+        prefs.getBoolean(directLaunchKey(client), false) && directLaunchAvailable(items, client)
+
+    fun setDirectLaunch(client: GameClient, enabled: Boolean, items: List<MobileAccount> = load()): Boolean =
+        if (enabled && !directLaunchAvailable(items, client)) false
+        else prefs.edit().putBoolean(directLaunchKey(client), enabled).commit()
+
+    fun switchMode(client: GameClient, items: List<MobileAccount> = load()): SwitchMode =
+        if (directLaunch(client, items)) SwitchMode.DIRECT
+        else if (!supportsInGameSwitch(client)) SwitchMode.RESTART
         else when (prefs.getString(switchModeKey(client), SwitchMode.RESTART.wire)) {
             SwitchMode.IN_GAME.wire -> SwitchMode.IN_GAME
             else -> SwitchMode.RESTART
@@ -221,10 +240,25 @@ internal class AccountStore(context: Context) {
     }
 
     fun saveConfigFor(account: MobileAccount, config: TaskConfig): Boolean =
-        prefs.edit().putString(configKey(account.id), config.encode()).commit()
+        // 用户重新保存该账号的独立配置时清掉旧进度，让新设置生效；其他账号不受影响。
+        prefs.edit()
+            .putString(configKey(account.id), config.encode())
+            .remove(progressKey(account.id))
+            .commit()
 
     fun removeConfigFor(id: String): Boolean =
-        prefs.edit().remove(configKey(id)).commit()
+        prefs.edit().remove(configKey(id)).remove(progressKey(id)).commit()
+
+    /** 多账号轮转时每个账号单独保存体力计划与兑换码进度，避免串到共享配置或其他账号。 */
+    fun progressFor(id: String): TaskConfig? =
+        prefs.getString(progressKey(id), null)?.let(::decodeTaskConfig)
+
+    /** 用户手动修改共享计划或兑换码后，清掉各账号的旧进度，让新设置生效。 */
+    fun clearAllProgress() {
+        val editor = prefs.edit()
+        load().forEach { editor.remove(progressKey(it.id)) }
+        editor.apply()
+    }
 
     /** 该服累计成功添加过的账号数；升级前没有记录时按当前已有数量作为初始值。 */
     fun addedCount(client: GameClient, current: Int): Long =
@@ -251,7 +285,9 @@ internal class AccountStore(context: Context) {
         private const val KEY_ACCOUNTS = "accounts"
         private const val KEY_MULTI_ACCOUNT = "multi-account-enabled"
         private fun switchModeKey(client: GameClient) = "switch-mode:${client.id}"
+        private fun directLaunchKey(client: GameClient) = "direct-launch:${client.id}"
         private fun configKey(id: String) = "account-config:$id"
+        internal fun progressKey(id: String) = "account-progress:$id"
         private fun addCountKey(client: GameClient) = "add-count:${client.id}"
         private fun lastAddKey(client: GameClient) = "last-add:${client.id}"
 

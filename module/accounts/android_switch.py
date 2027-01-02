@@ -133,7 +133,7 @@ class AndroidAccountSwitch:
     """
 
     def __init__(self, hint, *, inputs=None, ocr_engine=ocr, clock=None, timeout=None, bilibili=False,
-                 in_game=False, main_screen=None, menu_screen=None):
+                 in_game=False, main_screen=None, menu_screen=None, phone_click=None):
         self.hint = hint
         self.inputs = inputs
         self.in_game = in_game
@@ -160,6 +160,8 @@ class AndroidAccountSwitch:
             timeout=switch_timeout,
             in_game_main=main_screen or (lambda: _screen_matches("main")),
             in_game_menu=menu_screen or (lambda: _screen_matches("menu")),
+            # 直接复用主线 screen.click_screen('main')：按模板定位手机图标，点一次，不用固定坐标反复点。
+            phone_click=phone_click or _click_phone,
             # 异常页面不盲滑、长时间无法识别就报 account_page_unknown，交回上层触发杀后台重启切号。
             page_error_after=min(60.0, switch_timeout / 5),
         )
@@ -205,11 +207,31 @@ class AndroidAccountSwitch:
         return "acted"
 
 
-def _screen_matches(name):
-    """用现有界面模板核对当前帧是不是游戏主界面/手机菜单；失败按不匹配处理。"""
+def _click_phone():
+    """复用主线 main → menu 的 screen.click_screen('main')：模板匹配定位手机图标并点一次。
+
+    返回是否成功点按；匹配不到就返回 False，不用固定坐标在同一位置盲点。
+    """
     try:
         from module.screen import screen as screen_manager
 
+        return bool(screen_manager.click_screen("main"))
+    except Exception as error:
+        log.debug(f"切号点手机图标失败：{error}")
+        return False
+
+
+def _screen_matches(name):
+    """按主线 wait_for_screen_change 的顺序核对：先判手机菜单，再判主界面，二者互斥。
+
+    手机菜单页左上角同一位置也有图标，单独 check_screen('main') 会把菜单误判成主界面，
+    导致重复点手机图标、多点导致点错。
+    """
+    try:
+        from module.screen import screen as screen_manager
+
+        if name == "main" and screen_manager.check_screen("menu", take_screenshot=False):
+            return False
         return bool(screen_manager.check_screen(name, take_screenshot=False))
     except Exception as error:
         log.debug(f"切号界面核对 {name} 失败：{error}")

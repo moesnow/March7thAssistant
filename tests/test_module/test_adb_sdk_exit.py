@@ -540,3 +540,37 @@ def test_bilibili_privacy_transitioning_to_login_form_in_same_activity_reports_l
     assert len(service.cancel_requests) == 1
     assert failed.value.code == "manual_action_required"
     assert failed.value.manual_action == "login"
+
+
+def _cn_login_record_ocr_lines(*, title="登录其他账号", rows=None):
+    crop_left, crop_top = adb_sdk._SDK_CROP[:2]
+    entries = [(title, 640, 267, 70, 12)]
+    for text, cx, cy in (rows or [("138******66", 580, 333), ("3小时前", 720, 333)]):
+        entries.append((text, cx, cy, 50, 12))
+    result = []
+    for text, cx, cy, hw, hh in entries:
+        x, y = cx - crop_left, cy - crop_top
+        result.append(([[x - hw, y - hh], [x + hw, y - hh], [x + hw, y + hh], [x - hw, y + hh]], (text, 0.99)))
+    return result
+
+
+def test_cn_login_record_window_recognized_for_switch():
+    assert adb_sdk._cn_login_record_window_from_lines(_cn_login_record_ocr_lines())
+    assert adb_sdk._cn_login_record_window_from_lines(_cn_login_record_ocr_lines(title="登录记录"))
+    # 安全验证、启动异常与普通未知弹窗仍交回原恢复逻辑，不无条件放行。
+    assert not adb_sdk._cn_login_record_window_from_lines(_cn_login_record_ocr_lines(title="安全验证"))
+    assert not adb_sdk._cn_login_record_window_from_lines(_cn_login_record_ocr_lines(title="隐私政策"))
+    assert not adb_sdk._cn_login_record_window_from_lines(
+        _cn_login_record_ocr_lines(title="是否继续", rows=[("稍后", 640, 333)])
+    )
+
+
+def test_account_switching_reads_cn_login_record_without_clicking(sdk, monkeypatch):
+    # 切号时官服登录记录弹窗要交给切号状态机，SDK 恢复不能判成 unknown_static 抛错。
+    controller, engine, service = sdk
+    controller.account_switching = True
+    monkeypatch.setattr(ocr, "recognize_multi_lines", lambda _image: _cn_login_record_ocr_lines())
+    with screenshot_retry_timeout(8):
+        image, position, scale = engine.take_screenshot()
+    assert image.size == (1280, 720) and position == (0, 0, 1280, 720) and scale == 1
+    assert controller._sdk_window and not service.inputs

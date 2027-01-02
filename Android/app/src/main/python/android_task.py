@@ -529,8 +529,11 @@ class _TaskLog(logging.Handler):
         finally:
             self._capturing_error = False
 
-    def save_frames(self, directory, ocr=None, cloud=False, *, pc=False, passport_rect=None):
-        """遮挡 UID 后把出错画面写进 directory，frames.json 记下每张的时间和对应的错误。"""
+    def save_frames(self, directory, ocr=None, cloud=False, *, pc=False, passport_rect=None, append=False):
+        """遮挡 UID 后把出错画面写进 directory，frames.json 记下每张的时间和对应的错误。
+
+        append=True 时沿用已有索引并接着编号，用于多账号轮转下每个账号各留各的出错画面。
+        """
         from utils.privacy import is_sensitive_login_screen, mask_pc_frame, mask_touch_frame
 
         frames, self.frames = self.frames, []
@@ -538,8 +541,16 @@ class _TaskLog(logging.Handler):
         if not frames:
             return []
         folder = Path(directory)
-        deadline = time.monotonic() + self.MASK_SECONDS
         index = []
+        if append:
+            try:
+                existing = json.loads((folder / "frames.json").read_text(encoding="utf-8"))
+                if isinstance(existing, list):
+                    index = existing
+            except (OSError, ValueError):
+                index = []
+        deadline = time.monotonic() + self.MASK_SECONDS
+        added = []
         for error_time, screen_time, screen, caption, cached, frame_seq, frame_passport_rect, sensitive_caption in frames:
             image = screen.convert("RGB")
             lines = None
@@ -553,8 +564,7 @@ class _TaskLog(logging.Handler):
             if (lines is not None and is_sensitive_login_screen(lines)) or (lines is None and login_caption):
                 self.skipped_sensitive_frames += 1
                 continue
-            if not index:
-                folder.mkdir(parents=True, exist_ok=True)
+            folder.mkdir(parents=True, exist_ok=True)
             if pc:
                 mask_pc_frame(image, lines, passport_rect=frame_passport_rect or passport_rect)
             else:
@@ -567,9 +577,10 @@ class _TaskLog(logging.Handler):
                           "message": caption, "ocr": lines is not None, "cached": cached})
             if frame_seq is not None:
                 index[-1]["frame_seq"] = frame_seq
-        if index:
+            added.append(index[-1])
+        if added:
             (folder / "frames.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
-        return index
+        return added
 
 
 _LOGIN_CAPTION_TOKENS = (
@@ -673,10 +684,10 @@ def _remember_screens(handler, controller, frame_size=None):
     return restore
 
 
-def _save_error_frames(handler, directory, ocr, cloud, log, *, pc=False, passport_rect=None):
+def _save_error_frames(handler, directory, ocr, cloud, log, *, pc=False, passport_rect=None, append=False):
     """收尾时把出错画面遮挡后存下。这一步失败不影响任务结果，只记一条警告。"""
     try:
-        saved = handler.save_frames(directory, ocr, cloud, pc=pc, passport_rect=passport_rect)
+        saved = handler.save_frames(directory, ocr, cloud, pc=pc, passport_rect=passport_rect, append=append)
     except Exception as error:
         log.warning(f"出错时的游戏画面未能保存：{error}")
         return
@@ -1643,13 +1654,15 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
 
 
 def _resolve_switch_mode(switch_mode, client):
-    """只有云游戏不适用游戏内切换；官服、B 服、国际服均可选。"""
+    """直接进游戏适用于单账号区服，跳过切号与账号核对；游戏内切换仅官服、B 服、国际服可选。"""
+    if switch_mode == "direct":
+        return "direct"
     return "in_game" if switch_mode == "in_game" and client in ("cn", "bilibili", "global") else "restart"
 
 
 def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_off, mute_game, language, bridge,
-        frames_dir=None, run_mode=RUN_MODE_ADB, web_host=None, account=None):
-    """frames_dir 不为空时，收尾时把遮挡过 UID 的出错画面存到这里。"""
+        frames_dir=None, run_mode=RUN_MODE_ADB, web_host=None, account=None, append_frames=False):
+    """frames_dir 不为空时，收尾时把遮挡过 UID 的出错画面存到这里；多账号轮转时逐个账号追加。"""
     os.chdir(workdir)
     if workdir not in sys.path:
         sys.path.insert(0, workdir)
@@ -1710,9 +1723,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         keep_session_allowed = False
         if account:
             info = json.loads(account) if isinstance(account, str) else dict(account)
-            account_hint = str(info.get("login_hint") or "")
-            account_uid = str(info.get("uid") or "")
             switch_mode = _resolve_switch_mode(info.get("switch_mode"), values.get("adb_game_client"))
+            # 单账号「直接进入游戏」：不切号、也不核对当前登录账号，account_hint 留空即跳过整条切号链路。
+            account_hint = None if switch_mode == "direct" else str(info.get("login_hint") or "")
+            account_uid = str(info.get("uid") or "")
             # 游戏内切换账号：沿用上一个账号保留的设备端会话，本轮成功后继续留给下一个账号。
             resume_session = bool(info.get("resume_session"))
             keep_session_allowed = bool(info.get("keep_session"))
@@ -2079,7 +2093,8 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 if restore_capture is not None:
                     restore_capture()
                 if frames_dir:
-                    _save_error_frames(handler, frames_dir, ocr if ocr_ready else None, cloud, log)
+                    _save_error_frames(handler, frames_dir, ocr if ocr_ready else None, cloud, log,
+                                       append=append_frames)
                 if ocr is not None:
                     ocr.exit_ocr()
             finally:

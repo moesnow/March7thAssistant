@@ -243,16 +243,66 @@ def test_record_list_swipe_uses_virtual_screen_coordinates(monkeypatch, no_zoom)
 
 
 def test_in_game_switch_clicks_sdk_phone_icon_on_virtual_screen(monkeypatch, no_zoom):
-    """游戏内切换入口确认已在主界面后才点左上角手机图标，不先杀游戏进程。"""
+    """游戏内切换入口确认已在主界面后，复用主线模板定位点手机图标，不先杀游戏进程。"""
+    from module.screen import screen as screen_manager
+
     state = fake_state([[("12+", 52, 67, 86, 56)]])
     monkeypatch.setattr(android_switch, "auto", state)
     inputs = Inputs()
+    clicked = []
+
+    def click_screen(target):
+        clicked.append(target)
+        # 主线模板定位到设计坐标 (76, 80)，换算到 1280×720 虚拟屏为 (51, 53)
+        return inputs.mouse_click(51, 53)
+
+    monkeypatch.setattr(screen_manager, "click_screen", click_screen)
     switch = android_switch.AndroidAccountSwitch("155******57", inputs=inputs, ocr_engine=Ocr(),
                                                  in_game=True, clock=lambda: 10.0,
                                                  main_screen=lambda: True, menu_screen=lambda: False)
     assert switch.step() == "acted"
-    assert inputs.clicks == [(51, 53)]  # 设计坐标 (76, 80) 换算到 1280×720 虚拟屏
+    assert clicked == ["main"]
+    assert inputs.clicks == [(51, 53)]
     assert switch.acted is True
+
+
+def test_click_phone_reuses_mainline_screen_click_screen(monkeypatch):
+    """点手机完全照主线 screen.click_screen('main')，匹配不到就不点，不回退固定坐标。"""
+    from module.screen import screen as screen_manager
+
+    called = []
+    results = iter((False, True))
+
+    def click_screen(target):
+        called.append(target)
+        return next(results)
+
+    monkeypatch.setattr(screen_manager, "click_screen", click_screen)
+    assert android_switch._click_phone() is False
+    assert android_switch._click_phone() is True
+    assert called == ["main", "main"]
+
+    def broken(_target):
+        raise RuntimeError("模板缺失")
+
+    monkeypatch.setattr(screen_manager, "click_screen", broken)
+    assert android_switch._click_phone() is False
+
+
+def test_screen_matches_excludes_menu_when_checking_main(monkeypatch):
+    """手机菜单页左上角同位置也有图标：先判 menu，避免把菜单误判成主界面重复点手机。"""
+    from module.screen import screen as screen_manager
+
+    checked = []
+
+    def check_screen(name, *, take_screenshot=False):
+        checked.append((name, take_screenshot))
+        return name == "menu"
+
+    monkeypatch.setattr(screen_manager, "check_screen", check_screen)
+    assert android_switch._screen_matches("main") is False
+    assert checked == [("menu", False)]  # 命中手机菜单直接排除主界面
+    assert android_switch._screen_matches("menu") is True
 
 
 def test_in_game_switch_waits_on_boot_without_clicking_or_stage_event(monkeypatch, no_zoom):

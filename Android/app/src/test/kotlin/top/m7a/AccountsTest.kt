@@ -43,6 +43,24 @@ class AccountsTest {
         assertEquals(false, supportsInGameSwitch(GameClient.CLOUD))
         assertEquals("restart", SwitchMode.RESTART.wire)
         assertEquals("in_game", SwitchMode.IN_GAME.wire)
+        assertEquals("direct", SwitchMode.DIRECT.wire)
+    }
+
+    @Test
+    fun directLaunchOnlyAvailableWhenClientHasExactlyOneAccount() {
+        val accounts = listOf(
+            MobileAccount("a", "A", "138******11", client = GameClient.CN),
+            MobileAccount("b", "B", "138******22", client = GameClient.CN, enabled = false),
+            MobileAccount("c", "C", "小号A", client = GameClient.BILIBILI),
+            MobileAccount("d", "D", "138******44", client = GameClient.CN),
+        )
+        // 按该区服账号总数判断：官服 3 个、国际服 0 个 -> 不可选，B 服 1 个 -> 可选。
+        assertEquals(false, directLaunchAvailable(accounts, GameClient.CN))
+        assertEquals(true, directLaunchAvailable(accounts, GameClient.BILIBILI))
+        assertEquals(false, directLaunchAvailable(accounts, GameClient.GLOBAL))
+        // 2 个账号但只有 1 个参与轮流时，仍然不显示「直接进入游戏」。
+        assertEquals(false, directLaunchAvailable(accounts.filter { it.id != "d" }, GameClient.CN))
+        assertEquals(true, directLaunchAvailable(accounts.filter { it.id !in listOf("b", "d") }, GameClient.CN))
     }
 
     @Test
@@ -250,5 +268,46 @@ class AccountsTest {
             assertEquals(false, shouldRetryAccountPageError(error, inGame, stopped = false, alreadyRetried = false))
         }
         assertEquals(false, ACCOUNT_SWITCH_ERRORS.contains("account_page_unknown"))
+    }
+
+    @Test
+    fun accountProgressIsIsolatedFromSharedConfigAndOtherAccounts() {
+        val shared = TaskConfig(
+            gameClient = GameClient.BILIBILI,
+            dailyEnable = true,
+            powerPlan = listOf(PlanItem(InstanceType.CAVERN, "霜风之径", 6)),
+            redemptionCodes = listOf("CODE1"),
+            usedCodes = emptyList(),
+        )
+        // 账号 A 跑完后保存的进度：只应回填体力计划与兑换码，不改区服和任务开关。
+        val progressA = shared.copy(
+            gameClient = GameClient.CN,
+            dailyEnable = false,
+            powerPlan = emptyList(),
+            redemptionCodes = emptyList(),
+            usedCodes = listOf("CODE1"),
+        )
+        val a = shared.copy(gameClient = GameClient.BILIBILI).withAccountProgress(progressA)
+        assertEquals(GameClient.BILIBILI, a.gameClient)
+        assertEquals(true, a.dailyEnable)
+        assertEquals(emptyList<PlanItem>(), a.powerPlan)
+        assertEquals(emptyList<String>(), a.redemptionCodes)
+        assertEquals(listOf("CODE1"), a.usedCodes)
+        // 账号 B 没有进度记录，仍从共享配置的原始计划开始，不受 A 影响。
+        val b = shared.copy(gameClient = GameClient.CN).withAccountProgress(null)
+        assertEquals(listOf(PlanItem(InstanceType.CAVERN, "霜风之径", 6)), b.powerPlan)
+        assertEquals(listOf("CODE1"), b.redemptionCodes)
+        assertEquals(emptyList<String>(), b.usedCodes)
+        // 首页共享配置仍是最初选中的 B 服，再次启动的轮转顺序不变。
+        val accounts = listOf(
+            MobileAccount("b1", "浅帅", "gddydd", client = GameClient.BILIBILI),
+            MobileAccount("c1", "小天", "帅毕小天", client = GameClient.CN),
+            MobileAccount("c2", "华晨", "155***57", client = GameClient.CN),
+        )
+        assertEquals(
+            listOf("b1", "c1", "c2"),
+            AccountStore.rotationEntries(accounts, setOf(GameClient.CN, GameClient.BILIBILI), shared.gameClient)
+                .map { it.id },
+        )
     }
 }

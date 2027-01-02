@@ -47,6 +47,7 @@ import top.m7a.SwitchMode
 import top.m7a.TaskConfig
 import top.m7a.TaskState
 import top.m7a.cooldownDays
+import top.m7a.directLaunchAvailable
 import top.m7a.supportsInGameSwitch
 
 private val ACCOUNT_GROUPS = ACCOUNT_ROTATION_ORDER
@@ -127,6 +128,7 @@ internal fun AccountsScreen(
 
                 SectionLabel(tr(client.label))
                 PanelCard(padding = PaddingValues(0.dp)) {
+                    val direct = switchModes[client] == SwitchMode.DIRECT
                     if (supportsInGameSwitch(client)) {
                         val inGame = switchModes[client] == SwitchMode.IN_GAME
                         SwitchRow(
@@ -143,6 +145,24 @@ internal fun AccountsScreen(
                             },
                             icon = M7Icons.Routine,
                             summary = tr(R.string.accounts_in_game_switch_summary),
+                            enabled = editable && !direct,
+                        )
+                        RowDivider()
+                    }
+                    if (directLaunchAvailable(items, client)) {
+                        SwitchRow(
+                            tr(R.string.accounts_direct_launch),
+                            direct,
+                            onCheckedChange = { on ->
+                                if (accounts.setDirectLaunch(client, on, items)) {
+                                    switchModes = switchModes + (client to accounts.switchMode(client, items))
+                                    report(NoticeEvent.COMPLETED.level, R.string.accounts_saved)
+                                } else {
+                                    report(NoticeEvent.FAILED.level, R.string.accounts_save_failed)
+                                }
+                            },
+                            icon = M7Icons.Routine,
+                            summary = tr(R.string.accounts_direct_launch_summary),
                             enabled = editable,
                         )
                         RowDivider()

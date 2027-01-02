@@ -293,6 +293,15 @@ internal fun keepsGameSession(
     switchMode: (GameClient) -> SwitchMode,
 ): Boolean = keepsGameAlive(account, switchMode) && keepsGameAlive(next, switchMode)
 
+/** 把账号自己的进度合入配置；没有进度记录时沿用原配置，保证每个账号独立累计体力计划与兑换码。 */
+internal fun TaskConfig.withAccountProgress(progress: TaskConfig?): TaskConfig =
+    if (progress == null) this
+    else copy(
+        powerPlan = progress.powerPlan,
+        usedCodes = progress.usedCodes,
+        redemptionCodes = progress.redemptionCodes,
+    )
+
 /** 界面操作在主线程调用，任务和设备 I/O 串行执行。 */
 class TaskController private constructor(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
@@ -671,6 +680,14 @@ class TaskController private constructor(private val context: Context) {
         val edit = prefs.edit().putString(KEY_CONFIG, config.encode())
         if (nextTask != previousTask) edit.putString(KEY_TASK, nextTask.name)
         edit.apply()
+        // 用户手动改了共享计划或兑换码时，清掉各账号的旧进度，让新设置生效；单账号行为不变。
+        if (accountStore.multiAccountEnabled() && (
+                config.powerPlan != state.value.config.powerPlan ||
+                    config.redemptionCodes != state.value.config.redemptionCodes ||
+                    config.usedCodes != state.value.config.usedCodes
+            )) {
+            accountStore.clearAllProgress()
+        }
         stateData.update { it.withUpdatedConfig(config) }
         if (config.runMode == RunMode.WEBVIEW_CLOUD && state.value.webViewCheck == WebViewCheckStatus.UNCHECKED) {
             recheckWebView(force = false)
@@ -1166,7 +1183,11 @@ class TaskController private constructor(private val context: Context) {
         val current = rotation ?: return false
         val account = current.current
         val base = state.value
-        val config = accountStore.configFor(account, base.config).copy(gameClient = account.client)
+        // 每个账号都从用户保存的共享配置或自己的独立配置出发，再套用该账号自己的进度，互不串号。
+        val shared = decodeTaskConfig(prefs.getString(KEY_CONFIG, null))
+        val config = accountStore.configFor(account, shared)
+            .withAccountProgress(accountStore.progressFor(account.id))
+            .copy(gameClient = account.client)
         RotationRestore.markCurrent(context, config.gameClient)
         val progress = RotationState(
             current = current.index + 1,
@@ -2040,17 +2061,22 @@ class TaskController private constructor(private val context: Context) {
                     language, this, framesDir.path,
                 )
                 if (account != null) {
-                    // run() 的后面三个参数依次是 run_mode、web_host、account；轮转时要一起传，避免账号落到 run_mode 上。
+                    // run() 的后面四个参数依次是 run_mode、web_host、account、append_frames；轮转时要一起传，避免落到 run_mode 上。
+                    val mode = accountStore.switchMode(account.client)
                     args.add(config.runMode.name)
                     args.add(null)
                     args.add(Json.encode(mapOf(
                         "login_hint" to account.loginHint,
                         "uid" to account.uid,
-                        "switch_mode" to if (forceRestartSwitch) SwitchMode.RESTART.wire else accountStore.switchMode(account.client).wire,
+                        // 单账号「直接进入游戏」在降级重试时仍保持 direct，不回退到切号流程。
+                        "switch_mode" to if (mode == SwitchMode.DIRECT) SwitchMode.DIRECT.wire
+                        else if (forceRestartSwitch) SwitchMode.RESTART.wire else mode.wire,
                         // 游戏内切换账号跨账号沿用设备端会话：本轮沿用上一轮的连接，成功后也留给下一个账号。
                         "resume_session" to (resumedDevice != null),
                         "keep_session" to keepDeviceForNext,
                     )))
+                    // 多账号轮转时每个账号各自保留最多 3 张出错画面，不互相覆盖；单账号模式仍沿用覆盖语义。
+                    args.add(true)
                 }
                 module.callAttr("run", *args.toTypedArray()).toString()
             }
@@ -2204,13 +2230,19 @@ class TaskController private constructor(private val context: Context) {
                 )
             }
             val saved = state.value
+            val runningAccount = rotation?.current
             // 任务线程同步保存，确保已回报的进度在强杀后仍可读取。
-            val persisted = prefs.edit()
-                .putString(KEY_CONFIG, saved.config.encode())
+            // 多账号轮转时进度按账号单独保存，不覆盖首页共享配置和其他账号的进度。
+            val edit = prefs.edit()
                 .putLong(KEY_DAILY_DONE, saved.lastDailyDone ?: 0)
                 .putLong(KEY_ECHO_DONE, saved.lastEchoDone ?: 0)
                 .putString(KEY_TASK_TIMESTAMPS, Json.encode(saved.taskTimestamps))
-                .commit()
+            if (runningAccount != null) {
+                edit.putString(AccountStore.progressKey(runningAccount.id), saved.config.encode())
+            } else {
+                edit.putString(KEY_CONFIG, saved.config.encode())
+            }
+            val persisted = edit.commit()
             if (!persisted) {
                 appLog(LogLevel.WARNING, context.getString(R.string.log_task_progress_write_failed))
             }

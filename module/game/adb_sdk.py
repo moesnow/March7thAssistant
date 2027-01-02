@@ -256,6 +256,33 @@ def bilibili_login_record_point(image):
     return _bilibili_login_record_point_from_lines(_read_sdk_lines(image))
 
 
+def _cn_login_record_window_from_lines(lines, crop=_SDK_CROP):
+    """识别官服登录记录弹窗/登录框，切号期交给切号状态机，不判成异常 SDK 窗口。"""
+    parsed = _parsed_sdk_lines(lines, crop)
+    if not parsed:
+        return False
+    joined = "\n".join(norm for norm, _, _, _ in parsed)
+    if any(word in joined.lower() for word in _SDK_LOGIN_KEYWORDS):
+        return False
+    # 换算到 1920×1080 设计坐标，复用切号状态机对账号行、启动异常的判定。
+    from module.accounts.login_records import (
+        DIALOG, Line, TIME_PATTERN, _looks_like_account, is_startup_exception,
+    )
+    sx, sy = 1920.0 / RESOLUTION[0], 1080.0 / RESOLUTION[1]
+    design_lines = [Line(norm, cx * sx, cy * sy, 0, 0) for norm, _, cx, cy in parsed]
+    if is_startup_exception(design_lines):
+        return False
+    texts = [norm for norm, _, _, _ in parsed]
+    # 「登录记录」标题或「登录其他账号」入口是切号画面的强特征。
+    if any("登录记录" in text or "登入記錄" in text or "登錄記錄" in text for text in texts):
+        return True
+    if any("登录其他账号" in text or "登錄其他帳號" in text for text in texts):
+        return True
+    # 下拉展开后标题/按钮可能被遮挡，只剩「账号行 + 时间字样」时同样放行。
+    return (any(TIME_PATTERN.search(text) for text in texts)
+            and any(line.inside(DIALOG) and _looks_like_account(line.text) for line in design_lines))
+
+
 def classify_sdk_lines(lines):
     """对虚拟屏 SDK 窗口内容做脱敏分级，返回 login_form / auto_loading / unknown。"""
     normalized_parts = []
@@ -374,6 +401,8 @@ class SdkExitRecovery:
                             return  # 多账号切号的登录记录弹窗交给切号状态机，不当作异常窗口
                     if point is None and skip_switch_windows and _title_enter_point_from_lines(lines) is not None:
                         return  # 多账号切号的标题进入弹窗交给切号状态机，不当作异常窗口
+                    if point is None and skip_switch_windows and _cn_login_record_window_from_lines(lines):
+                        return  # 多账号切号的官服登录记录弹窗交给切号状态机，不当作异常窗口
                 if point is None:
                     now = time.monotonic()
                     digest = _frame_digest(image)

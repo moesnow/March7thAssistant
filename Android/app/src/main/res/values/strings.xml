@@ -1441,6 +1441,8 @@
     <string name="accounts_multi_account_summary">启用后按各服顺序自动轮流运行已填账号；关闭只按首页当前账号运行。</string>
     <string name="accounts_in_game_switch">游戏内切换账号</string>
     <string name="accounts_in_game_switch_summary">关闭时先关闭游戏进程再重启进登录页选账号（默认，与电脑版一致）；开启后不关闭游戏进程，直接在游戏内退出登录并选账号。官服、B 服、国际服可选；云游戏 App 固定先在大厅切换账号再进入游戏。</string>
+    <string name="accounts_direct_launch">直接进入游戏（不切换账号）</string>
+    <string name="accounts_direct_launch_summary">只在该区服仅 1 个账号时显示；如果该区服有多个账号请不要勾选，添加第二个账号后会自动隐藏并关闭。开启后跳过登录与切号、直接启动游戏，也不核对当前登录账号。</string>
     <string name="accounts_list">账号列表</string>
     <string name="accounts_count">共 %1$d 个，参与轮流 %2$d 个</string>
     <string name="accounts_list_summary">每个账号可以使用自己的任务配置</string>
