@@ -150,6 +150,8 @@ data class StepResult(
     val status: StepStatus,
     val detail: String? = null,
     val startDay: Int? = null,
+    /** 多账号结果行所属客户端（官服/B 服/云·星穹铁道/国际服），普通步骤为空。 */
+    val client: GameClient? = null,
 )
 
 /** 体力计划的一项，name 是副本在 instance_names.json 里的键。 */

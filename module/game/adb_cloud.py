@@ -294,7 +294,7 @@ def _is_abnormal_lobby_layout(rows, text):
 
 
 class CloudAppStartup:
-    def __init__(self, config, timeout, deadline, notify=None, rebuild_lobby=None):
+    def __init__(self, config, timeout, deadline, notify=None, rebuild_lobby=None, account=None):
         self.config = config
         # notify(state, progress)：大厅、排队、进入游戏时通知控制器，安卓 App 首页据此显示进度。
         self.notify = notify
@@ -314,6 +314,16 @@ class CloudAppStartup:
         self.pass_active = False
         self.state = None
         self.progress = CloudQueueProgress(on_progress=lambda progress: self._notify("queue", progress))
+        self.switcher = None
+        if account and str(account.get("login_hint") or ""):
+            from module.accounts.cloud_switch import CloudAccountSwitch
+
+            self.switcher = CloudAccountSwitch(
+                str(account["login_hint"]),
+                uid=str(account.get("uid") or ""),
+                clock=time.monotonic,
+                on_start=account.get("on_start"),
+            )
 
     @property
     def use_paid(self):
@@ -390,6 +400,14 @@ class CloudAppStartup:
         if time.monotonic() >= self.deadline:
             return True
         text = "\n".join(row.text for row in rows)
+
+        # 云游戏先在大厅切换账号，再进入游戏；切换流程接管期间不再处理其它大厅按钮。
+        if self.switcher is not None and self.switcher.begun and not self.switcher.done:
+            result = self.switcher.step(image, rows, inputs)
+            if result != "done":
+                return True
+            self.switcher = None
+            return True
 
         # 退出确认弹窗不属于启动流程的任何一页。万一它压在大厅或队列上，先点「继续游戏」再说，
         # 否则后面的倒计时、排队判断全被挡住，最后只能超时。
@@ -501,7 +519,8 @@ class CloudAppStartup:
             self._click("login_entry", entry, inputs)
             return True
         start = _find(rows, ("开始游戏",), _CLOUD_START_NORMAL_ROI)
-        if start and "免费时长" in text:
+        lobby_page = start is not None and "免费时长" in text
+        if lobby_page:
             self.layout_anomalies = 0
             if self.state == "queue":
                 log.warning(
@@ -521,6 +540,12 @@ class CloudAppStartup:
                     raise AdbError("cloud_time_exhausted", tr("云 App 的免费时长已用完。要用星云币时长继续，请在设置里打开「使用付费时长」"))
                 if paid == 0:
                     raise AdbError("cloud_time_exhausted", tr("云 App 的免费时长和星云币时长均已用完，本次任务已中断"))
+            if self.switcher is not None and not self.switcher.done:
+                # 复用现有大厅页面判断：已进入云游戏大厅（开始游戏 + 免费时长）后再切号，启动过渡页不点右上角登出按钮。
+                result = self.switcher.start_in_lobby(image, rows, inputs)
+                if result != "done":
+                    return True
+                self.switcher = None
             self._click("start", start, inputs)
             return True
         if _is_abnormal_lobby_layout(rows, text):

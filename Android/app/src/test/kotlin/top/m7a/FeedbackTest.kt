@@ -43,8 +43,10 @@ class FeedbackTest {
                 StepResult(StepId.POWER, "清体力", StepStatus.DONE, "已完成 6 次挑战"),
                 StepResult(null, "其他步骤", StepStatus.FAILED, null),
             ),
+            rotationClients = listOf("cloud", "cn"),
         )
         assertEquals(record, RunRecord.decode(record.encode()))
+        assertEquals(listOf("cloud", "cn"), record.toMap()["rotation_clients"])
         assertNull(RunRecord.decode("{}"))
         assertNull(RunRecord.decode("不是 JSON"))
     }

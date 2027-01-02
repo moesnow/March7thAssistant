@@ -226,14 +226,6 @@ internal val BuildTargetScheme.detail: Int
         BuildTargetScheme.DROP -> R.string.build_target_scheme_drop_detail
     }
 
-internal val GameClient.label: Int
-    get() = when (this) {
-        GameClient.CN -> R.string.client_cn
-        GameClient.CLOUD -> R.string.client_cloud
-        GameClient.BILIBILI -> R.string.client_bilibili
-        GameClient.GLOBAL -> R.string.client_global
-    }
-
 /**
  * 出错后界面能直接带用户去的地方。SWITCH_CLIENT 改用手机上装着的另一个客户端；能直接开始时立即开始，否则前往任务页。
  * 网页版另有：WEB_LOGIN 去内置登录页，WEBVIEW_UPDATE 更新系统 WebView 后重新检查，RUN_MODE 去「用哪个游戏」换一个。
@@ -463,6 +455,26 @@ internal fun errorInfo(
     "unknowable_timeout" -> ErrorInfo(
         R.string.handoff_time_card, R.string.handoff_time_body, ErrorFix.NONE, event = NoticeEvent.PARTIAL,
     )
+    "account_verification" -> ErrorInfo(
+        R.string.error_account_verification_title, R.string.error_account_verification_advice, ErrorFix.NONE,
+        event = NoticeEvent.FAILED,
+    )
+    "account_record_missing", "account_no_login_record", "account_record_ambiguous", "account_login_expired" -> ErrorInfo(
+        R.string.error_account_record_title, R.string.error_account_record_advice, ErrorFix.NONE,
+        event = NoticeEvent.FAILED,
+    )
+    "account_mismatch", "account_server_mismatch" -> ErrorInfo(
+        R.string.error_account_mismatch_title, R.string.error_account_mismatch_advice, ErrorFix.NONE,
+        event = NoticeEvent.FAILED,
+    )
+    "account_unsupported" -> ErrorInfo(
+        R.string.error_account_unsupported_title, R.string.error_account_unsupported_advice, ErrorFix.NONE,
+        event = NoticeEvent.FAILED,
+    )
+    "account_switch_failed", "account_switch_timeout", "account_page_unknown" -> ErrorInfo(
+        R.string.error_account_title, R.string.error_account_advice, ErrorFix.NONE,
+        event = NoticeEvent.FAILED,
+    )
     "task_failed" -> ErrorInfo(R.string.error_task_title, R.string.error_task_advice, ErrorFix.LOGS)
     "runtime_error" -> ErrorInfo(R.string.error_runtime_title, R.string.error_runtime_advice, ErrorFix.LOGS)
     else -> ErrorInfo(R.string.error_unknown_title, R.string.error_unknown_advice, ErrorFix.LOGS)
@@ -472,6 +484,7 @@ internal fun errorInfo(
 internal val commonErrors = listOf(
     "service_start", "disconnected", "inject_denied", "touch_unresponsive", "display_scale_abnormal", "keyguard_locked", "device_asleep",
     "manual_action_required", "service_busy", "interrupted", "game_exited", "game_not_installed", "root_unavailable",
+    "account_switch_failed", "account_verification", "account_record_missing", "account_mismatch", "account_unsupported",
     "task_failed", "runtime_error",
 )
 

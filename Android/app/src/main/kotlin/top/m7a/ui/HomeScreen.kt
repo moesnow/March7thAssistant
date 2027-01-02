@@ -225,6 +225,10 @@ private fun headline(state: TaskState, web: WebSetup?, chooser: Boolean): Headli
         state.phase == TaskPhase.PREPARING -> Headline(
             R.string.pill_running, Tone.ACTIVE, tr(R.string.phase_preparing), tr(R.string.home_preparing_detail), R.drawable.chibi_typing
         )
+        state.switchingAccount -> Headline(
+            R.string.pill_running, Tone.ACTIVE, tr(R.string.phase_switching),
+            tr(R.string.home_switching_detail), R.drawable.chibi_typing,
+        )
         state.phase == TaskPhase.WAITING_FOR_GAME && state.config.gameClient.cloud && state.gameNoticeText == null -> Headline(
             R.string.pill_running, Tone.ACTIVE,
             tr(if (state.cloudStage == CloudStage.QUEUE) R.string.home_cloud_queue else R.string.home_launching),
@@ -362,6 +366,7 @@ internal fun HomeScreen(
     // 首页大按钮只跑首页任务；从任务页单独开始的任务不改它。
     val homeTask = homeTaskFor(device.homeTask, state.config.runMode)
     var pickingHomeTask by rememberSaveable { mutableStateOf(false) }
+    var showStopChoice by rememberSaveable { mutableStateOf(false) }
     val idle = plannedSteps(homeTask, state.config, LocalDate.now().dayOfWeek.value).idle
     val openHomeTask = { navigator.openRoute(Route(SubPage.TASK, taskPageArg(homeTask.page))) }
     // 登录网络重试时游戏窗口可以不变，计时器也要随具体提示的出现和撤下重新判断。
@@ -547,6 +552,7 @@ internal fun HomeScreen(
                         titleBadge = if (webHint) {
                             { ModeTag(tr(R.string.home_game_choice_web_tag), highlight = true) }
                         } else null,
+                        enabled = !state.busy,
                         onClick = { navigator.open(SubPage.RUN_MODE) },
                     )
                     RowDivider()
@@ -608,7 +614,10 @@ internal fun HomeScreen(
                             else -> R.string.stop
                         }
                     ),
-                    actions.stop, icon = M7Icons.Stop, style = ActionStyle.STOP, enabled = !winding, loading = winding,
+                    {
+                        if (state.rotation != null && !winding) showStopChoice = true else actions.stop()
+                    },
+                    icon = M7Icons.Stop, style = ActionStyle.STOP, enabled = !winding, loading = winding,
                 )
                 web == WebSetup.CHECKING -> BigActionButton(
                     tr(R.string.home_web_checking_action), {}, icon = M7Icons.Web, enabled = false, loading = true,
@@ -654,6 +663,31 @@ internal fun HomeScreen(
                 openHomeTask()
             },
             onDismiss = { pickingHomeTask = false },
+        )
+    }
+    if (showStopChoice) {
+        AlertDialog(
+            onDismissRequest = { showStopChoice = false },
+            title = { Text(tr(R.string.accounts_stop_title)) },
+            text = {
+                Column {
+                    Text(
+                        tr(R.string.accounts_stop_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextButton({
+                        showStopChoice = false
+                        actions.stopCurrentAccount()
+                    }) { Text(tr(R.string.accounts_stop_current)) }
+                    TextButton({
+                        showStopChoice = false
+                        actions.stop()
+                    }) { Text(tr(R.string.accounts_stop_all)) }
+                }
+            },
+            confirmButton = { TextButton({ showStopChoice = false }) { Text(tr(R.string.cancel)) } },
         )
     }
 }
@@ -771,6 +805,7 @@ private fun Hero(
                 PhaseBar(
                     if (paused) state.pausedPhase else state.phase,
                     Modifier.padding(start = 20.dp, end = 20.dp, bottom = 18.dp), paused = paused,
+                    switchStage = state.accountSwitchStage, switching = state.switchingAccount,
                 )
             }
         }
@@ -832,17 +867,30 @@ private fun ThemeShortcut(onClick: () -> Unit) {
     }
 }
 
-/** 一轮任务的四个阶段。停止请求可能发生在任何阶段，统一算作收尾。网页版暂停时停在暂停前的阶段，不再走动。 */
+/** 一轮任务的阶段。多账号轮转切号时插入「切换账号」；停止请求统一算作收尾，网页版暂停时停在暂停前的阶段。 */
 @Composable
-internal fun PhaseBar(phase: TaskPhase, modifier: Modifier = Modifier, paused: Boolean = false) {
+internal fun PhaseBar(
+    phase: TaskPhase,
+    modifier: Modifier = Modifier,
+    paused: Boolean = false,
+    switchStage: Boolean = false,
+    switching: Boolean = false,
+) {
+    val offset = if (switchStage) 1 else 0
     val current = when (phase) {
         TaskPhase.PREPARING -> 0
-        TaskPhase.WAITING_FOR_GAME -> 1
-        TaskPhase.RUNNING -> 2
-        TaskPhase.STOPPING, TaskPhase.CLEANING -> 3
+        TaskPhase.WAITING_FOR_GAME -> if (switching && switchStage) 2 else 1
+        TaskPhase.RUNNING -> 2 + offset
+        TaskPhase.STOPPING, TaskPhase.CLEANING -> 3 + offset
         else -> -1
     }
-    val steps = listOf(R.string.step_prepare, R.string.step_game, R.string.step_task, R.string.step_cleanup)
+    val steps = buildList {
+        add(R.string.step_prepare)
+        add(R.string.step_game)
+        if (switchStage) add(R.string.step_switch)
+        add(R.string.step_task)
+        add(R.string.step_cleanup)
+    }
     val scheme = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         steps.forEachIndexed { index, label ->

@@ -364,13 +364,17 @@ final class Watchdog {
 
     /** 普通客户端输入和自动切焦点都以最近一次观测到的任务栈顶为准。 */
     void checkInput(int displayId, boolean ownDisplay) throws CommandException {
+        checkInput(displayId, ownDisplay, false);
+    }
+
+    void checkInput(int displayId, boolean ownDisplay, boolean allowSdkWindow) throws CommandException {
         synchronized (stateLock) {
             boolean gameHere = game != null && game.displayId == displayId;
             if (config.mainActivity == null && (ownDisplay || gameHere || displayId == targetDisplay())) {
                 throw new CommandException(Protocol.E_MAIN_ACTIVITY_UNKNOWN,
                         "set main_activity or launch a component of " + config.packageName + " first");
             }
-            if (gameHere && isSdkWindow(game)) {
+            if (gameHere && isSdkWindow(game) && !allowSdkWindow) {
                 throw new CommandException(Protocol.E_SDK_WINDOW_ACTIVE, "SDK activity is active: " + game.topActivity);
             }
             if (ownDisplay && !gameHere) {

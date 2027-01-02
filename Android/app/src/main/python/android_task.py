@@ -529,8 +529,11 @@ class _TaskLog(logging.Handler):
         finally:
             self._capturing_error = False
 
-    def save_frames(self, directory, ocr=None, cloud=False, *, pc=False, passport_rect=None):
-        """遮挡 UID 后把出错画面写进 directory，frames.json 记下每张的时间和对应的错误。"""
+    def save_frames(self, directory, ocr=None, cloud=False, *, pc=False, passport_rect=None, append=False):
+        """遮挡 UID 后把出错画面写进 directory，frames.json 记下每张的时间和对应的错误。
+
+        append=True 时沿用已有索引并接着编号，用于多账号轮转下每个账号各留各的出错画面。
+        """
         from utils.privacy import is_sensitive_login_screen, mask_pc_frame, mask_touch_frame
 
         frames, self.frames = self.frames, []
@@ -538,8 +541,16 @@ class _TaskLog(logging.Handler):
         if not frames:
             return []
         folder = Path(directory)
-        deadline = time.monotonic() + self.MASK_SECONDS
         index = []
+        if append:
+            try:
+                existing = json.loads((folder / "frames.json").read_text(encoding="utf-8"))
+                if isinstance(existing, list):
+                    index = existing
+            except (OSError, ValueError):
+                index = []
+        deadline = time.monotonic() + self.MASK_SECONDS
+        added = []
         for error_time, screen_time, screen, caption, cached, frame_seq, frame_passport_rect, sensitive_caption in frames:
             image = screen.convert("RGB")
             lines = None
@@ -553,8 +564,7 @@ class _TaskLog(logging.Handler):
             if (lines is not None and is_sensitive_login_screen(lines)) or (lines is None and login_caption):
                 self.skipped_sensitive_frames += 1
                 continue
-            if not index:
-                folder.mkdir(parents=True, exist_ok=True)
+            folder.mkdir(parents=True, exist_ok=True)
             if pc:
                 mask_pc_frame(image, lines, passport_rect=frame_passport_rect or passport_rect)
             else:
@@ -567,9 +577,10 @@ class _TaskLog(logging.Handler):
                           "message": caption, "ocr": lines is not None, "cached": cached})
             if frame_seq is not None:
                 index[-1]["frame_seq"] = frame_seq
-        if index:
+            added.append(index[-1])
+        if added:
             (folder / "frames.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
-        return index
+        return added
 
 
 _LOGIN_CAPTION_TOKENS = (
@@ -673,10 +684,10 @@ def _remember_screens(handler, controller, frame_size=None):
     return restore
 
 
-def _save_error_frames(handler, directory, ocr, cloud, log, *, pc=False, passport_rect=None):
+def _save_error_frames(handler, directory, ocr, cloud, log, *, pc=False, passport_rect=None, append=False):
     """收尾时把出错画面遮挡后存下。这一步失败不影响任务结果，只记一条警告。"""
     try:
-        saved = handler.save_frames(directory, ocr, cloud, pc=pc, passport_rect=passport_rect)
+        saved = handler.save_frames(directory, ocr, cloud, pc=pc, passport_rect=passport_rect, append=append)
     except Exception as error:
         log.warning(f"出错时的游戏画面未能保存：{error}")
         return
@@ -698,6 +709,38 @@ def _report_device_disconnect(bridge, error):
         bridge.deviceDisconnected(str(error))
     except Exception as diagnostic_error:
         log.warning(f"设备服务断连诊断未能取得：{diagnostic_error}")
+
+
+# 游戏内切换账号跨账号沿用设备端会话：上一轮结束时保留这条连接，下一个账号继续用同一个设备服务和虚拟屏，
+# 游戏进程不关闭，直接在游戏主界面点手机图标退出登录切号。
+_carried_client = None
+
+
+def _take_carried_client():
+    """取出上一轮保留的设备端连接；没有或已经断开时返回 None。"""
+    global _carried_client
+    client, _carried_client = _carried_client, None
+    if client is None or client.closed:
+        return None
+    return client
+
+
+def _drop_carried_client():
+    """丢弃上一轮留下的连接（本轮不沿用或会话没做成时调用）。"""
+    global _carried_client
+    client, _carried_client = _carried_client, None
+    if client is not None and not client.closed:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+def _keep_carried_client(client):
+    """游戏内切换账号：本轮结束后把设备端连接留给下一个账号继续用，不关闭设备端服务。"""
+    global _carried_client
+    _drop_carried_client()
+    _carried_client = client
 
 
 class _AppSession:
@@ -800,18 +843,27 @@ class _AppSession:
         status, _ = self.request("status")
         return status["watchdog"].get("pid", -1) > 0
 
-    def close(self):
+    def _restore_audio(self):
+        """恢复游戏声音；设备端超时或断开只记日志，不挡后面的收尾。"""
         from module.game.adb_transport import AdbError
         from module.logger import log
 
+        if self._muted_package is None or self.client.closed:
+            return
+        package, self._muted_package = self._muted_package, None
         try:
-            if self._muted_package is not None and not self.client.closed:
-                package, self._muted_package = self._muted_package, None
-                try:
-                    self.client.request("mute", timeout=self._AUDIO_TIMEOUT, package=package, on=False)
-                    self.bridge.audioRecoveryPending(False)
-                except AdbError as error:
-                    log.warning(f"游戏音频恢复仍待确认：{error}")
+            self.client.request("mute", timeout=self._AUDIO_TIMEOUT, package=package, on=False)
+            self.bridge.audioRecoveryPending(False)
+        except AdbError as error:
+            log.warning(f"游戏音频恢复仍待确认：{error}")
+
+    def release(self):
+        """游戏内切换账号跨账号沿用连接：只把游戏声音恢复，不发送 shutdown，也不关连接。"""
+        self._restore_audio()
+
+    def close(self):
+        try:
+            self._restore_audio()
             if not self.client.closed:
                 self.client.request("shutdown", timeout=2)
         finally:
@@ -1601,15 +1653,27 @@ def _run_webcloud(task, settings, language, bridge, *, frames_dir=None, web_host
                         output.setLevel(level)
 
 
+def _resolve_switch_mode(switch_mode, client):
+    """直接进游戏适用于单账号区服，跳过切号与账号核对；游戏内切换仅官服、B 服、国际服可选。"""
+    if switch_mode == "direct":
+        return "direct"
+    return "in_game" if switch_mode == "in_game" and client in ("cn", "bilibili", "global") else "restart"
+
+
 def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_off, mute_game, language, bridge,
-        frames_dir=None, run_mode=RUN_MODE_ADB, web_host=None):
-    """frames_dir 不为空时，收尾时把遮挡过 UID 的出错画面存到这里。"""
+        frames_dir=None, run_mode=RUN_MODE_ADB, web_host=None, account=None, append_frames=False):
+    """frames_dir 不为空时，收尾时把遮挡过 UID 的出错画面存到这里；多账号轮转时逐个账号追加。"""
     os.chdir(workdir)
     if workdir not in sys.path:
         sys.path.insert(0, workdir)
     os.environ["MARCH7TH_NON_INTERACTIVE"] = "1"
 
     if run_mode == RUN_MODE_WEBVIEW_CLOUD:
+        if account:
+            from module.logger import log
+
+            log.error("网页云游戏不支持切换账号，请关闭多账号轮流运行或改用手机本地客户端")
+            return "account_unsupported"
         return _run_webcloud(task, settings, language, bridge, frames_dir=frames_dir, web_host=web_host)
     if run_mode != RUN_MODE_ADB:
         from module.logger import log
@@ -1634,6 +1698,8 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         logger.addHandler(handler)
     controller = session = ocr = restore_capture = None
     configured = ocr_ready = game_ready = keep_awake_enabled = False
+    # 游戏内切换账号：本轮成功后是否把设备端连接留给下一个账号（不关闭虚拟屏和游戏进程）。
+    keep_session = False
     # 认不出客户端时按云·星穹铁道多遮一块。
     cloud = True
 
@@ -1650,6 +1716,20 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         values = build_settings(settings, run_mode=RUN_MODE_ADB)
         cfg.set_values(values)
         cloud = values.get("adb_game_client") == "cloud"
+        account_hint = None
+        account_uid = ""
+        switch_mode = "restart"
+        resume_session = False
+        keep_session_allowed = False
+        if account:
+            info = json.loads(account) if isinstance(account, str) else dict(account)
+            switch_mode = _resolve_switch_mode(info.get("switch_mode"), values.get("adb_game_client"))
+            # 单账号「直接进入游戏」：不切号、也不核对当前登录账号，account_hint 留空即跳过整条切号链路。
+            account_hint = None if switch_mode == "direct" else str(info.get("login_hint") or "")
+            account_uid = str(info.get("uid") or "")
+            # 游戏内切换账号：沿用上一个账号保留的设备端会话，本轮成功后继续留给下一个账号。
+            resume_session = bool(info.get("resume_session"))
+            keep_session_allowed = bool(info.get("keep_session"))
         # 同进程内从网页云游戏切回 ADB 时，需要同步回触屏 720p 的输入和界面图。
         auto_module = sys.modules.get("module.automation")
         if auto_module is not None and getattr(auto_module.auto, "connection", None) == ("cloud", "pc_1080"):
@@ -1689,7 +1769,22 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         port = bridge.openDevice()
         if bridge.isCancelled():
             raise RunStopRequested()
-        session = _AppSession(ServiceClient(port, token), bridge)
+        # 游戏内切换账号：沿用上一个账号留下的设备端连接；同一设备服务只认最早那条连接，
+        # 重新连是连不上的，虚拟屏和游戏进程都靠这条连接保活。
+        carried_client = _take_carried_client() if resume_session else None
+        resumed_session = carried_client is not None
+        if not resumed_session:
+            if resume_session:
+                log.warning("上一个账号的设备端连接已经断开，本轮重新连接设备服务")
+            else:
+                _drop_carried_client()
+            carried_client = ServiceClient(port, token)
+        else:
+            log.info("沿用上一个账号的设备端会话与虚拟屏，游戏保持运行")
+        # 只有沿用了上一个账号的会话，游戏才停在主界面上，这时才走游戏内切号；
+        # 首次启动（没有会话可沿用）仍按原来的方式重新启动游戏，在标题页/登录框里选记录。
+        in_game_switch = switch_mode == "in_game" and resumed_session and not cloud
+        session = _AppSession(carried_client, bridge)
         check_service_hello(session.client.hello)
         preview_port = session.client.hello.get("preview_port")
         if type(preview_port) is int and 0 < preview_port <= 65535:
@@ -1703,7 +1798,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
         controller.attach_virtual_session(environment, session, on_event=session.record_event)
         display_id = controller.prepare_display()
         bridge.displayReady(display_id)
-        log.info(f"已创建 1280×720 虚拟屏，display {display_id}")
+        if resumed_session:
+            log.info(f"沿用 1280×720 虚拟屏，display {display_id}")
+        else:
+            log.info(f"已创建 1280×720 虚拟屏，display {display_id}")
         if "keep_awake" in session.client.hello.get("features", ()):
             try:
                 keep_awake_result, _ = session.request("keep_awake", on=True)
@@ -1731,6 +1829,56 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             log.warning(f"未能设置游戏静音：{error}")
             if mute_game:
                 bridge.gameEvent("mute_unavailable", -1)
+        on_title_frame = None
+        cloud_account = None
+        cloud_switch_started = False
+
+        def note_cloud_switch_start():
+            # 云游戏大厅切号状态机开始切号时通知首页进入「切换账号」阶段。
+            nonlocal cloud_switch_started
+            if cloud_switch_started:
+                return
+            cloud_switch_started = True
+            bridge.gameEvent("account_switch_start", -1)
+
+        if account_hint is not None:
+            if cloud:
+                # 云游戏先在大厅切换账号，再进入游戏；切号流程在 CloudAppStartup 里处理。
+                cloud_account = {
+                    "login_hint": account_hint, "uid": account_uid,
+                    "on_start": note_cloud_switch_start,
+                }
+            else:
+                from module.accounts.android_switch import AndroidAccountSwitch
+
+                switch = AndroidAccountSwitch(
+                    account_hint,
+                    bilibili=values.get("adb_game_client") == "bilibili",
+                    in_game=in_game_switch,
+                )
+
+                # 点「登出」后游戏会弹「确认切换账号？」，由 SDK 弹窗恢复代点「确认」，只在这轮切号期间放开。
+                controller.account_switching = True
+
+                def on_title_frame(image, frame, inputs, deadline):
+                    switch.inputs = inputs
+                    try:
+                        result = switch.step()
+                    except BaseException:
+                        controller.account_switching = False
+                        raise
+                    # 现有切号状态机真正开始处理切号（点下手机图标/登出等）时才通知首页
+                    # 进入「切换账号」阶段；启动、加载、标题等待帧不算。
+                    if switch.acted:
+                        bridge.gameEvent("account_switch_start", -1)
+                    if result == "done":
+                        controller.account_switching = False
+                        bridge.gameEvent("account_switch_done", -1)
+                    if result == "idle":
+                        # 局内入口在等游戏加载完成并回到主界面：本帧只等待，不接管标题页点按或界面扫描。
+                        return "wait"
+                    return result
+
         started = time.monotonic()
         startup_budget = min(cfg.start_game_timeout * 60, 600)
         startup_deadline = started + startup_budget
@@ -1739,8 +1887,23 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             was_in_background=lambda: bridge.wasInBackgroundRecently(),
         )
         freeze_tracker.start()
+        switching_account = account_hint is not None
         try:
-            controller.start_game_process(recover_startup=True)
+            if account_hint is not None and not in_game_switch:
+                # 与电脑版 prepare_in_game 一致：先关闭游戏进程，再重新启动进登录界面选记录。
+                # Android 虚拟屏会话由 Shizuku 设备端托管，保留会话只停游戏进程，避免重连时查找桌面 adb。
+                if cloud:
+                    log.info("切换账号：关闭云游戏 App 并重新启动，先在大厅切换账号再进入游戏")
+                else:
+                    log.info("切换账号：关闭游戏进程并重新启动，进入登录界面选择记录")
+                controller.stop_game(keep_session=True)
+            elif account_hint is not None:
+                log.info("切换账号：游戏内切换（不关闭游戏进程），直接在游戏内退出登录并选账号")
+            if resumed_session:
+                # 游戏在上一个账号结束后仍留在主界面上，只补看门狗，不再重新拉起游戏。
+                controller.start_game_process(recover_startup=True, resume=True)
+            else:
+                controller.start_game_process(recover_startup=True)
             freeze_tracker.set_stage("wait_for_game")
             wait_for_game(
                 controller,
@@ -1749,9 +1912,15 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 freeze_tracker=freeze_tracker,
                 total_budget=startup_budget,
                 on_login_retry=lambda: bridge.gameEvent("login_network_retrying", -1),
+                on_title_frame=on_title_frame,
+                cloud_account=cloud_account,
             )
             controller.finish_game_startup()
+            if cloud_switch_started:
+                # 云游戏大厅切号完成后再上报 done；失败时保持切号阶段标记，避免被误判为任务出错而降级杀后台。
+                bridge.gameEvent("account_switch_done", -1)
         finally:
+            controller.account_switching = False
             freeze_tracker.stop()
         if bridge.isCancelled():
             raise RunStopRequested()
@@ -1809,6 +1978,10 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
             return "task_failed"
         if summary:
             bridge.reportSummary(summary)
+        # 游戏内切换账号：本轮成功后把设备端连接留给下一个账号，虚拟屏和游戏进程保持原样。
+        # 首次账号没有沿用的会话，走的是原来的标题页选记录流程，但结束后仍要为下一个账号保留会话。
+        keep_session = (keep_session_allowed and switch_mode == "in_game" and not cloud
+                        and not bridge.isCancelled() and session is not None and not session.client.closed)
         return "success"
     except RunStopRequested:
         log.info("任务已停止")
@@ -1848,6 +2021,13 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 except Exception as evidence_error:
                     log.debug(f"启动或停帧中止时补采系统诊断失败：{evidence_error}")
         code = getattr(error, "code", None)
+        if code is None:
+            from module.accounts.errors import AccountError
+
+            if isinstance(error, AccountError):
+                code = error.reason
+            elif _find_exception_in_chain(error, AccountError) is not None:
+                code = "account_switch_failed"
         if code is None:
             bad_zip = _find_exception_in_chain(error, zipfile.BadZipFile)
             if bad_zip is not None:
@@ -1894,9 +2074,17 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                     except Exception:
                         pass
             if controller is not None:
-                # 云·星穹铁道每轮结束都关闭 App；按了停止时不再走正常退出，直接强行停止。
-                controller.finish_run(graceful=not bridge.isCancelled())
-            if session is not None and not session.client.closed:
+                if keep_session:
+                    # 游戏内切换账号：不结束本轮会话、不发送 shutdown，设备端服务和虚拟屏留给下一个账号，
+                    # 游戏进程继续留在主界面上，不杀后台。控制器是同一进程里的共用实例，先松开旧会话引用，
+                    # 下一个账号才能重新接管这条连接和同一块虚拟屏。
+                    _keep_carried_client(session.client)
+                    session.release()
+                    controller.detach_virtual_session()
+                else:
+                    # 云·星穹铁道每轮结束都关闭 App；按了停止时不再走正常退出，直接强行停止。
+                    controller.finish_run(graceful=not bridge.isCancelled())
+            if session is not None and not keep_session and not session.client.closed:
                 session.close()
         except Exception as error:
             log.warning(f"设备端连接结束：{error}")
@@ -1905,7 +2093,8 @@ def run(workdir, token, sdk, version, model, is_emulator, task, settings, panel_
                 if restore_capture is not None:
                     restore_capture()
                 if frames_dir:
-                    _save_error_frames(handler, frames_dir, ocr if ocr_ready else None, cloud, log)
+                    _save_error_frames(handler, frames_dir, ocr if ocr_ready else None, cloud, log,
+                                       append=append_frames)
                 if ocr is not None:
                     ocr.exit_ocr()
             finally:

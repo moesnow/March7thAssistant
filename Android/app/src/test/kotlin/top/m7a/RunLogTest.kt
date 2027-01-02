@@ -71,6 +71,25 @@ class RunLogTest {
     }
 
     @Test
+    fun compressesTracebackAfterClientTagWithoutDroppingTheTag() {
+        val reason = "切换账号超时"
+        val trace = """
+            Traceback (most recent call last):
+              File "/data/cabinet.py", line 8, in switch
+            module.game.adb_transport.AdbError: $reason
+        """.trimIndent()
+        val entry = logEntry(0, LogLevel.ERROR, LogCategory.TASK, "[官服] $trace")
+        val parts = splitLogTag(entry.message)
+        assertEquals("[官服]", parts?.tag)
+        assertEquals(trace, parts?.body)
+        assertEquals("[官服] $reason", entry.forDisplay("可导出日志").message)
+
+        val unknown = entry.copy(message = entry.message.replace("AdbError:", "ValueError:"))
+        assertEquals("[官服] 可导出日志", unknown.forDisplay("可导出日志").message)
+        assertEquals(null, splitLogTag("普通日志"))
+    }
+
+    @Test
     fun keepsRecentDiagnosticsInOrderWithoutTouchingTheRunLog() {
         val log = folder.newFile()
         val error = logEntry(0, LogLevel.ERROR, LogCategory.TASK, "原始错误")

@@ -1004,10 +1004,16 @@ def wait_for_game(
     total_budget=None,
     describe_error=None,
     on_login_retry=None,
+    on_title_frame=None,
+    cloud_account=None,
 ):
     """点按标题进入，处理列车补给弹窗，等待游戏可操作。
 
     describe_error 供其他触屏设备后端把安卓专有的排查说明换成本平台的，错误代码不变。
+    on_title_frame 供多账号切号在标题阶段介入：返回 "acted" 表示本帧已由切号处理，
+    返回 "done" 表示切号完成并交回原流程，返回 "wait" 表示切号状态机等待游戏加载完成，
+    本帧不做启动点按和界面扫描，返回 None 表示不做处理。
+    cloud_account 为云游戏 App 账号信息（login_hint/uid/on_start）：大厅先切账号，再点开始游戏。
     """
     if describe_error is None:
         def describe_error(error):
@@ -1023,6 +1029,7 @@ def wait_for_game(
             deadline,
             notify=getattr(controller, "report_cloud_state", None),
             rebuild_lobby=getattr(controller, "cold_restart_cloud_lobby", None),
+            account=cloud_account,
         )
     templates = {name: _load_template(name) for name in _TEMPLATES}
     inputs = controller.get_input_handler()
@@ -1042,12 +1049,54 @@ def wait_for_game(
     next_full_screen_scan = 0.0
     active_poll_seconds = 0.0
     grace_granted = False
+    # 云游戏要等大厅/排队结束、真正进入串流游戏画面后，切号状态机才能接管；
+    # 否则会不等进入云游戏界面就在大厅或排队页按切号坐标乱点。
+    cloud_switch_ready = cloud is None
+    next_cloud_switch_check = 0.0
+
+    def startup_exception_handled(image, now):
+        """判断并处理原启动流程的异常状态，避免切号状态机在异常画面上按登录坐标点按或下滑。"""
+        if _is_black_frame(image):
+            return True
+        with limit_input_deadline(deadline):
+            if monthly_card.handle(image, templates, controller, inputs, deadline):
+                enter_watch.reset()
+                render_watch.reset()
+                return True
+            login_handled = login_prompt_watch.handle(image, now, controller, inputs, deadline)
+            if login_handled or login_prompt_watch.retry_at > now:
+                enter_watch.reset()
+                render_watch.reset()
+                clone_picker_watch.reset()
+                resource_watch.reset()
+                return True
+            privacy_handled = (bilibili_privacy_watch is not None and enter_watch.taps == 0
+                               and bilibili_privacy_watch.handle(image, now, controller, inputs, deadline))
+            if privacy_handled or (bilibili_privacy_watch is not None and bilibili_privacy_watch.retry_at > now):
+                enter_watch.reset()
+                render_watch.reset()
+                clone_picker_watch.reset()
+                resource_watch.reset()
+                return True
+            if enter_watch.taps == 0 and now >= next_enter:
+                if resource_watch.observe(image, now):
+                    render_watch.reset()
+                    clone_picker_watch.reset()
+                    return True
+                if render_watch.observe(image, templates, now, controller, deadline, describe_error=describe_error):
+                    return True
+                clone_picker_watch.observe(image, now)
+        return False
 
     while True:
         while time.monotonic() < (cloud.deadline if cloud else deadline):
             iter_started = time.monotonic()
             if cloud:
                 deadline = cloud.deadline
+                # 云游戏大厅切号时，确认切换账号弹窗和登录记录都在 SDK 窗口里，由切号状态机读图点按；
+                # 切号期间放开 SDK 窗口拦截与自动恢复，避免恢复逻辑把确认弹窗当成未知窗口中止任务。
+                controller.account_switching = bool(
+                    cloud.switcher is not None and cloud.switcher.begun and not cloud.switcher.done)
             pause_ctl.checkpoint()
             try:
                 frame = controller.capture_frame(fresh=monthly_card.seen, health_deadline=deadline)
@@ -1066,6 +1115,41 @@ def wait_for_game(
                 image = frame[0]
                 auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = frame
                 now = time.monotonic()
+                if on_title_frame is not None:
+                    if cloud is not None and not cloud_switch_ready:
+                        if cloud.state == "game":
+                            cloud_switch_ready = True
+                        else:
+                            # 云 App 还没点「开始游戏」时肯定不在游戏里；点过开始后（排队或进入串流）
+                            # 再定时检查是否已进入串流画面，避免在大厅或排队页就按切号坐标点击。
+                            started = (cloud.state == "queue"
+                                       or cloud.attempts.get("start", 0) > 0)
+                            if started and now >= next_cloud_switch_check:
+                                next_cloud_switch_check = now + 0.5
+                                check = getattr(controller, "is_cloud_streaming", None)
+                                try:
+                                    cloud_switch_ready = bool(check and check(min(deadline, now + 4)))
+                                except AdbError as error:
+                                    if error.code != "timeout":
+                                        raise
+                                    cloud_switch_ready = False
+                        if cloud_switch_ready:
+                            log.info("云游戏已进入游戏画面，开始切换账号")
+                    if cloud is None or cloud_switch_ready:
+                        if startup_exception_handled(image, now):
+                            time.sleep(0.35)
+                            active_poll_seconds += min(max(0.0, time.monotonic() - iter_started), 5.0)
+                            continue
+                        with limit_input_deadline(deadline):
+                            action = on_title_frame(image, frame, inputs, deadline)
+                        if action == "done":
+                            on_title_frame = None
+                            enter_watch.reset()
+                            render_watch.reset()
+                        if action in ("acted", "done", "wait"):
+                            time.sleep(0.35)
+                            active_poll_seconds += min(max(0.0, time.monotonic() - iter_started), 5.0)
+                            continue
                 if _is_black_frame(image):
                     enter_watch.observe_frame(False)
                 elif monthly_card.handle(image, templates, controller, inputs, deadline):

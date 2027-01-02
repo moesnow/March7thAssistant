@@ -163,6 +163,21 @@ class AdbGameController(GameControllerBase):
             self._on_event = on_event
             return attached
 
+    def detach_virtual_session(self):
+        """多账号沿用会话：松开本控制器对虚拟屏会话的占用，但不关闭连接，下一轮重新接管同一虚拟屏。"""
+        with self._lock:
+            event_seq = self._event_seq
+            frame_seq = self._frame_seq
+            min_seq = self._min_seq
+            self._service = None
+            self._environment = None
+            self._reset_display()
+            # 设备端服务和事件/帧序号都仍然存活，这三个单调游标不能归零，
+            # 否则下一轮会重放上一轮历史看门狗事件或混入旧帧。
+            self._event_seq = event_seq
+            self._frame_seq = frame_seq
+            self._min_seq = min_seq
+
     def connect(self, *, adb_path=None) -> AdbEnvironment:
         """启动并鉴权服务。当前运行断线后先 close，再显式发起下一次连接。"""
         with self._lock:
@@ -275,6 +290,13 @@ class AdbGameController(GameControllerBase):
             recovery = self._sdk_recovery
             action = None
             classification = None
+            if getattr(self, "account_switching", False):
+                classification = (getattr(recovery, "classification", None)
+                                  if (recovery is not None and self._sdk_window_event is not None
+                                      and recovery.window == self._sdk_window_event.get("event_seq")) else None)
+                # 切号状态机正在推进登录记录/确认弹窗；只有已确认是异常 SDK 窗口时才允许看门狗中断。
+                if classification not in ("bilibili_privacy", "exit_dialog", "login_form", "unknown_static"):
+                    return
             if (recovery is not None and self._sdk_window_event is not None
                     and recovery.window == self._sdk_window_event.get("event_seq")):
                 classification = getattr(recovery, "classification", None)
@@ -581,7 +603,7 @@ class AdbGameController(GameControllerBase):
                                f"device={self._service.client.hello.get('device')} diagnostic={response.get('diagnostic')}")
             return self._display_id
 
-    def start_game_process(self, *, recover_startup=False) -> bool:
+    def start_game_process(self, *, recover_startup=False, resume=False) -> bool:
         with self._lock:
             display_id = self.prepare_display()
             client = self.game_client
@@ -610,8 +632,18 @@ class AdbGameController(GameControllerBase):
             if client.cloud and display_id != 0 and "cloud_cold_start" in features:
                 # 仅在云 App 处于非串流旧进程（如实体屏大厅）时受控冷启动，避免跨密度迁屏导致控件缩放遮挡免费时长。
                 launch_params["cold_start_unless_activity"] = f"{client.package}/{client.main_activities[-1]}"
-            launch_result, _ = self._call("launch", timeout=17, timeout_ms=15000, display_id=display_id,
-                                          component=client.component, **launch_params)
+            if resume:
+                # 游戏内切换账号沿用上一个账号的虚拟屏：游戏还在屏上时只补看门狗，不再 start-activity，
+                # 避免把停在主界面的游戏重新拉起；游戏不在屏上时设备端会照常启动。
+                launch_result, _ = self._call(
+                    "launch_if_missing", timeout=17, timeout_ms=15000, display_id=display_id,
+                    component=client.component, wait=False,
+                )
+                if not (isinstance(launch_result, dict) and launch_result.get("launched")):
+                    self.log_debug("游戏仍在虚拟屏上运行，沿用上一次启动，不再重新拉起")
+            else:
+                launch_result, _ = self._call("launch", timeout=17, timeout_ms=15000, display_id=display_id,
+                                              component=client.component, **launch_params)
             if isinstance(launch_result, dict) and launch_result.get("cold_restarted"):
                 self.log_info("云 App 此前已在其他屏幕运行（非串流），已自动冷启动到后台虚拟屏")
             self._watching = True
@@ -818,8 +850,12 @@ class AdbGameController(GameControllerBase):
         # 实体机上切换桌面焦点会干扰用户。虚拟屏的任务归属由看门狗保证。
         return self.is_game_running()
 
-    def stop_game(self, *, graceful=True) -> bool:
-        """关闭游戏 App 并结束设备端会话。云·星穹铁道先在串流页正常退出，再强行停止兜底。"""
+    def stop_game(self, *, graceful=True, keep_session=False) -> bool:
+        """关闭游戏 App 并结束设备端会话。云·星穹铁道先在串流页正常退出，再强行停止兜底。
+
+        keep_session 用于 Android 上由 Shizuku 托管的虚拟屏会话：只停游戏进程，
+        保留传输与 display，让后续 start_game_process() 直接重启游戏而不查找桌面 adb。
+        """
         with self._lock:
             try:
                 if self._service is not None:
@@ -830,7 +866,11 @@ class AdbGameController(GameControllerBase):
                     self._service.request("stop_app", package=client.package, timeout=3)
                 return True
             finally:
-                self.close()
+                if keep_session:
+                    self._watching = False
+                    self._startup = None
+                else:
+                    self.close()
 
     def cloud_session_active(self) -> bool:
         """当前会话连着云·星穹铁道。"""
@@ -902,7 +942,9 @@ class AdbGameController(GameControllerBase):
         return self.send_input("clipboard", text=text)
 
     def _display_available(self):
-        return not (self._sdk_window or self._moving or (
+        # 切号时登录记录框、账号列表本身就在 SDK 窗口里，由切号状态机读图点按，不算不可用。
+        sdk_window = self._sdk_window and not getattr(self, "account_switching", False)
+        return not (sdk_window or self._moving or (
             self._watching and self._game_display_id != self._display_id
         ))
 
@@ -968,6 +1010,9 @@ class AdbGameController(GameControllerBase):
 
         with self._lock:
             action = params.get("action")
+            # 切号状态机需要点 SDK 窗口里的确认弹窗和登录记录，只有这一轮切号放开设备端检查。
+            if getattr(self, "account_switching", False) and command in ("tap", "touch", "swipe"):
+                params.setdefault("allow_sdk_window", True)
             if action in ("up", "move") and not self._pointer_down:
                 return rejected("pointer_not_down")
             if action != "up":
@@ -1046,7 +1091,12 @@ class AdbGameController(GameControllerBase):
                     self._sdk_recovery = SdkExitRecovery()
                 deadline = min(value for value in (capture_deadline, health_deadline, input_deadline.get(),
                                                    time.monotonic() + 15) if value is not None)
-                self._sdk_recovery.recover(self, deadline, startup=health_deadline is not None)
+                # 切号期间异常 SDK 窗口（如 B 服隐私政策提示）仍由原恢复逻辑处理，
+                # 只把登录记录/标题进入弹窗留给切号状态机点按。
+                self._sdk_recovery.recover(
+                    self, deadline, startup=health_deadline is not None,
+                    skip_switch_windows=bool(getattr(self, "account_switching", False)),
+                )
             pixels = _pixel_crop(crop)
             if not self._display_available():
                 result = False

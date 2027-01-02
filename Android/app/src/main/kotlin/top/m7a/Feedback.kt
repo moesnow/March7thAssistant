@@ -76,6 +76,8 @@ internal data class RunRecord(
     val cleanup: String? = null,
     /** 这一轮是 Shizuku 服务中途停止导致的断开。 */
     val shizukuStopped: Boolean = false,
+    /** 多账号轮转涉及的全部区服；顶层的 client 只代表最后一个账号，不能单独说明整轮范围。 */
+    val rotationClients: List<String> = emptyList(),
     val feedbackFiles: FeedbackFiles = FeedbackFiles.READY,
     val runMode: RunMode = RunMode.ADB,
     val webViewProvider: String? = null,
@@ -125,6 +127,7 @@ internal data class RunRecord(
         "cleanup" to cleanup,
         "shizuku_stopped" to shizukuStopped,
     ).apply {
+        if (rotationClients.isNotEmpty()) put("rotation_clients", rotationClients)
         if (runMode == RunMode.WEBVIEW_CLOUD || webViewProvider != null) put("webview_provider", webViewProvider)
         if (runMode == RunMode.WEBVIEW_CLOUD || webViewVersion != null) put("webview_version", webViewVersion)
         if (runMode == RunMode.WEBVIEW_CLOUD || bridgeVersion != null) put("bridge_version", bridgeVersion)
@@ -164,6 +167,7 @@ internal data class RunRecord(
                     StepResult(StepId.of(name), name, StepStatus.valueOf(step["status"] as String), step["detail"] as String?)
                 },
                 // 旧版本写的记录没有下面几项。
+                rotationClients = (root["rotation_clients"] as? List<*>)?.mapNotNull { it as? String }.orEmpty(),
                 failure = root["failure"] as? String,
                 disconnect = root["disconnect"] as? String,
                 cleanup = root["cleanup"] as? String,
@@ -545,6 +549,15 @@ private fun ZipOutputStream.putScrubbedText(name: String, files: List<File>, max
 
 private fun Map<*, *>.child(key: String): Map<*, *> = this[key] as? Map<*, *> ?: emptyMap<String, Any?>()
 
+/** 反馈摘要里的区服名，与 strings.xml 的 client_* 文案一致，不依赖 Context。 */
+private fun rotationClientName(id: String): String = when (id) {
+    "cn" -> "官服"
+    "bilibili" -> "B 服"
+    "cloud" -> "云·星穹铁道"
+    "global" -> "国际服"
+    else -> id
+}
+
 /** summary.txt：开发者打开压缩包先看的一页。 */
 internal fun feedbackSummary(sources: FeedbackSources, frames: List<FeedbackFrame>, now: Long, zone: ZoneId): String {
     fun time(ms: Long?) = ms?.let { Instant.ofEpochMilli(it).atZone(zone).format(readableTime) } ?: "未知"
@@ -567,6 +580,9 @@ internal fun feedbackSummary(sources: FeedbackSources, frames: List<FeedbackFram
             record.summary?.let { appendLine("摘要：$it") }
             for (step in record.steps) {
                 appendLine("  [${step.status.name}] ${step.name}${step.detail?.let { "：$it" }.orEmpty()}")
+            }
+            if (record.rotationClients.isNotEmpty()) {
+                appendLine("本轮区服：${record.rotationClients.joinToString("、") { rotationClientName(it) }}")
             }
             appendLine("概况：${record.environment}")
         }

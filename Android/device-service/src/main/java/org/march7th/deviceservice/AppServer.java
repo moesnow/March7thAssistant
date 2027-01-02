@@ -265,7 +265,13 @@ public final class AppServer {
         try {
             System.out.println(ROOT_STDIN_READY);
             System.out.flush();
-            AppServer server = start(args[0], owner.readLine());
+            // 连续轮转时 Shizuku 管道偶发残留空行，跳过空行再读真正的令牌，仍由 Handshake 严格校验。
+            String token = null;
+            for (int attempt = 0; attempt < 4; attempt++) {
+                token = owner.readLine();
+                if (token == null || !token.isEmpty()) break;
+            }
+            AppServer server = start(args[0], token);
             String lockFallback = Main.lockFallbackDiagnostic();
             if (lockFallback != null && !lockFallback.isEmpty()) {
                 // DeviceProcess 会丢弃超过 512 字符的单行输出，这里预先收敛长度。

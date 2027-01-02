@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import top.m7a.GameClient
 import top.m7a.R
 import top.m7a.StepResult
 import top.m7a.StepStatus
@@ -360,7 +361,12 @@ internal fun ExpandableGroup(
 
 /** 一个步骤的结果：状态图标、步骤名和说明。running 表示这一轮还在进行。 */
 @Composable
-internal fun StepResultRow(step: StepResult, modifier: Modifier = Modifier, running: Boolean = false) {
+internal fun StepResultRow(
+    step: StepResult,
+    modifier: Modifier = Modifier,
+    running: Boolean = false,
+    detailOverride: String? = null,
+) {
     val scheme = MaterialTheme.colorScheme
     val level = step.status.resultLevel
     val tint = when {
@@ -373,14 +379,41 @@ internal fun StepResultRow(step: StepResult, modifier: Modifier = Modifier, runn
     Row(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 6.dp)) {
         Icon(step.status.resultIcon, tr(status), Modifier.padding(top = 1.dp).size(20.dp), tint = tint)
         Spacer(Modifier.width(10.dp))
-        Text(
-            stepName(step), Modifier.widthIn(min = 72.dp),
-            style = MaterialTheme.typography.titleSmall,
-            color = if (muted) scheme.onSurfaceVariant else scheme.onSurface,
-        )
+        Row(
+            Modifier.widthIn(min = 72.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stepName(step),
+                style = MaterialTheme.typography.titleSmall,
+                color = if (muted) scheme.onSurfaceVariant else scheme.onSurface,
+            )
+            step.client?.let { client ->
+                val tagColor = when (client) {
+                    GameClient.CN -> scheme.primary
+                    GameClient.BILIBILI -> scheme.tertiary
+                    GameClient.CLOUD -> LocalBrand.current.warning
+                    GameClient.GLOBAL -> scheme.secondary
+                }
+                Spacer(Modifier.width(6.dp))
+                Surface(
+                    color = tagColor.copy(alpha = 0.16f),
+                    shape = MaterialTheme.shapes.small,
+                    contentColor = tagColor,
+                ) {
+                    Text(
+                        tr(client.label),
+                        Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tagColor,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
         Spacer(Modifier.width(10.dp))
         Text(
-            stepDetail(step, running), Modifier.weight(1f),
+            detailOverride ?: stepDetail(step, running), Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
             color = if (level == NoticeLevel.ERROR) tint else scheme.onSurfaceVariant,
         )

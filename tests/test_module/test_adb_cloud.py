@@ -827,3 +827,200 @@ def test_unlimited_queue_time_waits_without_timeout_and_keeps_infinite_deadline_
     frame = run.controller._capture_virtual((0, 0, 1280, 720), fresh=False, deadline=math.inf)
     assert frame is not False
 
+
+
+def test_cloud_switch_does_not_take_over_before_streaming_starts(cloud_run):
+    """云游戏先在大厅/排队页由 CloudAppStartup 处理，真正进入串流游戏画面才允许切号状态机接管。"""
+    run = cloud_run
+    calls = []
+
+    def on_title_frame(image, frame, inputs, deadline):
+        calls.append(run.session.scene)
+        return "done"
+
+    run.controller.start_game_process()
+    ready = adb_ready.wait_for_game(run.controller, 30, on_title_frame=on_title_frame)
+    assert ready == "main"
+    assert calls and calls[0] == "click_enter"
+    assert "lobby" not in calls
+
+
+def virtual_row(text, x, y, width=100, height=28):
+    scale = 1280 / 1920
+    return row(text, x * scale, y * scale, width * scale, height * scale)
+
+
+def test_cloud_account_switches_in_lobby_before_start_game(cloud_run, monkeypatch):
+    """云游戏先在大厅切账号再点开始游戏：右上角图标→确认→点击任意地方登录→官服登录记录。"""
+    from module.accounts import cloud_switch
+    from module.accounts.login_records import Line
+
+    run = cloud_run
+    run.session.rows["lobby"] = lobby() + [row("通行证ID: 262941357", 1080, 10, 160, 24)]
+    run.session.add_scene("confirm", [
+        row("确认切换账号?", 580, 290, 140, 26),
+        row("取消", 500, 390, 60, 26),
+        row("确认", 740, 390, 60, 26),
+    ])
+    run.session.add_scene("gate", [row("点击任意地方登录", 560, 650, 160, 30)])
+    run.session.add_scene("login", [
+        virtual_row("miHoYo", 870, 368, 179, 60),
+        virtual_row("155******08", 785, 482, 115, 27),
+        virtual_row("进入游戏", 909, 611, 104, 31),
+        virtual_row("登录其他账号", 887, 690, 146, 27),
+    ])
+    run.session.add_scene("switched", lobby())
+    # 测试环境 OCR 行已是虚拟屏坐标，直接按比例换算到登录记录状态机，避免再触发放大重认。
+    monkeypatch.setattr(cloud_switch, "lines_from_cloud", lambda image, rows, **kwargs: [
+        Line(r.text, r.left * 1.5, r.top * 1.5,
+             (r.right - r.left) * 1.5, (r.bottom - r.top) * 1.5)
+        for r in rows
+    ])
+    run.session.next_scene = {
+        "lobby": "confirm", "confirm": "gate", "gate": "login",
+        "login": "switched", "switched": "click_enter", "click_enter": "main",
+    }
+    run.controller.start_game_process()
+    ready = adb_ready.wait_for_game(
+        run.controller, 30, cloud_account={"login_hint": "155******08", "uid": "111111"},
+    )
+
+    assert ready == "main"
+    assert [tap[0] for tap in run.session.taps] == [
+        "lobby", "confirm", "gate", "login", "switched", "click_enter",
+    ]
+    assert run.session.taps[0][2:4] == (1198, 47)
+
+
+def test_cloud_account_switch_skips_when_lobby_uid_matches(cloud_run):
+    run = cloud_run
+    run.session.rows["lobby"] = lobby() + [row("通行证ID: 262941357", 1080, 10, 160, 24)]
+    run.controller.start_game_process()
+    ready = adb_ready.wait_for_game(
+        run.controller, 30, cloud_account={"login_hint": "155******08", "uid": "262941357"},
+    )
+
+    assert ready == "main"
+    assert [tap[0] for tap in run.session.taps] == ["lobby", "click_enter"]
+    assert run.session.taps[0][2:4] != (1198, 47)
+
+def test_cloud_account_switch_waits_until_lobby_page_shows(cloud_run, monkeypatch):
+    """启动过渡页虽含「进入游戏」「登录其他账号」，但还不是大厅，不能提前点右上角切换账号。"""
+    from module.accounts import cloud_switch
+    from module.accounts.login_records import Line
+
+    run = cloud_run
+    run.session.rows["lobby"] = lobby() + [row("通行证ID: 262941357", 1080, 10, 160, 24)]
+    run.session.add_scene("launch", [
+        row("进入游戏", 550, 640, 160, 30),
+        row("登录其他账号", 550, 690, 160, 30),
+    ])
+    run.session.add_scene("confirm", [
+        row("确认切换账号?", 580, 290, 140, 26),
+        row("取消", 500, 390, 60, 26),
+        row("确认", 740, 390, 60, 26),
+    ])
+    run.session.add_scene("gate", [row("点击任意地方登录", 560, 650, 160, 30)])
+    run.session.add_scene("login", [
+        virtual_row("miHoYo", 870, 368, 179, 60),
+        virtual_row("155******08", 785, 482, 115, 27),
+        virtual_row("进入游戏", 909, 611, 104, 31),
+        virtual_row("登录其他账号", 887, 690, 146, 27),
+    ])
+    run.session.add_scene("switched", lobby())
+    run.session.scene = "launch"
+    monkeypatch.setattr(cloud_switch, "lines_from_cloud", lambda image, rows, **kwargs: [
+        Line(r.text, r.left * 1.5, r.top * 1.5,
+             (r.right - r.left) * 1.5, (r.bottom - r.top) * 1.5)
+        for r in rows
+    ])
+    run.session.next_scene = {
+        "launch": "lobby", "lobby": "confirm", "confirm": "gate", "gate": "login",
+        "login": "switched", "switched": "click_enter", "click_enter": "main",
+    }
+    run.controller.start_game_process()
+    ready = adb_ready.wait_for_game(
+        run.controller, 30, cloud_account={"login_hint": "155******08", "uid": "111111"},
+    )
+
+    assert ready == "main"
+    assert [tap[0] for tap in run.session.taps] == [
+        "launch", "lobby", "confirm", "gate", "login", "switched", "click_enter",
+    ]
+    # 过渡页只点入口按钮，不点大厅右上角的切换账号图标；大厅显示后才开始切号。
+    assert run.session.taps[0][2:4] != (1198, 47)
+    assert run.session.taps[1][2:4] == (1198, 47)
+
+def test_cloud_switch_handles_sdk_confirm_window_without_sdk_recovery(cloud_run, monkeypatch):
+    """切号点右上角后弹出的「确认切换账号?」是 SDK 窗口：应由切号状态机点按，SDK 恢复不能接管。"""
+    from module.accounts import cloud_switch
+    from module.accounts.login_records import Line
+    from module.game import adb_sdk
+
+    run = cloud_run
+    run.session.rows["lobby"] = lobby() + [row("通行证ID: 262941357", 1080, 10, 160, 24)]
+    run.session.add_scene("confirm", [
+        row("确认切换账号?", 580, 290, 140, 26),
+        row("取消", 500, 390, 60, 26),
+        row("确认", 740, 390, 60, 26),
+    ])
+    run.session.add_scene("gate", [row("点击任意地方登录", 560, 650, 160, 30)])
+    run.session.add_scene("login", [
+        virtual_row("miHoYo", 870, 368, 179, 60),
+        virtual_row("155******08", 785, 482, 115, 27),
+        virtual_row("进入游戏", 909, 611, 104, 31),
+        virtual_row("登录其他账号", 887, 690, 146, 27),
+    ])
+    run.session.add_scene("switched", lobby())
+    monkeypatch.setattr(cloud_switch, "lines_from_cloud", lambda image, rows, **kwargs: [
+        Line(r.text, r.left * 1.5, r.top * 1.5,
+             (r.right - r.left) * 1.5, (r.bottom - r.top) * 1.5)
+        for r in rows
+    ])
+    run.session.next_scene = {
+        "lobby": "confirm", "confirm": "gate", "gate": "login",
+        "login": "switched", "switched": "click_enter", "click_enter": "main",
+    }
+
+    def fail_recover(*args, **kwargs):
+        raise AssertionError("云游戏切号期间不应进入 SDK 窗口恢复")
+
+    monkeypatch.setattr(adb_sdk.SdkExitRecovery, "recover", fail_recover)
+    checkpoints = []
+
+    def before_tap():
+        if run.session.scene == "lobby" and not run.session.taps:
+            # 点右上角切换账号后弹出 ConfirmActivity（SDK 窗口）。
+            run.controller._sdk_window = True
+            run.controller._sdk_window_event = {
+                "event_seq": 99,
+                "activity": "com.miHoYo.hkrpg/com.mihoyo.combo.ConfirmActivity",
+            }
+        elif run.session.scene == "confirm":
+            checkpoints.append(run.controller.account_switching)
+            run.controller._sdk_window = False
+            run.controller._sdk_window_event = None
+
+    run.session.before_tap = before_tap
+    run.controller.start_game_process()
+    ready = adb_ready.wait_for_game(
+        run.controller, 30, cloud_account={"login_hint": "155******08", "uid": "111111"},
+    )
+
+    assert ready == "main"
+    assert checkpoints == [True]  # 确认弹窗期间放开 SDK 窗口检查，由切号状态机点「确认」
+    assert [tap[0] for tap in run.session.taps] == [
+        "lobby", "confirm", "gate", "login", "switched", "click_enter",
+    ]
+    assert not run.controller.account_switching
+
+
+def test_cloud_startup_ignores_legacy_debug_account_field():
+    """正式版不再有 switch_debug；旧账号 JSON 或调用方残留 debug 字段也不能让切号初始化报错。"""
+    startup = adb_cloud.CloudAppStartup(
+        SimpleNamespace(), 30, 100.0,
+        account={"login_hint": "155******08", "uid": "111111", "debug": {"dir": "/tmp"}},
+    )
+    assert startup.switcher is not None
+    assert startup.switcher.hint == "155******08"
+    assert startup.switcher.uid == "111111"
