@@ -59,3 +59,80 @@ assert 'PySide6' not in sys.modules
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_shared_frame_reuses_single_capture_and_crops_in_memory(monkeypatch):
+    from unittest.mock import Mock
+    from PIL import Image
+    from utils import autoplot_detector as detector
+
+    full = Image.new("RGB", (1920, 1080), (10, 20, 30))
+    observed = []
+    automation = Mock()
+    automation.take_screenshot.return_value = (full, (100, 50, 1920, 1080), 1)
+    automation.is_rgb_ratio_above_threshold.return_value = False
+
+    def record_find(_target, _kind, _threshold, **kwargs):
+        observed.append((kwargs.get("crop"), kwargs.get("take_screenshot"), automation.screenshot.size, automation.screenshot_pos))
+        return None
+
+    automation.find_element.side_effect = record_find
+    automation.click_element.side_effect = lambda *_a, **kw: (
+        observed.append((kw.get("crop"), kw.get("take_screenshot"), automation.screenshot.size, automation.screenshot_pos)) or False
+    )
+    monkeypatch.setattr(detector, "auto", automation)
+
+    with detector.shared_frame():
+        assert detector.SceneDetector.is_dialog_scene() is False
+        assert detector.SceneDetector.is_auto_battle_off() is None
+        detector.SceneDetector.handle_phone_dialogs()
+        detector.SceneDetector.click_close()
+
+    assert automation.take_screenshot.call_count == 1
+    assert all(flag is False for _, flag, _, _ in observed)
+    assert automation.screenshot is full
+    assert automation.screenshot_pos == (100, 50, 1920, 1080)
+    assert observed[0][2] == (98, 58)
+    assert observed[0][3] == (222, 81, 98, 58)
+
+
+def test_shared_frame_invalidates_after_successful_click(monkeypatch):
+    from unittest.mock import Mock
+    from PIL import Image
+    from utils import autoplot_detector as detector
+
+    frame1 = Image.new("RGB", (1920, 1080), (1, 1, 1))
+    frame2 = Image.new("RGB", (1920, 1080), (2, 2, 2))
+    automation = Mock()
+    automation.take_screenshot.side_effect = [
+        (frame1, (0, 0, 1920, 1080), 1),
+        (frame2, (0, 0, 1920, 1080), 1),
+    ]
+    automation.is_rgb_ratio_above_threshold.return_value = False
+    automation.click_element.return_value = True
+    monkeypatch.setattr(detector, "auto", automation)
+
+    with detector.shared_frame():
+        detector.SceneDetector.handle_phone_dialogs()
+
+    assert automation.take_screenshot.call_count == 2
+    assert automation.screenshot is frame2
+
+
+def test_detector_keeps_per_crop_capture_outside_shared_frame(monkeypatch):
+    from unittest.mock import Mock
+    from utils import autoplot_detector as detector
+
+    automation = Mock()
+    automation.find_element.return_value = None
+    automation.click_element.return_value = False
+    monkeypatch.setattr(detector, "auto", automation)
+
+    detector.SceneDetector.is_dialog_scene()
+    detector.SceneDetector.is_auto_battle_off()
+    detector.SceneDetector.click_close()
+
+    automation.take_screenshot.assert_called_once_with(crop=detector.Crop.DIALOG_START)
+    assert any(call.kwargs.get("take_screenshot") is True for call in automation.find_element.call_args_list)
+    assert automation.click_element.call_args.kwargs.get("take_screenshot") is True
+

@@ -35,6 +35,7 @@ from module.automation.automation import screenshot_retry_timeout
 from module.automation.background_input import input_wait_limit
 from module.config import cfg
 from module.logger import log
+from utils.autoplot_detector import shared_frame
 
 from ._config import (
     EngineState,
@@ -89,7 +90,7 @@ class AutoPlot(QObject):
         """递增计数器，用于取消过期的延迟回调"""
 
         # --- 自动战斗冷却 ---
-        self._last_auto_battle_check: float = 0.0
+        self._last_auto_battle_check: float = float('-inf')
         """上次检测自动战斗的时间戳（monotonic 秒）"""
         self._last_error_log_time = float('-inf')
 
@@ -322,25 +323,26 @@ class AutoPlot(QObject):
                 self._transition_to(EngineState.MONITORING)
                 return
 
-        # 2. 对话场景检测 → 启动或停止对话循环
-        if SceneDetector.is_dialog_scene():
-            # 仅在尚未进入对话状态时启动新的对话循环
-            if self._state not in (EngineState.DIALOG_ACTIVE, EngineState.WAITING_OPTION):
-                self._transition_to(EngineState.DIALOG_ACTIVE)
-                session = self._invalidate_session()
-                self._schedule(
-                    Threshold.DIALOG_LOOP_INITIAL_DELAY,
-                    self._dialog_loop,
-                    session,
-                )
-        else:
-            # 非对话场景：如果之前在对话中（包括等待选项），则退出
-            if self._state in (EngineState.DIALOG_ACTIVE, EngineState.WAITING_OPTION):
-                self._invalidate_session()
-                self._transition_to(EngineState.MONITORING)
+        # 2. 对话场景检测 → 启动或停止对话循环（单轮复用同一张完整截图）
+        with shared_frame():
+            if SceneDetector.is_dialog_scene():
+                # 仅在尚未进入对话状态时启动新的对话循环
+                if self._state not in (EngineState.DIALOG_ACTIVE, EngineState.WAITING_OPTION):
+                    self._transition_to(EngineState.DIALOG_ACTIVE)
+                    session = self._invalidate_session()
+                    self._schedule(
+                        Threshold.DIALOG_LOOP_INITIAL_DELAY,
+                        self._dialog_loop,
+                        session,
+                    )
+            else:
+                # 非对话场景：如果之前在对话中（包括等待选项），则退出
+                if self._state in (EngineState.DIALOG_ACTIVE, EngineState.WAITING_OPTION):
+                    self._invalidate_session()
+                    self._transition_to(EngineState.MONITORING)
 
-            # 3. 非对话场景下的辅助操作
-            self._handle_non_dialog_actions()
+                # 3. 非对话场景下的辅助操作
+                self._handle_non_dialog_actions()
 
     # ========================================================================
     # 非对话场景辅助操作
@@ -355,12 +357,13 @@ class AutoPlot(QObject):
         3. 通用关闭按钮
         """
         # 1. 自动战斗检测（带 10 秒冷却）
-        if self.auto_battle_detect_enable and SceneDetector.is_auto_battle_off():
+        if self.auto_battle_detect_enable:
             now = time.monotonic()
             if now - self._last_auto_battle_check >= Threshold.AUTO_BATTLE_COOLDOWN:
-                log.info("尝试开启自动战斗")
-                auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
-                self._last_auto_battle_check = now
+                if SceneDetector.is_auto_battle_off():
+                    log.info("尝试开启自动战斗")
+                    auto.press_key(cfg.get_game_hotkey("hotkey_auto_battle", "v"))
+                    self._last_auto_battle_check = now
 
         # 2. 手机对话页面（可通过开关控制）
         if self.auto_phone_detect_enable:

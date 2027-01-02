@@ -164,3 +164,26 @@ def test_screenshot_failure_in_timer_never_sleeps(plot, monkeypatch, stage):
     capture.assert_called_once()
     sleep.assert_not_called()
     assert plot.engine._state == plot.module.EngineState.MONITORING
+
+
+def test_auto_battle_cooldown_skips_detection_until_elapsed(plot, monkeypatch):
+    now = 100.0
+    monkeypatch.setattr(plot.module, "time", SimpleNamespace(monotonic=lambda: now))
+    plot.engine.auto_battle_detect_enable = True
+    plot.engine.auto_phone_detect_enable = False
+    plot.detector.is_auto_battle_off.return_value = True
+
+    plot.engine._handle_non_dialog_actions()
+    assert plot.detector.is_auto_battle_off.call_count == 1
+    assert plot.automation.press_key.call_count == 1
+
+    # 冷却期内直接跳过截图与模板匹配。
+    now = 105.0
+    plot.engine._handle_non_dialog_actions()
+    assert plot.detector.is_auto_battle_off.call_count == 1
+
+    # 冷却结束后恢复检测。
+    now = 110.0
+    plot.engine._handle_non_dialog_actions()
+    assert plot.detector.is_auto_battle_off.call_count == 2
+
