@@ -7,13 +7,99 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import time
 from typing import Optional
+
+from PIL import Image
 
 from module.automation import auto
 from module.logger import log
 
 from utils.autoplot_config import Crop, Img, Threshold
+
+
+class _SharedFrame:
+    """在单轮监控检测内复用同一张完整截图，按需在内存中裁剪各子区域。"""
+
+    def __init__(self):
+        self._frame = None  # (PIL.Image, pos, scale_factor)
+
+    def _ensure_frame(self):
+        if self._frame is not None:
+            return self._frame
+        result = auto.take_screenshot()
+        if (
+            isinstance(result, (tuple, list))
+            and len(result) == 3
+            and isinstance(result[0], Image.Image)
+            and isinstance(result[1], (tuple, list))
+            and len(result[1]) == 4
+        ):
+            self._frame = (result[0], tuple(result[1]), result[2])
+            return self._frame
+        return None
+
+    def invalidate(self):
+        self._frame = None
+
+    def apply_crop(self, crop=(0, 0, 1, 1)) -> bool:
+        """将共享帧（或其内存裁剪区）装载到 auto.screenshot 供后续 take_screenshot=False 使用。"""
+        frame = self._ensure_frame()
+        if frame is None:
+            return False
+        full_image, full_pos, scale_factor = frame
+        if crop == (0, 0, 1, 1):
+            auto.screenshot = full_image
+            auto.screenshot_pos = full_pos
+            auto.screenshot_scale_factor = scale_factor
+            return True
+        img_w, img_h = full_image.size
+        cx, cy, cw, ch = crop
+        x1 = max(0, min(img_w - 1, int(img_w * cx)))
+        y1 = max(0, min(img_h - 1, int(img_h * cy)))
+        x2 = max(x1 + 1, min(img_w, x1 + max(1, int(img_w * cw))))
+        y2 = max(y1 + 1, min(img_h, y1 + max(1, int(img_h * ch))))
+        sub_image = full_image.crop((x1, y1, x2, y2))
+        actual_w = full_pos[2] / scale_factor if scale_factor else full_pos[2]
+        actual_h = full_pos[3] / scale_factor if scale_factor else full_pos[3]
+        sub_pos = (
+            int(full_pos[0] + actual_w * cx),
+            int(full_pos[1] + actual_h * cy),
+            sub_image.width,
+            sub_image.height,
+        )
+        auto.screenshot = sub_image
+        auto.screenshot_pos = sub_pos
+        auto.screenshot_scale_factor = scale_factor
+        return True
+
+    def restore_full(self):
+        if self._frame is not None:
+            auto.screenshot, auto.screenshot_pos, auto.screenshot_scale_factor = self._frame
+
+
+_shared_frame: ContextVar[Optional[_SharedFrame]] = ContextVar("autoplot_shared_frame", default=None)
+
+
+@contextmanager
+def shared_frame():
+    """在同一监控轮次内共享单次完整截图，退出时恢复完整帧并清理作用域。"""
+    frame = _SharedFrame()
+    token = _shared_frame.set(frame)
+    try:
+        yield frame
+    finally:
+        frame.restore_full()
+        _shared_frame.reset(token)
+
+
+def _prepare_crop(crop=(0, 0, 1, 1)):
+    frame = _shared_frame.get()
+    if frame is not None and frame.apply_crop(crop):
+        return frame, False
+    return None, True
 
 
 class SceneDetector:
@@ -44,7 +130,9 @@ class SceneDetector:
             False 当前不处于对话场景
         """
         # 截取左上角区域用于 start 系列图标检测
-        auto.take_screenshot(crop=Crop.DIALOG_START)
+        _, need_capture = _prepare_crop(Crop.DIALOG_START)
+        if need_capture:
+            auto.take_screenshot(crop=Crop.DIALOG_START)
 
         # 1. 检测 start 图标（键鼠 / PS5 / Xbox 任一命中即可）
         for img_path in Img.START:
@@ -52,16 +140,20 @@ class SceneDetector:
                 return True
 
         # 2. 检测 continue 箭头（底部中央）
+        _, need_capture = _prepare_crop(Crop.DIALOG_CONTINUE)
         if auto.find_element(
             Img.CONTINUE, "image", Threshold.CONTINUE_MATCH,
             crop=Crop.DIALOG_CONTINUE,
+            take_screenshot=need_capture,
         ):
             return True
 
         # 3. 检测 hide 按钮 → 进一步确认对话选项
+        _, need_capture = _prepare_crop(Crop.DIALOG_HIDE)
         if auto.find_element(
             Img.HIDE, "image", Threshold.HIDE_MATCH,
             crop=Crop.DIALOG_HIDE,
+            take_screenshot=need_capture,
         ):
             return True
 
@@ -177,9 +269,11 @@ class SceneDetector:
             True  自动战斗未开启
             False 自动战斗已开启或未检测到
         """
+        _, need_capture = _prepare_crop(Crop.NOT_AUTO)
         return auto.find_element(
             Img.NOT_AUTO, "image", Threshold.NOT_AUTO_MATCH,
             crop=Crop.NOT_AUTO,
+            take_screenshot=need_capture,
         )
 
     # ========================================================================
@@ -195,26 +289,41 @@ class SceneDetector:
         并尝试点击关闭按钮。
         """
         # 检测第一种手机消息窗口
+        frame, need_capture = _prepare_crop(Crop.PHONE_MSG)
         if auto.is_rgb_ratio_above_threshold(
             Crop.PHONE_MSG, Threshold.PHONE_RGB,
             Threshold.PHONE_RGB_RATIO, tolerance=Threshold.RGB_TOLERANCE,
+            take_screenshot=need_capture,
         ):
-            auto.click_element(Crop.PHONE_MSG, "crop")
-            auto.click_element(Crop.WHITE_CORNER, "crop", action="move")
+            if frame is not None:
+                frame.apply_crop((0, 0, 1, 1))
+            auto.click_element(Crop.PHONE_MSG, "crop", take_screenshot=need_capture)
+            auto.click_element(Crop.WHITE_CORNER, "crop", action="move", take_screenshot=need_capture)
+            if frame is not None:
+                frame.invalidate()
 
         # 关闭手机按钮
-        auto.click_element(
+        frame, need_capture = _prepare_crop(Crop.CLOSE_PHONE)
+        if auto.click_element(
             Img.CLOSE_PHONE, "image", Threshold.CLOSE_PHONE_MATCH,
             crop=Crop.CLOSE_PHONE,
-        )
+            take_screenshot=need_capture,
+        ) and frame is not None:
+            frame.invalidate()
 
         # 检测第二种手机消息窗口
+        frame, need_capture = _prepare_crop(Crop.PHONE_MSG2)
         if auto.is_rgb_ratio_above_threshold(
             Crop.PHONE_MSG2, Threshold.PHONE_RGB,
             Threshold.PHONE2_RGB_RATIO, tolerance=Threshold.RGB_TOLERANCE,
+            take_screenshot=need_capture,
         ):
-            auto.click_element(Crop.PHONE_MSG2, "crop")
-            auto.click_element(Crop.WHITE_CORNER, "crop", action="move")
+            if frame is not None:
+                frame.apply_crop((0, 0, 1, 1))
+            auto.click_element(Crop.PHONE_MSG2, "crop", take_screenshot=need_capture)
+            auto.click_element(Crop.WHITE_CORNER, "crop", action="move", take_screenshot=need_capture)
+            if frame is not None:
+                frame.invalidate()
 
     # ========================================================================
     # 通用关闭与杂项
@@ -223,7 +332,12 @@ class SceneDetector:
     @staticmethod
     def click_close() -> None:
         """点击通用关闭按钮（关闭弹窗/页面）。"""
-        auto.click_element(Img.CLICK_CLOSE, "image", Threshold.CLICK_CLOSE_MATCH)
+        frame, need_capture = _prepare_crop((0, 0, 1, 1))
+        if auto.click_element(
+            Img.CLICK_CLOSE, "image", Threshold.CLICK_CLOSE_MATCH,
+            take_screenshot=need_capture,
+        ) and frame is not None:
+            frame.invalidate()
 
     @staticmethod
     def click_continue() -> bool:
